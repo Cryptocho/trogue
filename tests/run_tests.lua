@@ -7,6 +7,9 @@ local modules = {
     "tests.test_greatsword",
     "tests.test_equipment",
     "tests.test_controls",
+    "tests.test_progression",
+    "tests.test_combat_feedback",
+    "tests.test_run_lifecycle",
 }
 
 local registered = {}
