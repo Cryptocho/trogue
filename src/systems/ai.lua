@@ -4,6 +4,7 @@
 
 local Coordinates = require("src.core.coordinates")
 
+local AIAbilities = require("src.core.ai_abilities")
 local VISION_RANGE = 5  -- chebyshev distance (11x11 grid)
 local ALERT_DELAY = 1   -- turns to wait after spotting player before chasing
 
@@ -77,7 +78,7 @@ function AISystem:update(world, dt)
         if self:_skipStunnedActor(entity) then
             goto continue
         end
-        local canSee = self:_canSeePlayer(pos.x, pos.y, playerPos.x, playerPos.y)
+        local canSee = self:_canSeePlayer(pos.x, pos.y, playerPos.x, playerPos.y, entity)
         local dist = Coordinates.chebyshevDistance(pos.x, pos.y, playerPos.x, playerPos.y)
 
         -- State transitions
@@ -124,9 +125,14 @@ function AISystem:update(world, dt)
     self:_endTurn()
 end
 
-function AISystem:_canSeePlayer(ex, ey, px, py)
+function AISystem:_canSeePlayer(ex, ey, px, py, entityId)
+    local stats = entityId and self.world:getComponent(entityId, "Stats")
+    local visionRange = stats and stats.computed and stats.computed.fieldOfView
+    if type(visionRange) ~= "number" or visionRange < 0 then
+        visionRange = VISION_RANGE
+    end
     local dist = Coordinates.chebyshevDistance(ex, ey, px, py)
-    if dist > VISION_RANGE then
+    if dist > visionRange then
         return false
     end
     local mapRenderer = self.world:getSystem("MapRenderer")
@@ -155,12 +161,27 @@ function AISystem:_randomMove(entity)
 end
 
 function AISystem:_chaseAndAttack(entity, pos, playerPos, dist)
-    -- Adjacent: attack
-    if dist <= 1 then
-        self:_tryAttack(entity, playerPos)
-        return
+    -- Try prioritized, ranged abilities at any active range. Selection checks
+    -- range, RuleEngine usability, and hook validation without spending a turn.
+    if self.ruleEngine and self.events then
+        local abilityId = AIAbilities.select(
+            self.ruleEngine, entity, playerPos.x, playerPos.y
+        )
+        if abilityId then
+            self.events:emit("AbilityUse", {
+                entity = entity,
+                abilityId = abilityId,
+                targetX = playerPos.x,
+                targetY = playerPos.y,
+            })
+            return
+        end
     end
 
+    -- Preserve legacy adjacent attacks (for example, the existing punch ability).
+    if dist <= 1 and self:_tryAttack(entity, playerPos) then
+        return
+    end
     -- Use A* to move toward player
     local mapRenderer = self.world:getSystem("MapRenderer")
     if not mapRenderer then return end
@@ -206,32 +227,33 @@ function AISystem:_chaseAndAttack(entity, pos, playerPos, dist)
 end
 
 function AISystem:_tryAttack(entity, playerPos)
-    if not self.ruleEngine or not self.events then return end
+    if not self.ruleEngine or not self.events then return false end
 
     local abilityComp = self.world.components.Ability and self.world.components.Ability[entity]
     if not abilityComp or not abilityComp.abilities or not next(abilityComp.abilities) then
-        return
+        return false
     end
 
     local abilitiesList = {}
-    for abilityId, _ in pairs(abilityComp.abilities) do
-        local abilityDef = self.ruleEngine:getAbilityDef(abilityId)
-        if abilityDef and abilityDef.mode ~= "passive" then
-            table.insert(abilitiesList, abilityId)
+    for abilityId, unlocked in pairs(abilityComp.abilities) do
+        if unlocked then
+            local abilityDef = self.ruleEngine:getAbilityDef(abilityId)
+            if abilityDef and abilityDef.mode ~= "passive" and abilityDef.aiPriority == nil then
+                local canUse = self.ruleEngine:canUse(entity, abilityId)
+                if canUse then abilitiesList[#abilitiesList + 1] = abilityId end
+            end
         end
     end
-    if #abilitiesList == 0 then return end
+    if #abilitiesList == 0 then return false end
 
     local abilityId = abilitiesList[math.random(#abilitiesList)]
-    local canUse = self.ruleEngine:canUse(entity, abilityId)
-    if canUse then
-        self.events:emit("AbilityUse", {
-            entity = entity,
-            abilityId = abilityId,
-            targetX = playerPos.x,
-            targetY = playerPos.y,
-        })
-    end
+    self.events:emit("AbilityUse", {
+        entity = entity,
+        abilityId = abilityId,
+        targetX = playerPos.x,
+        targetY = playerPos.y,
+    })
+    return true
 end
 
 function AISystem:_endTurn()
