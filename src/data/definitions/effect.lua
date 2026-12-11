@@ -5,6 +5,7 @@
 local EffectType = {
     DAMAGE = "damage",
     HEAL = "heal",
+    RESTORE_ENERGY = "restore_energy",
     BUFF = "buff",
     DEBUFF = "debuff",
     KNOCKBACK = "knockback",
@@ -33,32 +34,23 @@ local function createEffectDefinition(def)
         -- Effect type
         type = def.type or EffectType.DAMAGE,
         
-        -- Damage/heal value
+        -- Damage, healing, and resource values
         value = def.value or 0,
-        valueScale = def.valueScale or {},  -- {stat = "strength", perLevel = 1}
-
-        -- Formula-based damage (optional, overrides value when present)
-        -- Structure: { basePercent = 0.5, statScaling = {{stat="strength", multiplier=3}, ...}, flatBonus = 0 }
-        -- Formula: weaponBaseDamage * basePercent + sum(statValue * multiplier) + flatBonus + weaponPhysicalDamageBonus
+        valueScale = def.valueScale or {},
         valueFormula = def.valueFormula or nil,
-        
-        -- Damage type (if damage)
         damageType = def.damageType or DamageType.PHYSICAL,
-        
-        -- Buff/debuff type reference (if buff/debuff)
         buffId = def.buffId or nil,
-        
-        -- Duration (if persistent effect)
         duration = def.duration or 0,
-        
-        -- Tags
         tags = def.tags or {},
-
-        -- Probability check (optional)
-        -- chance: number | nil — fixed probability 0~1, nil = 100% trigger
-        -- chanceFormula: table | nil — formula-based probability, overrides chance when present
         chance = def.chance or nil,
         chanceFormula = def.chanceFormula or nil,
+        hitBonus = def.hitBonus or 0,
+        critBonus = def.critBonus or 0,
+        armorPenBonus = def.armorPenBonus or 0,
+        requiresHit = def.requiresHit or false,
+        applyOnMiss = def.applyOnMiss or false,
+        cures = def.cures or {},
+        noWeaponHitProcs = def.noWeaponHitProcs or false,
     }
 end
 
@@ -154,5 +146,70 @@ return {
             damageType = DamageType.PHYSICAL,
             chance = 0.5,
         }),
+
+        -- Greatsword attacks; primary damage is scaled by the ordered RuleEngine pipeline.
+        gs_basic_damage = createEffectDefinition({
+            id = "gs_basic_damage",
+            name = "Greatsword Strike",
+            type = EffectType.DAMAGE,
+            valueFormula = {basePercent = 1.0},
+            damageType = DamageType.PHYSICAL,
+        }),
+        gs_step_slash_damage = createEffectDefinition({
+            id = "gs_step_slash_damage",
+            name = "Step Slash",
+            type = EffectType.DAMAGE,
+            valueFormula = {basePercent = 1.2, statScaling = {{stat = "strength", multiplier = 2}}},
+            damageType = DamageType.PHYSICAL,
+        }),
+        gs_heavy_cleave_damage = createEffectDefinition({
+            id = "gs_heavy_cleave_damage",
+            name = "Heavy Cleave",
+            type = EffectType.DAMAGE,
+            valueFormula = {basePercent = 1.5, statScaling = {{stat = "strength", multiplier = 3}}},
+            damageType = DamageType.PHYSICAL,
+        }),
+        gs_stance_cleave_damage = createEffectDefinition({
+            id = "gs_stance_cleave_damage",
+            name = "Stance Cleave",
+            type = EffectType.DAMAGE,
+            valueFormula = {basePercent = 1.0},
+            damageType = DamageType.PHYSICAL,
+        }),
+
+        -- Core status applications.
+        bleeding = createEffectDefinition({
+            id = "bleeding", name = "Bleeding", type = EffectType.DEBUFF,
+            buffId = "bleeding", duration = 3, requiresHit = true,
+        }),
+        stunned = createEffectDefinition({
+            id = "stunned", name = "Stunned", type = EffectType.DEBUFF,
+            buffId = "stunned", duration = 1, requiresHit = true,
+        }),
+        confused = createEffectDefinition({
+            id = "confused", name = "Confused", type = EffectType.DEBUFF,
+            buffId = "confused", duration = 3, requiresHit = true,
+        }),
+        bleed_damage = createEffectDefinition({
+            id = "bleed_damage",
+            name = "Bleeding",
+            type = EffectType.DAMAGE,
+            valueFormula = {targetMaxHpPercent = 0.03, flatBonus = 2},
+            damageType = DamageType.PHYSICAL,
+        }),
+
+        -- Inventory consumables.
+        heal_potion = createEffectDefinition({
+            id = "heal_potion", name = "Health Potion", type = EffectType.HEAL, value = 35,
+        }),
+        restore_energy_minor = createEffectDefinition({
+            id = "restore_energy_minor", name = "Energy Potion",
+            type = EffectType.RESTORE_ENERGY, value = 25,
+        }),
+        bandage = createEffectDefinition({
+            id = "bandage", name = "Bandage", type = EffectType.HEAL, value = 10,
+            cures = {"bleeding"},
+        }),
+
     },
 }

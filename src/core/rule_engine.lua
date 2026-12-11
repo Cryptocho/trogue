@@ -5,7 +5,7 @@
 local AbilityDef = require("src.data.definitions.ability")
 local EffectDef = require("src.data.definitions.effect")
 local BuffDef = require("src.data.definitions.buff")
-local BuffsComponent = require("src.components.buffs")
+local WeaponDef = require("src.data.definitions.weapon")
 local Coordinates = require("src.core.coordinates")
 
 local DEBUG = false
@@ -19,74 +19,85 @@ local function createRuleEngine(world, eventBus)
     local instance = {
         world = world,
         events = eventBus,
-
-        -- Registry: Ability/effect/buff definitions
-        abilities = {},   -- abilityId -> AbilityDefinition
-        effects = {},     -- effectId -> EffectDefinition
-        buffs = {},       -- buffId -> BuffDefinition
+        abilities = {},
+        effects = {},
+        buffs = {},
+        abilityHooks = {},
+        _actionControlTokens = {},
+        _nextCastId = 1,
+        _turnPhase = "player",
     }
 
-    -- Load built-in definitions
-    for id, ability in pairs(AbilityDef.builtin) do
-        instance.abilities[id] = ability
-    end
-    for id, effect in pairs(EffectDef.builtin) do
-        instance.effects[id] = effect
-    end
-    for id, buff in pairs(BuffDef.builtin) do
-        instance.buffs[id] = buff
-    end
+    for id, ability in pairs(AbilityDef.builtin) do instance.abilities[id] = ability end
+    for id, effect in pairs(EffectDef.builtin) do instance.effects[id] = effect end
+    for id, buff in pairs(BuffDef.builtin) do instance.buffs[id] = buff end
 
-    -- Register event handlers
     _ruleEngineRegisterEvents(instance)
 
-    -- Bind methods
     instance.canUse = function(self, entityId, abilityId)
         return _ruleEngineCanUse(self, entityId, abilityId)
     end
-
-    instance.tryUseAbility = function(self, entityId, abilityId, targetX, targetY)
-        return _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY)
+    instance.tryUseAbility = function(self, entityId, abilityId, targetX, targetY, actionToken)
+        return _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, actionToken)
     end
-
-    instance.applyAbility = function(self, sourceId, ability, targetX, targetY)
-        return _ruleEngineApplyAbility(self, sourceId, ability, targetX, targetY)
+    instance.applyAbility = function(self, sourceId, ability, targetX, targetY, context)
+        return _ruleEngineApplyAbility(self, sourceId, ability, targetX, targetY, context)
     end
-
-    instance.applyEffect = function(self, effectId, sourceId, targetId)
-        _ruleEngineApplyEffect(self, effectId, sourceId, targetId)
+    instance.applyEffect = function(self, effectId, sourceId, targetId, options)
+        return _ruleEngineApplyEffect(self, effectId, sourceId, targetId, options)
     end
-
     instance.onTurnEnd = function(self)
         _ruleEngineOnTurnEnd(self)
+        self._turnPhase = "player"
     end
-
     instance.getAbilityInfo = function(self, entityId, abilityId)
         return _ruleEngineGetAbilityInfo(self, entityId, abilityId)
     end
-
     instance.getAbilityComponent = function(self, entityId)
         return _ruleEngineGetAbilityComponent(self, entityId)
     end
-
     instance.getBuffsComponent = function(self, entityId)
         return _ruleEngineGetBuffsComponent(self, entityId)
     end
-
     instance.applyPassiveAbilities = function(self, entityId)
         return _ruleEngineApplyPassiveAbilities(self, entityId)
     end
-
     instance.removePassiveAbilities = function(self, entityId)
         return _ruleEngineRemovePassiveAbilities(self, entityId)
     end
-
     instance.getAbilityDef = function(self, abilityId)
         return _ruleEngineGetAbilityDef(self, abilityId)
     end
+    instance.registerAbilityHooks = function(self, abilityId, hooks)
+        self.abilityHooks[abilityId] = hooks
+        return hooks
+    end
+    instance.setAbilityHooks = instance.registerAbilityHooks
+    instance.recalculateStats = function(self, entityId, progressionDelta)
+        return _ruleEngineRecalculateStats(self, entityId, progressionDelta)
+    end
+    instance.checkActionControl = function(self, entityId, actionType, context)
+        return _ruleEngineCheckActionControl(self, entityId, actionType, context)
+    end
+    instance.resolveActionControl = instance.checkActionControl
+    instance.clearActionControl = function(self, actionToken)
+        if actionToken ~= nil then self._actionControlTokens[actionToken] = nil end
+    end
+    instance.removeBuff = function(self, entityId, buffId, reason)
+        return _ruleEngineRemoveBuff(self, entityId, buffId, reason)
+    end
+    instance.relocateEntity = function(self, entityId, x, y, options)
+        return _ruleEngineRelocateEntity(self, entityId, x, y, options)
+    end
 
+    if world.components.Stats then
+        for entityId in pairs(world.components.Stats) do
+            _ruleEngineRecalculateStats(instance, entityId)
+        end
+    end
     return instance
 end
+
 
 -- Register event handlers
 function _ruleEngineRegisterEvents(self)
@@ -94,7 +105,7 @@ function _ruleEngineRegisterEvents(self)
 
     -- Listen for ability use request
     self.events:on("AbilityUse", function(data)
-        _ruleEngineTryUseAbility(self, data.entity, data.abilityId, data.targetX, data.targetY)
+        _ruleEngineTryUseAbility(self, data.entity, data.abilityId, data.targetX, data.targetY, data.actionToken)
     end, 0)
 
     -- Listen for damage request (processed internally)
@@ -107,14 +118,34 @@ function _ruleEngineRegisterEvents(self)
         _ruleEngineProcessHeal(self, data)
     end, 100)
 
+    self.events:on("EnergyRestoreRequest", function(data)
+        _ruleEngineProcessEnergyRestore(self, data)
+    end, 100)
+
+    self.events:on("ConsumableEffectRequest", function(data)
+        _ruleEngineProcessConsumable(self, data)
+    end, 100)
+
+    self.events:on("BuffRemoveRequest", function(data)
+        _ruleEngineRemoveBuff(self, data.target, data.buffId, data.reason)
+    end, 100)
+
     -- Listen for buff apply request
     self.events:on("BuffApplyRequest", function(data)
         _ruleEngineProcessBuffApply(self, data)
     end, 100)
 
+    self.events:on("PlayerTurnEnd", function()
+        self._turnPhase = "enemy"
+    end, -100)
+    self.events:on("PlayerTurnStart", function()
+        self._turnPhase = "player"
+    end, -100)
+
     -- Listen for turn end
     self.events:on("TurnEnd", function()
         _ruleEngineOnTurnEnd(self)
+        self._turnPhase = "player"
     end, 100)
 
     -- Listen for buff tick (DOT/HOT damage)
@@ -224,175 +255,507 @@ end
 -- @param targetX number
 -- @param targetY number
 -- @return boolean, string
-function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY)
-    -- Check if can use
-    local canUse, reason = _ruleEngineCanUse(self, entityId, abilityId)
-    if not canUse then
-        if self.events then
-            self.events:emit("AbilityUseFailed", {
-                entity = entityId,
-                abilityId = abilityId,
-                reason = reason,
-            })
-        end
-        return false, reason
-    end
-
-    local ability = self.abilities[abilityId]
-    local comp = _ruleEngineGetAbilityComponent(self, entityId)
-
-    -- Deduct resources
-    local stats = _ruleEngineGetStatsComponent(self, entityId)
-    for resource, cost in pairs(ability.cost) do
-        if stats then
-            stats.current[resource] = stats.current[resource] - cost
-        end
-    end
-
-    -- Set cooldown
-    if ability.cooldown > 0 then
-        comp.cooldowns[abilityId] = ability.cooldown
-    end
-
-    -- Execute effects via events
-    local success = _ruleEngineApplyAbility(self, entityId, ability, targetX, targetY)
-
-    -- Only emit success if ability had valid targets
-    if success and self.events then
-        self.events:emit("AbilityUsed", {
-            entity = entityId,
-            abilityId = abilityId,
-            targetX = targetX,
-            targetY = targetY,
-        })
-    end
-
-    return true, "Success"
+local function _ruleEngineActionIsConfused(actionType)
+    return actionType == "move" or actionType == "movement" or actionType == "melee"
 end
 
--- Apply ability effects
--- @param sourceId number
--- @param ability AbilityDefinition
--- @param targetX number
--- @param targetY number
-function _ruleEngineApplyAbility(self, sourceId, ability, targetX, targetY)
-    local pos = self.world.components.Position[sourceId]
-    if not pos then
-        debugPrint("[RuleEngine] No position for source entity: " .. sourceId)
-        return
-    end
-
+local function _ruleEngineCanMoveTo(self, entityId, x, y, context)
+    if context and context.canMoveTo then return context.canMoveTo(x, y) == true end
+    if x < 1 or y < 1 then return false end
     local mapRenderer = self.world:getSystem("MapRenderer")
-    local mapW = mapRenderer and mapRenderer.width or 0
-    local mapH = mapRenderer and mapRenderer.height or 0
-
-    local effectAreaFunc = ability.effectAreaFunc
-    if not effectAreaFunc then
-        debugPrint("[RuleEngine] Ability has no effectAreaFunc: " .. ability.id)
-        return false
+    if mapRenderer then
+        if (mapRenderer.width and x > mapRenderer.width) or (mapRenderer.height and y > mapRenderer.height) then
+            return false
+        end
+        if mapRenderer:isSolid(x, y) then return false end
     end
-
-    local tiles = effectAreaFunc(pos.x, pos.y, targetX, targetY, mapW, mapH)
-    local targets = {}
     local spatialHash = self.world:getSpatialHash()
-
-    local function isSolid(x, y)
-        if mapRenderer then return mapRenderer:isSolid(x, y) end
-        return false
+    for _, otherId in ipairs(spatialHash:getAt(x, y) or {}) do
+        if otherId ~= entityId then return false end
     end
-
-    for _, tile in ipairs(tiles) do
-        if not Coordinates.hasLineOfSight(targetX, targetY, tile.x, tile.y, isSolid) then
-            goto continue
-        end
-        local entities = spatialHash:getAt(tile.x, tile.y)
-        if entities then
-            for _, eid in ipairs(entities) do
-                targets[eid] = true
+    local position = self.world.components.Position and self.world.components.Position[entityId]
+    if position and x ~= position.x and y ~= position.y then
+        local function isBlocked(px, py)
+            if mapRenderer and mapRenderer:isSolid(px, py) then return true end
+            for _, otherId in ipairs(spatialHash:getAt(px, py) or {}) do
+                if otherId ~= entityId then return true end
             end
+            return false
         end
-        ::continue::
+        if isBlocked(x, position.y) and isBlocked(position.x, y) then return false end
     end
-
-    local targetList = {}
-    for eid in pairs(targets) do
-        table.insert(targetList, eid)
-    end
-
-    if #targetList == 0 then
-        debugPrint("[RuleEngine] No valid targets for ability: " .. ability.id)
-        return false
-    end
-
-    for _, targetId in ipairs(targetList) do
-        for _, effectId in ipairs(ability.effects) do
-            _ruleEngineApplyEffect(self, effectId, sourceId, targetId)
-        end
-    end
-
     return true
 end
 
--- Apply effect (emit request event)
--- @param effectId string
--- @param sourceId number
--- @param targetId number
-function _ruleEngineApplyEffect(self, effectId, sourceId, targetId)
-    local effect = self.effects[effectId]
-    if not effect then
-        debugPrint("[RuleEngine] Effect not found: " .. effectId)
-        return
+function _ruleEngineCheckActionControl(self, entityId, actionType, context)
+    context = context or {}
+    local token = context.actionToken
+    if token and self._actionControlTokens[token] then
+        local cached = self._actionControlTokens[token]
+        return cached.allowed, cached.reason, cached
     end
 
-    -- 概率判定
-    local triggerChance = nil
-    if effect.chanceFormula then
-        triggerChance = _ruleEngineEvaluateChanceFormula(self, sourceId, effect.chanceFormula)
-    elseif effect.chance then
-        triggerChance = effect.chance
-    end
-    if triggerChance and math.random() >= triggerChance then
-        return
+    local result = {
+        allowed = true,
+        outcome = "continue",
+        consumesTurn = false,
+        actionType = actionType,
+        entity = entityId,
+        actionToken = token,
+    }
+    local buffs = _ruleEngineGetBuffsComponent(self, entityId)
+    local active = buffs and buffs.activeBuffs or {}
+    if active.stunned then
+        result.allowed = false
+        result.outcome = "skip"
+        result.control = "stunned"
+        result.reason = "stunned"
+        result.consumesTurn = true
+    elseif active.confused and _ruleEngineActionIsConfused(actionType) then
+        local stats = _ruleEngineGetStatsComponent(self, entityId)
+        local resistance = stats and stats.computed.controlResistance or 0
+        local stumbleChance = 0.5 * (1 - math.max(0, math.min(1, resistance)))
+        if math.random() < stumbleChance then
+            local position = self.world.components.Position and self.world.components.Position[entityId]
+            local candidates = {}
+            if position then
+                local directions = {
+                    {-1,-1},{0,-1},{1,-1},{-1,0},{1,0},{-1,1},{0,1},{1,1},
+                }
+                for _, dir in ipairs(directions) do
+                    local x, y = position.x + dir[1], position.y + dir[2]
+                    if _ruleEngineCanMoveTo(self, entityId, x, y, context) then
+                        candidates[#candidates + 1] = {x = x, y = y}
+                    end
+                end
+            end
+            result.allowed = false
+            result.control = "confused"
+            result.consumesTurn = true
+            if #candidates > 0 then
+                local index = math.floor(math.random() * #candidates) + 1
+                result.outcome = "stumble"
+                result.reason = "confused"
+                result.stumbleX = candidates[index].x
+                result.stumbleY = candidates[index].y
+            else
+                result.outcome = "whiff"
+                result.reason = "confused_boxed_in"
+            end
+        end
     end
 
+    if token and result.allowed then
+        self._actionControlTokens[token] = result
+    end
+    if self.events then
+        local eventData = {
+            entity = entityId,
+            actionType = actionType,
+            allowed = result.allowed,
+            outcome = result.outcome,
+            reason = result.reason,
+            control = result.control,
+            consumesTurn = result.consumesTurn,
+            stumbleX = result.stumbleX,
+            stumbleY = result.stumbleY,
+            actionToken = token,
+            isPlayerTurn = context.isPlayerTurn,
+        }
+        self.events:emit("ActionControlResolved", eventData)
+        if not result.allowed then self.events:emit("ActionControlBlocked", eventData) end
+    end
+    return result.allowed, result.reason, result
+end
+
+local function _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason, extra)
     if not self.events then return end
+    local data = {entity = entityId, abilityId = abilityId, reason = reason}
+    for key, value in pairs(extra or {}) do data[key] = value end
+    self.events:emit("AbilityUseFailed", data)
+end
 
-    -- Emit appropriate request event based on effect type
-    if effect.type == EffectDef.Type.DAMAGE then
-        self.events:emit("DamageRequest", {
-            source = sourceId,
-            target = targetId,
-            effectId = effectId,
-            baseValue = effect.value,
-            damageType = effect.damageType,
-        })
+local function _ruleEngineContainsTag(tags, wanted)
+    for _, tag in ipairs(tags or {}) do
+        if tag == wanted then return true end
+    end
+    return false
+end
 
-    elseif effect.type == EffectDef.Type.HEAL then
-        self.events:emit("HealRequest", {
-            source = sourceId,
-            target = targetId,
-            effectId = effectId,
-            baseValue = effect.value,
-        })
+local function _ruleEngineAbilityActionType(self, ability)
+    if ability.actionType then return ability.actionType end
+    if ability.isMelee or _ruleEngineContainsTag(ability.tags, "melee") then return "melee" end
+    if (ability.range or 0) <= 1 then
+        for _, effectId in ipairs(ability.effects or {}) do
+            local effect = self.effects[effectId]
+            if effect and effect.type == EffectDef.Type.DAMAGE
+                and effect.damageType == EffectDef.DamageType.PHYSICAL then
+                return "melee"
+            end
+        end
+    end
+    return "ability"
+end
 
-    elseif effect.type == EffectDef.Type.BUFF or effect.type == EffectDef.Type.DEBUFF then
-        if effect.buffId then
-            self.events:emit("BuffApplyRequest", {
-                source = sourceId,
-                target = targetId,
-                effectId = effectId,
-                buffId = effect.buffId,
-                duration = effect.duration or 0,
+local function _ruleEngineNormalizeAbilityTargets(self, entries)
+    local found = {}
+    local spatialHash = self.world:getSpatialHash()
+    for _, entry in ipairs(entries or {}) do
+        local entityId
+        if type(entry) == "number" then
+            entityId = entry
+        elseif type(entry) == "table" then
+            entityId = entry.entity or entry.id or entry.target
+            if not entityId and entry.x and entry.y then
+                for _, nearbyId in ipairs(spatialHash:getAt(entry.x, entry.y) or {}) do
+                    if self.world.components.Stats and self.world.components.Stats[nearbyId] then
+                        found[nearbyId] = true
+                    end
+                end
+            end
+        end
+        if entityId and self.world.components.Stats and self.world.components.Stats[entityId] then
+            found[entityId] = true
+        end
+    end
+    local normalized = {}
+    for entityId in pairs(found) do normalized[#normalized + 1] = entityId end
+    table.sort(normalized)
+    return normalized
+end
+
+function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, actionToken)
+    local ability = self.abilities[abilityId]
+    local actionType = ability and _ruleEngineAbilityActionType(self, ability) or "ability"
+    local isPlayer = self.world.components.Player and self.world.components.Player[entityId] ~= nil
+    local allowed, controlReason, control = _ruleEngineCheckActionControl(self, entityId, actionType, {
+        actionToken = actionToken,
+        isPlayerTurn = isPlayer,
+    })
+    if not allowed then
+        if control and control.outcome == "stumble" and control.stumbleX and control.stumbleY then
+            _ruleEngineRelocateEntity(self, entityId, control.stumbleX, control.stumbleY, {
+                skipOpportunityAttack = true,
             })
         end
+        _ruleEngineEmitAbilityFailed(self, entityId, abilityId, controlReason, {
+            consumesTurn = control and control.consumesTurn or false,
+            outcome = control and control.outcome,
+            control = control and control.control,
+        })
+        if actionToken then self._actionControlTokens[actionToken] = nil end
+        return false, controlReason, control
+    end
 
-    elseif effect.type == EffectDef.Type.KNOCKBACK then
-        self.events:emit("KnockbackRequest", {
-            source = sourceId,
-            target = targetId,
-            distance = effect.value or 1,
+    local canUse, reason = _ruleEngineCanUse(self, entityId, abilityId)
+    if not canUse then
+        _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason, {consumesTurn = false})
+        if actionToken then self._actionControlTokens[actionToken] = nil end
+        return false, reason
+    end
+
+    local hooks = self.abilityHooks[abilityId] or {}
+    local position = self.world.components.Position and self.world.components.Position[entityId]
+    if not position then
+        reason = "Entity has no Position component"
+        _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason, {consumesTurn = false})
+        if actionToken then self._actionControlTokens[actionToken] = nil end
+        return false, reason
+    end
+
+    local castId = self._nextCastId
+    self._nextCastId = castId + 1
+    local mapRenderer = self.world:getSystem("MapRenderer")
+    local context = {
+        engine = self,
+        castId = castId,
+        abilityId = abilityId,
+        ability = ability,
+        source = entityId,
+        sourceId = entityId,
+        targetX = targetX,
+        targetY = targetY,
+        originX = position.x,
+        originY = position.y,
+        actionType = actionType,
+        mapRenderer = mapRenderer,
+        mapWidth = mapRenderer and mapRenderer.width or 0,
+        mapHeight = mapRenderer and mapRenderer.height or 0,
+        allowEmptyTargets = ability.allowEmptyTargets == true,
+        outcomes = {},
+    }
+
+    if hooks.validate then
+        local valid, validationReason = hooks.validate(self, context)
+        if valid == false then
+            reason = validationReason or "Invalid target"
+            _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason, {consumesTurn = false})
+            if actionToken then self._actionControlTokens[actionToken] = nil end
+            return false, reason
+        end
+    end
+
+    local targets
+    if hooks.resolveTargets then
+        targets, reason = hooks.resolveTargets(self, context)
+        if targets == nil then
+            _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason or "No valid targets", {consumesTurn = false})
+            if actionToken then self._actionControlTokens[actionToken] = nil end
+            return false, reason or "No valid targets"
+        end
+    else
+        targets, reason = _ruleEngineResolveAbilityTargets(self, ability, context)
+        if not targets then
+            _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason, {consumesTurn = false})
+            if actionToken then self._actionControlTokens[actionToken] = nil end
+            return false, reason
+        end
+    end
+    targets = _ruleEngineNormalizeAbilityTargets(self, targets)
+    if #targets == 0 and not ability.allowEmptyTargets and not context.allowEmptyTargets then
+        reason = "No valid targets"
+        _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason, {consumesTurn = false})
+        if actionToken then self._actionControlTokens[actionToken] = nil end
+        return false, reason
+    end
+
+    local stats = _ruleEngineGetStatsComponent(self, entityId)
+    for resource, cost in pairs(ability.cost or {}) do
+        if stats then stats.current[resource] = stats.current[resource] - cost end
+    end
+    local abilityComponent = _ruleEngineGetAbilityComponent(self, entityId)
+    if ability.cooldown > 0 and abilityComponent then
+        abilityComponent.cooldowns[abilityId] = ability.cooldown
+    end
+
+    context.targets = targets
+    if hooks.prepare then
+        local prepared, prepareReason = hooks.prepare(self, context)
+        if prepared == false then
+            for resource, cost in pairs(ability.cost or {}) do
+                if stats then stats.current[resource] = stats.current[resource] + cost end
+            end
+            if ability.cooldown > 0 and abilityComponent then abilityComponent.cooldowns[abilityId] = 0 end
+            reason = prepareReason or "Ability preparation failed"
+            _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason, {consumesTurn = false})
+            if actionToken then self._actionControlTokens[actionToken] = nil end
+            return false, reason
+        end
+    end
+
+    local success, outcomes = _ruleEngineApplyAbility(self, entityId, ability, targetX, targetY, context)
+    if hooks.onCastComplete then hooks.onCastComplete(self, context, outcomes or {}) end
+    if actionToken then self._actionControlTokens[actionToken] = nil end
+
+    if not success then
+        reason = "No valid targets"
+        _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason, {consumesTurn = false})
+        return false, reason
+    end
+    if self.events then
+        self.events:emit("AbilityUsed", {
+            entity = entityId,
+            abilityId = abilityId,
+            targetX = context.targetX,
+            targetY = context.targetY,
+            castId = castId,
         })
     end
+    return true, "Success", {castId = castId, outcomes = outcomes}
+end
+
+function _ruleEngineResolveAbilityTargets(self, ability, context)
+    local position = self.world.components.Position and self.world.components.Position[context.source]
+    if not position then return nil, "Entity has no Position component" end
+    local targetX, targetY = context.targetX, context.targetY
+    if targetX == nil or targetY == nil then
+        if ability.targetType == AbilityDef.TargetType.SELF then
+            targetX, targetY = position.x, position.y
+            context.targetX, context.targetY = targetX, targetY
+        else
+            return nil, "Target coordinates required"
+        end
+    end
+
+    local mapRenderer = context.mapRenderer
+    local mapW, mapH = context.mapWidth, context.mapHeight
+    if ability.rangeFunc then
+        local validTiles = ability.rangeFunc(position.x, position.y, targetX, targetY, mapW, mapH)
+        local inRange = false
+        for _, tile in ipairs(validTiles or {}) do
+            if tile.x == targetX and tile.y == targetY then inRange = true break end
+        end
+        if not inRange then return nil, "Target out of range" end
+    end
+
+    local tiles
+    if ability.effectAreaFunc then
+        tiles = ability.effectAreaFunc(position.x, position.y, targetX, targetY, mapW, mapH)
+    else
+        tiles = {{x = targetX, y = targetY}}
+    end
+    local targets = {}
+    local spatialHash = self.world:getSpatialHash()
+    local isSolid = function(x, y)
+        return mapRenderer and mapRenderer:isSolid(x, y) or false
+    end
+    for _, tile in ipairs(tiles or {}) do
+        if Coordinates.hasLineOfSight(targetX, targetY, tile.x, tile.y, isSolid) then
+            for _, targetId in ipairs(spatialHash:getAt(tile.x, tile.y) or {}) do
+                if self.world.components.Stats and self.world.components.Stats[targetId]
+                    and (targetId ~= context.source or ability.targetType == AbilityDef.TargetType.SELF) then
+                    targets[targetId] = true
+                end
+            end
+        end
+    end
+    local targetList = {}
+    for targetId in pairs(targets) do targetList[#targetList + 1] = targetId end
+    table.sort(targetList)
+    if #targetList == 0 then return nil, "No valid targets" end
+    return targetList
+end
+
+local _ruleEngineApplyWeaponHitProcs
+function _ruleEngineApplyAbility(self, sourceId, ability, targetX, targetY, context)
+    context = context or {}
+    if not context.targets then
+        context.source = sourceId
+        context.sourceId = sourceId
+        context.targetX = targetX
+        context.targetY = targetY
+        context.mapRenderer = self.world:getSystem("MapRenderer")
+        context.mapWidth = context.mapRenderer and context.mapRenderer.width or 0
+        context.mapHeight = context.mapRenderer and context.mapRenderer.height or 0
+        local targets, reason = _ruleEngineResolveAbilityTargets(self, ability, context)
+        if not targets then return false, {}, reason end
+        context.targets = targets
+    end
+
+    local hooks = self.abilityHooks[ability.id] or {}
+    local outcomes = {}
+    for _, targetId in ipairs(context.targets) do
+        context.target = targetId
+        context.targetId = targetId
+        local lastDamageHit = nil
+        for _, effectId in ipairs(ability.effects or {}) do
+            local effect = self.effects[effectId]
+            context.effectId = effectId
+            context.effect = effect
+            if not (lastDamageHit == false and effect and not effect.applyOnMiss) then
+                local result = _ruleEngineApplyEffect(self, effectId, sourceId, targetId, {
+                    abilityId = ability.id,
+                    castId = context.castId,
+                    attackId = context.castId,
+                    armorPenBonus = context.armorPenBonus,
+                    damageScale = context.damageScale,
+                    hitBonus = context.hitBonus,
+                    critBonus = context.critBonus,
+                })
+                if effect and effect.type == EffectDef.Type.DAMAGE then
+                    lastDamageHit = result and result.hit == true
+                    if lastDamageHit then
+                        result.target = targetId
+                        result.source = sourceId
+                        result.abilityId = ability.id
+                        result.castId = context.castId
+                        result.effectId = effectId
+                        outcomes[#outcomes + 1] = result
+                        if not result.isSecondary then
+                            if not ability.noWeaponHitProcs and not effect.noWeaponHitProcs then
+                                _ruleEngineApplyWeaponHitProcs(self, sourceId, targetId, result)
+                            end
+                            if hooks.onHit then hooks.onHit(self, context, result) end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    context.outcomes = outcomes
+    return #context.targets > 0, outcomes
+end
+
+function _ruleEngineApplyEffect(self, effectId, sourceId, targetId, options)
+    options = options or {}
+    local effect = self.effects[effectId]
+    if not effect then
+        return {hit = false, success = false, reason = "unknown_effect"}
+    end
+    local result = options.result or {}
+    local triggerChance = effect.chanceFormula
+        and _ruleEngineEvaluateChanceFormula(self, sourceId, effect.chanceFormula)
+        or effect.chance
+    if triggerChance ~= nil then
+        local targetStats = _ruleEngineGetStatsComponent(self, targetId)
+        if effect.type == EffectDef.Type.BUFF or effect.type == EffectDef.Type.DEBUFF
+            or effect.type == EffectDef.Type.KNOCKBACK then
+            local resistance = targetStats and targetStats.computed.controlResistance or 0
+            triggerChance = triggerChance * (1 - math.max(0, math.min(0.95, resistance)))
+        end
+        if math.random() >= triggerChance then
+            result.hit = false
+            result.success = false
+            result.reason = "proc_chance"
+            return result
+        end
+    end
+
+    local request = {
+        source = sourceId,
+        target = targetId,
+        effectId = effectId,
+        abilityId = options.abilityId,
+        castId = options.castId,
+        attackId = options.attackId,
+        baseValue = options.baseValue ~= nil and options.baseValue or effect.value,
+        damageType = options.damageType or effect.damageType,
+        duration = options.duration ~= nil and options.duration or effect.duration,
+        result = result,
+        damageScale = options.damageScale,
+        hitBonus = (effect.hitBonus or 0) + (options.hitBonus or 0),
+        critBonus = (effect.critBonus or 0) + (options.critBonus or 0),
+        armorPenBonus = (effect.armorPenBonus or 0) + (options.armorPenBonus or 0),
+        isDot = options.isDot or false,
+        cannotMiss = options.cannotMiss or false,
+        isCollision = options.isCollision or false,
+        isSecondary = options.isSecondary or false,
+        attackDamage = options.attackDamage,
+        chance = options.chance ~= nil and options.chance or triggerChance,
+    }
+
+    if effect.type == EffectDef.Type.DAMAGE then
+        if self.events then
+            self.events:emit("DamageRequest", request)
+        else
+            _ruleEngineProcessDamage(self, request)
+        end
+        return result
+    elseif effect.type == EffectDef.Type.HEAL then
+        if self.events then self.events:emit("HealRequest", request)
+        else _ruleEngineProcessHeal(self, request) end
+        return result
+    elseif effect.type == EffectDef.Type.RESTORE_ENERGY then
+        if self.events then self.events:emit("EnergyRestoreRequest", request)
+        else _ruleEngineProcessEnergyRestore(self, request) end
+        return result
+    elseif effect.type == EffectDef.Type.BUFF or effect.type == EffectDef.Type.DEBUFF then
+        if effect.buffId then
+            request.buffId = effect.buffId
+            request.chance = triggerChance
+            if self.events then self.events:emit("BuffApplyRequest", request)
+            else _ruleEngineProcessBuffApply(self, request) end
+        end
+        return result
+    elseif effect.type == EffectDef.Type.KNOCKBACK then
+        request.distance = effect.value or 1
+        if self.events then self.events:emit("KnockbackRequest", request)
+        else _ruleEngineProcessKnockback(self, request) end
+        return result
+    end
+    result.success = false
+    result.reason = "unsupported_effect_type"
+    return result
 end
 
 -- Get WeaponSystem reference from world (lazy cache)
@@ -413,255 +776,576 @@ function _ruleEngineGetTweenSystem(self)
     return self._tweenSystem
 end
 
--- Evaluate damage formula
--- Formula: weaponBaseDamage * basePercent + sum(statValue * multiplier) + flatBonus + weaponPhysicalDamageBonus
--- @param sourceId number Attack source entity
--- @param formula table { basePercent, statScaling, flatBonus }
--- @return number Final damage value
-function _ruleEngineEvaluateFormula(self, sourceId, formula)
-    local damage = 0
-    local stats = _ruleEngineGetStatsComponent(self, sourceId)
-    local ws = _ruleEngineGetWeaponSystem(self)
-
-    if formula.basePercent then
-        local baseDamage = ws and ws:getBaseDamage(self.world, sourceId) or 2
-        damage = damage + baseDamage * formula.basePercent
+function _ruleEngineGetResolvedWeaponStats(self, entityId)
+    local system = _ruleEngineGetWeaponSystem(self)
+    if system and system.getResolvedStats then
+        local resolved = system:getResolvedStats(entityId)
+        local definition = system.getDefinition and system:getDefinition(resolved.weaponId)
+            or WeaponDef.builtin[resolved.weaponId] or WeaponDef.builtin.fists
+        resolved.tags = resolved.tags or (definition and definition.tags) or {}
+        return resolved
     end
-
-    if formula.statScaling and stats then
-        for _, scale in ipairs(formula.statScaling) do
-            local statValue = stats.base[scale.stat] or 0
-            damage = damage + statValue * (scale.multiplier or 1)
+    local component = self.world.components.Weapon and self.world.components.Weapon[entityId]
+    local weaponId = component and component.weaponId or "fists"
+    local definition = WeaponDef.builtin[weaponId] or WeaponDef.builtin.fists
+    local resolved = {weaponId = weaponId, tags = definition.tags or {}}
+    for field, fallback in pairs(definition) do
+        if field ~= "id" and field ~= "name" and field ~= "description" and field ~= "tags" then
+            resolved[field] = component and component[field] ~= nil and component[field] or fallback
         end
     end
+    return resolved
+end
 
-    if formula.flatBonus then
-        damage = damage + formula.flatBonus
+local function _ruleEngineHasBuff(self, entityId, buffId)
+    local buffs = _ruleEngineGetBuffsComponent(self, entityId)
+    return buffs and buffs.activeBuffs and buffs.activeBuffs[buffId] ~= nil
+end
+
+local function _ruleEngineIsWeakened(self, entityId)
+    local stats = _ruleEngineGetStatsComponent(self, entityId)
+    return _ruleEngineHasBuff(self, entityId, "weakened")
+        or (stats and stats.modifiers and stats.modifiers.weakened ~= nil) or false
+end
+
+_ruleEngineApplyWeaponHitProcs = function(self, sourceId, targetId, outcome)
+    if not outcome or not outcome.hit or outcome.isSecondary then return end
+    local weapon = _ruleEngineGetResolvedWeaponStats(self, sourceId)
+    local function applyStatus(buffId, chance, procName)
+        if not chance or chance <= 0 then return end
+        local request = {
+            source = sourceId, target = targetId, buffId = buffId,
+            duration = buffId == "bleeding" and 3 or 1,
+            chance = chance, result = {},
+        }
+        if self.events then self.events:emit("BuffApplyRequest", request)
+        else _ruleEngineProcessBuffApply(self, request) end
+        if request.result.success and self.events then
+            self.events:emit("WeaponHitProc", {
+                source = sourceId, target = targetId, weaponId = weapon.weaponId,
+                proc = procName, buffId = buffId,
+            })
+        end
     end
+    applyStatus("bleeding", weapon.bleedChance, "bleed")
+    applyStatus("stunned", weapon.staggerRate, "stagger")
+end
 
-    if ws then
-        damage = damage + ws:getPhysicalDamageBonus(self.world, sourceId)
+function _ruleEngineEvaluateFormula(self, sourceId, formula, targetId)
+    local damage = 0
+    local stats = _ruleEngineGetStatsComponent(self, sourceId)
+    local weapon = sourceId and _ruleEngineGetResolvedWeaponStats(self, sourceId) or nil
+    if formula.targetMaxHpPercent then
+        local targetStats = _ruleEngineGetStatsComponent(self, targetId)
+        damage = damage + ((targetStats and targetStats.max.hp or 0) * formula.targetMaxHpPercent)
     end
-
+    if formula.basePercent ~= nil then
+        damage = damage + (weapon and weapon.baseDamage or 2) * formula.basePercent
+    end
+    for _, scale in ipairs(formula.statScaling or {}) do
+        damage = damage + ((stats and stats.base[scale.stat]) or 0) * (scale.multiplier or 1)
+    end
+    damage = damage + (formula.flatBonus or 0)
+    if weapon and formula.targetMaxHpPercent == nil then
+        damage = damage + (weapon.physicalDamageBonus or 0)
+    end
     return math.floor(damage)
 end
 
--- Evaluate chance formula (probability 0~1)
--- @param entityId number Source entity for stat lookup
--- @param formula table { basePercent, statScaling }
--- @return number Probability in 0~1 range
 function _ruleEngineEvaluateChanceFormula(self, entityId, formula)
     local chance = formula.basePercent or 0
-    if formula.statScaling then
-        local stats = _ruleEngineGetStatsComponent(self, entityId)
-        if stats then
-            for _, scale in ipairs(formula.statScaling) do
-                chance = chance + (stats.base[scale.stat] or 0) * (scale.multiplier or 0)
-            end
-        end
+    local stats = _ruleEngineGetStatsComponent(self, entityId)
+    for _, scale in ipairs(formula.statScaling or {}) do
+        chance = chance + ((stats and stats.base[scale.stat]) or 0) * (scale.multiplier or 0)
     end
-    return math.min(chance, 1.0)
+    return math.max(0, math.min(chance, 1.0))
 end
 
--- Evaluate damage formula
+local function _ruleEngineResolveRawDamage(self, data, effect)
+    if effect and effect.valueFormula then
+        return _ruleEngineEvaluateFormula(self, data.source, effect.valueFormula, data.target)
+    end
+    if data.baseValue ~= nil then return data.baseValue end
+    if effect then return effect.value or 0 end
+    return 0
+end
+
 function _ruleEngineProcessDamage(self, data)
-    local stats = _ruleEngineGetStatsComponent(self, data.target)
-    if not stats then
-        debugPrint("[RuleEngine] No Stats component for target: " .. data.target)
+    data.result = data.result or {}
+    local result = data.result
+    local targetStats = _ruleEngineGetStatsComponent(self, data.target)
+    if not targetStats then
+        result.hit, result.success, result.reason = false, false, "no_target_stats"
+        return
+    end
+    if targetStats.current.hp <= 0 then
+        result.hit, result.success, result.reason = false, false, "target_dead"
         return
     end
 
-    -- Get buffs component (ECS)
-    local buffs = self.world.components.Buffs and self.world.components.Buffs[data.target]
-
-    -- Check for shield absorption
-    local shieldAbsorb = 0
-    local shieldPerStack = 0
-    if stats.modifiers and stats.modifiers["shield"] then
-        shieldAbsorb = stats.modifiers["shield"].damageAbsorb or 0
-        local shieldDef = self.buffs["shield"]
-        if shieldDef and shieldDef.statModifiers then
-            shieldPerStack = shieldDef.statModifiers.damageAbsorb or 10
-        end
-    end
-
-    -- Calculate final damage
-    local damage = data.baseValue
-
-    -- Formula-based damage override (when effect has valueFormula)
+    local sourceStats = data.source and _ruleEngineGetStatsComponent(self, data.source) or nil
     local effect = self.effects[data.effectId]
-    if effect and effect.valueFormula and data.source then
-        damage = _ruleEngineEvaluateFormula(self, data.source, effect.valueFormula)
-    end
-
-    local rawDamage = damage
-
-    if shieldAbsorb > 0 then
-        if shieldAbsorb >= damage then
-            -- Shield absorbs all
-            shieldAbsorb = shieldAbsorb - damage
-            damage = 0
-            -- Update shield
-            if shieldAbsorb <= 0 then
-                buffs.activeBuffs["shield"] = nil
-                stats.modifiers["shield"] = nil
-                _ruleEngineRecalcComputed(stats)
-                if self.events then
-                    self.events:emit("BuffExpired", {
-                        entity = data.target,
-                        buffId = "shield",
-                    })
-                end
-            else
-                stats.modifiers["shield"].damageAbsorb = shieldAbsorb
-                if shieldPerStack > 0 then
-                    buffs.activeBuffs["shield"].stacks = math.ceil(shieldAbsorb / shieldPerStack)
-                end
-            end
-        else
-            -- Partial absorption
-            damage = damage - shieldAbsorb
-            buffs.activeBuffs["shield"] = nil
-            stats.modifiers["shield"] = nil
-            _ruleEngineRecalcComputed(stats)
+    local weapon = data.source and _ruleEngineGetResolvedWeaponStats(self, data.source) or nil
+    local damageType = data.damageType or (effect and effect.damageType) or EffectDef.DamageType.PHYSICAL
+    local bypassCombatChecks = data.isDot or data.cannotMiss or data.isCollision
+    local isPhysical = damageType == EffectDef.DamageType.PHYSICAL
+    local wasBlocked = false
+    local wasCrit = false
+    local damage = _ruleEngineResolveRawDamage(self, data, effect)
+    if isPhysical and not bypassCombatChecks then
+        local hitChance = 80
+            + ((sourceStats and sourceStats.computed.hitRate) or 0)
+            + ((weapon and weapon.hitRate) or 0)
+            + (data.hitBonus or (effect and effect.hitBonus) or 0)
+            - (targetStats.computed.dodge or 0)
+        hitChance = math.max(15, math.min(98, hitChance))
+        local hitRoll = math.random() * 100
+        if hitRoll >= hitChance then
+            result.hit = false
+            result.success = false
+            result.reason = "dodge"
+            result.hitChance = hitChance
+            result.weaponId = weapon and weapon.weaponId
             if self.events then
-                self.events:emit("BuffExpired", {
-                    entity = data.target,
-                    buffId = "shield",
+                self.events:emit("AttackMissed", {
+                    source = data.source,
+                    target = data.target,
+                    reason = "dodge",
+                    abilityId = data.abilityId,
+                    effectId = data.effectId,
+                    hitChance = hitChance,
+                    attackId = data.attackId,
                 })
             end
+            return
+        end
+
+        local strength = (sourceStats and sourceStats.base.strength) or 10
+        local strengthMultiplier = math.max(0.5, 1 + (strength - 10) * 0.01)
+        damage = damage * strengthMultiplier + ((sourceStats and sourceStats.computed.physicalDamageBonus) or 0)
+        if data.damageScale then damage = damage * data.damageScale end
+        if data.source and _ruleEngineIsWeakened(self, data.source) then
+            damage = damage * 0.91
+        end
+        if _ruleEngineIsWeakened(self, data.target) then
+            damage = damage * 1.06
+        end
+
+        local defense = targetStats.computed.defense or 0
+        local armorPen = (weapon and weapon.armorPenetration or 0)
+            + (sourceStats and sourceStats.computed.armorPenetration or 0)
+            + (data.armorPenBonus or (effect and effect.armorPenBonus) or 0)
+        damage = math.max(1, math.floor(damage - math.max(0, defense - armorPen)))
+
+        -- WeaponDefinition.blockChance is fractional; computed/stat modifier values are points.
+        local defenderWeapon = _ruleEngineGetResolvedWeaponStats(self, data.target)
+        local blockChance = (targetStats.computed.blockChance or 0)
+            + ((defenderWeapon and defenderWeapon.blockChance) or 0) * 100
+        blockChance = math.max(0, math.min(75, blockChance))
+        if math.random() * 100 < blockChance then
+            wasBlocked = true
+            local blockPower = (targetStats.computed.blockPower or 0)
+                + ((defenderWeapon and defenderWeapon.blockPower) or 0)
+            damage = math.max(1, damage - math.max(1, blockPower))
+        else
+            local critChance = (sourceStats and sourceStats.computed.critChance) or 0.05
+            critChance = critChance + ((weapon and weapon.critChance) or 0)
+                + (data.critBonus or (effect and effect.critBonus) or 0)
+            critChance = math.max(0, math.min(0.85, critChance))
+            if math.random() < critChance then
+                wasCrit = true
+                local critMultiplier = ((sourceStats and sourceStats.computed.critMultiplier) or 1.5)
+                    + ((weapon and weapon.critDamageBonus) or 0)
+                damage = math.floor(damage * critMultiplier)
+            end
+        end
+
+        local damageReduction = math.max(0, math.min(0.75, targetStats.computed.damageReduction or 0))
+        damage = math.max(1, math.floor(damage * (1 - damageReduction)))
+    elseif not bypassCombatChecks then
+        if data.damageScale then damage = damage * data.damageScale end
+        local damageReduction = math.max(0, math.min(0.75, targetStats.computed.damageReduction or 0))
+        damage = math.max(1, math.floor(damage * (1 - damageReduction)))
+    else
+        if data.damageScale then damage = damage * data.damageScale end
+        damage = math.max(1, math.floor(damage))
+    end
+
+    -- Shield absorption follows the resolved attack, defense, block, crit, and DR stages.
+    local shield = targetStats.modifiers and targetStats.modifiers.shield
+    local shieldAvailable = shield and shield.damageAbsorb or 0
+    local shieldAbsorbed = math.min(math.max(0, damage), math.max(0, shieldAvailable))
+    if shieldAbsorbed > 0 then
+        damage = damage - shieldAbsorbed
+        local remaining = shieldAvailable - shieldAbsorbed
+        if remaining <= 0 then
+            _ruleEngineRemoveBuff(self, data.target, "shield", "absorbed")
+        else
+            shield.damageAbsorb = remaining
+            local shieldData = self.world.components.Buffs
+                and self.world.components.Buffs[data.target]
+                and self.world.components.Buffs[data.target].activeBuffs.shield
+            if shieldData then
+                local perStack = self.buffs.shield and self.buffs.shield.statModifiers.damageAbsorb or 10
+                shieldData.stacks = math.ceil(remaining / perStack)
+            end
+            _ruleEngineRecalculateStats(self, data.target)
         end
     end
 
-    -- Apply damage
-    if damage > 0 then
-        stats.current.hp = stats.current.hp - damage
-    end
+    local oldHealth = targetStats.current.hp
+    targetStats.current.hp = math.max(0, oldHealth - damage)
+    local actualDamage = oldHealth - targetStats.current.hp
+    result.hit = true
+    result.success = true
+    result.amount = damage + shieldAbsorbed
+    result.actualDamage = actualDamage
+    result.newHealth = targetStats.current.hp
+    result.wasBlocked = wasBlocked
+    result.blocked = shieldAbsorbed
+    result.wasCrit = wasCrit
+    result.isDot = data.isDot or false
+    result.isCollision = data.isCollision or false
+    result.isSecondary = data.isSecondary or false
+    result.damageType = damageType
+    result.weaponId = weapon and weapon.weaponId
+    result.attackDamage = data.attackDamage or actualDamage
 
-    -- Emit damage done event
     if self.events then
         self.events:emit("DamageDealt", {
             source = data.source,
             target = data.target,
-            amount = rawDamage,
-            actualDamage = damage,
-            damageType = data.damageType,
-            blocked = shieldAbsorb,
-            newHealth = stats.current.hp,
+            amount = result.amount,
+            actualDamage = actualDamage,
+            damageType = damageType,
+            blocked = shieldAbsorbed,
+            wasBlocked = wasBlocked,
+            wasCrit = wasCrit,
+            isDot = result.isDot,
+            isCollision = result.isCollision,
+            isSecondary = result.isSecondary,
+            attackId = data.attackId,
+            abilityId = data.abilityId,
+            effectId = data.effectId,
+            newHealth = targetStats.current.hp,
         })
     end
-
-    -- Check for death
     _ruleEngineCheckDeath(self, data.target, data.source)
 end
 
--- Private: Process heal
 function _ruleEngineProcessHeal(self, data)
+    data.result = data.result or {}
     local stats = _ruleEngineGetStatsComponent(self, data.target)
     if not stats then
-        debugPrint("[RuleEngine] No Stats component for target: " .. data.target)
+        data.result.success, data.result.reason = false, "no_target_stats"
         return
     end
-
-    -- Calculate actual heal amount (cap at max health)
-    local healAmount = math.min(data.baseValue, stats.max.hp - stats.current.hp)
-    stats.current.hp = stats.current.hp + healAmount
-
-    -- Emit heal applied event
-    if self.events then
+    local amount = math.max(0, data.baseValue or 0)
+    local heal = math.max(0, math.min(amount, (stats.max.hp or 0) - stats.current.hp))
+    stats.current.hp = stats.current.hp + heal
+    data.result.success = heal > 0
+    data.result.restored = heal
+    data.result.actualHeal = heal
+    data.result.newHealth = stats.current.hp
+    if heal <= 0 then data.result.reason = "at_max" end
+    if heal > 0 and self.events then
         self.events:emit("HealingApplied", {
             source = data.source,
             target = data.target,
-            amount = healAmount,
+            effectId = data.effectId,
+            amount = heal,
+            actualHeal = heal,
             newHealth = stats.current.hp,
         })
     end
 end
 
-function _ruleEngineRecalcComputed(stats)
-    if not stats._baseComputed then
-        stats._baseComputed = {}
-        for k, v in pairs(stats.computed) do
-            stats._baseComputed[k] = v
-        end
+function _ruleEngineProcessEnergyRestore(self, data)
+    data.result = data.result or {}
+    local stats = _ruleEngineGetStatsComponent(self, data.target)
+    if not stats then
+        data.result.success, data.result.reason = false, "no_target_stats"
+        return
     end
-
-    for k, v in pairs(stats._baseComputed) do
-        stats.computed[k] = v
-    end
-
-    for _, mod in pairs(stats.modifiers) do
-        for field, value in pairs(mod) do
-            if stats.computed[field] ~= nil then
-                stats.computed[field] = stats.computed[field] + value
-            end
-        end
+    local amount = math.max(0, data.baseValue or 0)
+    local restored = math.max(0, math.min(amount, (stats.max.energy or 0) - stats.current.energy))
+    stats.current.energy = stats.current.energy + restored
+    data.result.success = restored > 0
+    data.result.restored = restored
+    data.result.actualAmount = restored
+    data.result.newEnergy = stats.current.energy
+    if restored <= 0 then data.result.reason = "at_max" end
+    if restored > 0 and self.events then
+        self.events:emit("EnergyRestored", {
+            source = data.source,
+            target = data.target,
+            effectId = data.effectId,
+            amount = restored,
+            actualAmount = restored,
+            newEnergy = stats.current.energy,
+        })
     end
 end
 
--- Private: Process buff apply
-function _ruleEngineProcessBuffApply(self, data)
-    -- Use buffs component
-    local buffs = _ruleEngineGetBuffsComponent(self, data.target)
-    local stats = _ruleEngineGetStatsComponent(self, data.target)
-    if not buffs then
-        debugPrint("[RuleEngine] No Buffs component for entity: " .. data.target)
-        return
+local function _ruleEngineCopyNumbers(source)
+    local copy = {}
+    for key, value in pairs(source or {}) do
+        if type(value) == "number" then copy[key] = value end
+    end
+    return copy
+end
+
+function _ruleEngineRecalculateStats(self, entityId, progressionDelta)
+    local stats = _ruleEngineGetStatsComponent(self, entityId)
+    if not stats then return false, "Entity has no Stats component" end
+    stats.base = stats.base or {}
+    stats.current = stats.current or {}
+    stats.max = stats.max or {}
+    stats.computed = stats.computed or {}
+    stats.modifiers = stats.modifiers or {}
+
+    local computedDefaults = {
+        weaponDamagePercent = 0, physicalDamageBonus = 0, blockChance = 0, blockPower = 0,
+        dodge = 0, hitRate = 0, handsPower = 0, critChance = 0.05, critMultiplier = 1.5,
+        fieldOfView = 8, naturalResistance = 0, controlResistance = 0, magicPower = 0,
+        damageAbsorb = 0, armorPenetration = 0, damageReduction = 0, defense = 0,
+    }
+    for key, value in pairs(computedDefaults) do
+        if stats.computed[key] == nil then stats.computed[key] = value end
+    end
+    if not stats._baseComputed then stats._baseComputed = _ruleEngineCopyNumbers(stats.computed) end
+    if not stats._baseAttributes then stats._baseAttributes = _ruleEngineCopyNumbers(stats.base) end
+    if stats._baseMaxHp == nil then stats._baseMaxHp = stats.max.hp or 0 end
+    if stats._baseMaxEnergy == nil then stats._baseMaxEnergy = stats.max.energy or 0 end
+    stats._progressionDeltas = stats._progressionDeltas or {maxHp = 0, maxEnergy = 0}
+    if progressionDelta then
+        stats._progressionDeltas.maxHp = stats._progressionDeltas.maxHp + (progressionDelta.maxHp or 0)
+        stats._progressionDeltas.maxEnergy = stats._progressionDeltas.maxEnergy + (progressionDelta.maxEnergy or 0)
     end
 
-    local buffDef = self.buffs[data.buffId]
+    stats.computed = _ruleEngineCopyNumbers(stats._baseComputed)
+    local strength = math.max(0, stats.base.strength or 0)
+    local agility = math.max(0, stats.base.agility or 0)
+    local sensing = math.max(0, stats.base.sensing or 0)
+    local spirit = math.max(0, stats.base.spirit or 0)
+    local magic = math.max(0, stats.base.magic or 0)
+    local tenacity = math.max(0, stats.base.tenacity or 0)
+    stats.computed.weaponDamagePercent = (stats.computed.weaponDamagePercent or 0) + strength * 0.01
+    stats.computed.blockChance = (stats.computed.blockChance or 0) + strength * 1.5
+    stats.computed.blockPower = (stats.computed.blockPower or 0) + strength
+    stats.computed.dodge = (stats.computed.dodge or 0) + agility
+    stats.computed.hitRate = (stats.computed.hitRate or 0) + agility
+    stats.computed.handsPower = (stats.computed.handsPower or 0) + agility * 0.006
+    stats.computed.critChance = (stats.computed.critChance or 0.05) + sensing * 0.01
+    stats.computed.critMultiplier = (stats.computed.critMultiplier or 1.5) + sensing * 0.02
+    stats.computed.fieldOfView = math.min(20, (stats.computed.fieldOfView or 0) + math.floor(sensing * 0.1))
+    stats.computed.naturalResistance = (stats.computed.naturalResistance or 0) + spirit * 0.01
+    stats.computed.magicPower = (stats.computed.magicPower or 0) + magic * 0.01
+    stats.computed.controlResistance = (stats.computed.controlResistance or 0) + tenacity * 0.01
 
-    if not buffDef then
-        debugPrint("[RuleEngine] Buff definition not found: " .. data.buffId)
-        return
-    end
-
-    local existing = buffs.activeBuffs[data.buffId]
-
-    if existing then
-        -- Handle stack type
-        if buffDef.stackType == BuffDef.StackType.REPLACE then
-            existing.duration = data.duration
-            existing.stacks = 1
-        elseif buffDef.stackType == BuffDef.StackType.STACK then
-            if existing.stacks < buffDef.maxStack then
-                existing.stacks = existing.stacks + 1
+    local maxHp = stats._baseMaxHp + ((stats.base.spirit or 0) - (stats._baseAttributes.spirit or 0)) * 2
+        + stats._progressionDeltas.maxHp
+    local maxEnergy = stats._baseMaxEnergy + stats._progressionDeltas.maxEnergy
+    for _, modifier in pairs(stats.modifiers) do
+        for field, value in pairs(modifier) do
+            if type(value) == "number" then
+                if field == "maxHp" or field == "max.hp" then
+                    maxHp = maxHp + value
+                elseif field == "maxEnergy" or field == "max.energy" then
+                    maxEnergy = maxEnergy + value
+                elseif stats.computed[field] ~= nil then
+                    stats.computed[field] = stats.computed[field] + value
+                end
             end
-            existing.duration = data.duration
-        elseif buffDef.stackType == BuffDef.StackType.REFRESH then
-            existing.duration = data.duration
         end
-        existing.permanent = data.permanent or existing.permanent
+    end
+    stats.max.hp = math.max(1, maxHp)
+    stats.max.energy = math.max(0, maxEnergy)
+    stats.current.hp = math.min(stats.current.hp or 0, stats.max.hp)
+    stats.current.energy = math.min(stats.current.energy or 0, stats.max.energy)
+    return true, stats
+end
+
+-- Private: Process buff apply
+function _ruleEngineRemoveBuff(self, entityId, buffId, reason)
+    local buffs = _ruleEngineGetBuffsComponent(self, entityId)
+    if not buffs or not buffs.activeBuffs or not buffs.activeBuffs[buffId] then return false end
+    local removed = buffs.activeBuffs[buffId]
+    buffs.activeBuffs[buffId] = nil
+    local stats = _ruleEngineGetStatsComponent(self, entityId)
+    if stats and stats.modifiers then
+        stats.modifiers[buffId] = nil
+        _ruleEngineRecalculateStats(self, entityId)
+    end
+    if self.events then
+        local data = {entity = entityId, buffId = buffId, reason = reason or "removed"}
+        self.events:emit("BuffRemoved", data)
+        self.events:emit("StatusChanged", {
+            entity = entityId, buffId = buffId, active = false,
+            duration = removed.duration, reason = data.reason,
+        })
+        if reason == "expired" or reason == "absorbed" then
+            self.events:emit("BuffExpired", data)
+        end
+    end
+    return true, removed
+end
+
+local function _ruleEngineDeferNextTick(self, entityId)
+    local isPlayer = self.world.components.Player and self.world.components.Player[entityId] ~= nil
+    local turnSystem = self.world:getSystem("TurnSystem")
+    return isPlayer and (self._turnPhase == "enemy"
+        or (turnSystem and turnSystem.currentPhase == "enemy")) or false
+end
+
+function _ruleEngineProcessBuffApply(self, data)
+    data.result = data.result or {}
+    local buffDef = self.buffs[data.buffId]
+    if not buffDef then
+        data.result.success, data.result.reason = false, "unknown_buff"
+        return
+    end
+    local chance = data.chance
+    local controlledStatus = data.buffId == "stunned" or data.buffId == "confused"
+    if controlledStatus then
+        local stats = _ruleEngineGetStatsComponent(self, data.target)
+        local resistance = stats and stats.computed.controlResistance or 0
+        chance = (chance == nil and 1 or chance)
+            * (1 - math.max(0, math.min(1, resistance)))
+    end
+    if chance ~= nil and (data.chance ~= nil or controlledStatus) then
+        if math.random() >= chance then
+            data.result.success, data.result.reason = false, "resisted"
+            if self.events then
+                self.events:emit("StatusResisted", {
+                    source = data.source, target = data.target, buffId = data.buffId, chance = chance,
+                })
+            end
+            return
+        end
+    end
+
+    local buffs = _ruleEngineGetBuffsComponent(self, data.target)
+    if not buffs then
+        buffs = {activeBuffs = {}}
+        self.world:addComponent(data.target, "Buffs", buffs)
+    end
+    buffs.activeBuffs = buffs.activeBuffs or {}
+    local duration = data.duration
+    if duration == nil then duration = buffDef.defaultDuration end
+    local existing = buffs.activeBuffs[data.buffId]
+    local isNew = existing == nil
+    local deferTick = _ruleEngineDeferNextTick(self, data.target)
+    local active
+    if existing then
+        if buffDef.stackType == BuffDef.StackType.STACK then
+            existing.stacks = math.min(buffDef.maxStack, (existing.stacks or 1) + 1)
+        else
+            existing.stacks = 1
+        end
+        existing.duration = duration
+        existing.source = data.source or existing.source
+        existing.definition = buffDef
+        existing.permanent = data.permanent or existing.permanent or false
+        existing.freshTick = deferTick
+        active = existing
     else
-        -- New buff
-        buffs.activeBuffs[data.buffId] = {
-            duration = data.duration,
+        active = {
+            duration = duration,
             stacks = 1,
             source = data.source,
             definition = buffDef,
             permanent = data.permanent or false,
+            freshTick = deferTick,
         }
+        buffs.activeBuffs[data.buffId] = active
     end
 
-    -- Emit buff added event
+    local stats = _ruleEngineGetStatsComponent(self, data.target)
+    if stats then
+        stats.modifiers = stats.modifiers or {}
+        if buffDef.statModifiers and next(buffDef.statModifiers) then
+            local effective = {}
+            for field, value in pairs(buffDef.statModifiers) do
+                effective[field] = value * (active.stacks or 1)
+            end
+            stats.modifiers[data.buffId] = effective
+        end
+        _ruleEngineRecalculateStats(self, data.target)
+        if isNew and buffDef.resourceOnApply then
+            for resource, amount in pairs(buffDef.resourceOnApply) do
+                local maxValue = resource == "hp" and stats.max.hp or stats.max.energy
+                stats.current[resource] = math.min(maxValue, (stats.current[resource] or 0) + amount)
+            end
+        end
+    end
+
+    data.result.success = true
+    data.result.duration = active.duration
+    data.result.stacks = active.stacks
     if self.events then
-        self.events:emit("BuffAdded", {
+        local eventData = {
+            source = data.source,
             entity = data.target,
+            target = data.target,
             buffId = data.buffId,
-            stacks = buffs.activeBuffs[data.buffId].stacks,
-            duration = buffs.activeBuffs[data.buffId].duration,
+            stacks = active.stacks,
+            duration = active.duration,
+            permanent = active.permanent,
+        }
+        self.events:emit("BuffAdded", eventData)
+        self.events:emit("StatusApplied", eventData)
+        self.events:emit("StatusChanged", {
+            entity = data.target, buffId = data.buffId, active = true,
+            duration = active.duration, stacks = active.stacks,
         })
     end
+end
 
-    if buffDef.statModifiers and next(buffDef.statModifiers) and stats then
-        local active = buffs.activeBuffs[data.buffId]
-        local stacks = active and active.stacks or 1
-        local effective = {}
-        for field, value in pairs(buffDef.statModifiers) do
-            effective[field] = value * stacks
+function _ruleEngineProcessConsumable(self, data)
+    data.result = data.result or {}
+    local effect = self.effects[data.effectId]
+    local targetId = data.target or data.source
+    if not effect then
+        data.result.success, data.result.reason = false, "unknown_effect"
+        return
+    end
+    local baseValue = data.baseValue
+    if baseValue == nil then baseValue = effect.value or 0 end
+    local cured = {}
+    for _, buffId in ipairs(effect.cures or {}) do
+        if _ruleEngineRemoveBuff(self, targetId, buffId, "cleansed") then
+            cured[#cured + 1] = buffId
         end
-        stats.modifiers[data.buffId] = effective
-        _ruleEngineRecalcComputed(stats)
+    end
+    local applied = {success = false}
+    if effect.type == EffectDef.Type.HEAL then
+        _ruleEngineProcessHeal(self, {
+            source = data.source, target = targetId, effectId = data.effectId,
+            baseValue = baseValue, result = applied,
+        })
+    elseif effect.type == EffectDef.Type.RESTORE_ENERGY then
+        _ruleEngineProcessEnergyRestore(self, {
+            source = data.source, target = targetId, effectId = data.effectId,
+            baseValue = baseValue, result = applied,
+        })
+    else
+        data.result.success, data.result.reason = false, "unsupported_consumable_effect"
+        return
+    end
+    data.result.success = applied.success == true or #cured > 0
+    data.result.restored = applied.restored or 0
+    data.result.actualHeal = applied.actualHeal or 0
+    data.result.actualAmount = applied.actualAmount or 0
+    data.result.newHealth = applied.newHealth
+    data.result.newEnergy = applied.newEnergy
+    data.result.cured = cured
+    if not data.result.success then data.result.reason = applied.reason or "no_effect" end
+    if self.events then
+        self.events:emit("ConsumableEffectResolved", {
+            source = data.source, target = targetId, effectId = data.effectId,
+            success = data.result.success, result = data.result,
+        })
     end
 end
 
@@ -680,88 +1364,140 @@ function _ruleEngineCheckDeath(self, entityId, killerId)
     end
 end
 
--- Private: Process buff tick (DOT/HOT damage)
 function _ruleEngineProcessBuffTick(self, data)
-    if not data.entity or not data.effectId then
-        debugPrint("[RuleEngine] BuffTickRequest missing entity or effectId")
+    if not data.entity or not data.effectId then return end
+    local buffs = _ruleEngineGetBuffsComponent(self, data.entity)
+    local buffData = buffs and buffs.activeBuffs and buffs.activeBuffs[data.buffId]
+    local isDot = buffData and buffData.definition and buffData.definition.type == BuffDef.Type.DOT
+    _ruleEngineApplyEffect(self, data.effectId, data.source, data.entity, {
+        isDot = isDot == true,
+        cannotMiss = true,
+    })
+end
+
+function _ruleEngineRelocateEntity(self, entityId, x, y, options)
+    options = options or {}
+    local position = self.world.components.Position and self.world.components.Position[entityId]
+    if not position then return false, "Entity has no Position component" end
+    if x < 1 or y < 1 then return false, "Target out of bounds" end
+    local mapRenderer = self.world:getSystem("MapRenderer")
+    if mapRenderer then
+        if mapRenderer.width and x > mapRenderer.width then return false, "Target out of bounds" end
+        if mapRenderer.height and y > mapRenderer.height then return false, "Target out of bounds" end
+        if mapRenderer:isSolid(x, y) then return false, "Target is blocked" end
+    end
+    for _, otherId in ipairs(self.world:getSpatialHash():getAt(x, y) or {}) do
+        if otherId ~= entityId then return false, "Target is occupied" end
+    end
+    local oldX, oldY = position.x, position.y
+    self.world:setComponent(entityId, "Position", {x = x, y = y})
+    local tweenSystem = _ruleEngineGetTweenSystem(self)
+    if tweenSystem then tweenSystem:startTween(entityId, oldX, oldY) end
+    if self.events then
+        self.events:emit("EntityRelocated", {
+            entity = entityId, fromX = oldX, fromY = oldY, toX = x, toY = y,
+            skipOpportunityAttack = options.skipOpportunityAttack == true,
+        })
+    end
+    return true
+end
+
+function _ruleEngineProcessKnockback(self, data)
+    data.result = data.result or {}
+    local targetId = data.target
+    local targetStats = _ruleEngineGetStatsComponent(self, targetId)
+    if not targetId or (targetStats and targetStats.current.hp <= 0) then return end
+    local targetPos = self.world.components.Position and self.world.components.Position[targetId]
+    local sourcePos = self.world.components.Position and self.world.components.Position[data.source]
+    if not targetPos or not sourcePos then return end
+
+    local resistance = targetStats and targetStats.computed.controlResistance or 0
+    local chance = (data.chance == nil and 1 or data.chance)
+        * (1 - math.max(0, math.min(1, resistance)))
+    if math.random() >= chance then
+        data.result.success, data.result.reason = false, "resisted"
+        if self.events then
+            self.events:emit("KnockbackResisted", {
+                source = data.source, target = targetId, chance = chance,
+            })
+        end
         return
     end
 
-    -- Apply the tick effect (damage or heal)
-    _ruleEngineApplyEffect(self, data.effectId, data.source, data.entity)
-end
-
--- Private: Process knockback
-function _ruleEngineProcessKnockback(self, data)
-    local targetId = data.target
-    if not targetId then return end
-
-    local stats = _ruleEngineGetStatsComponent(self, targetId)
-    if stats and stats.current.hp <= 0 then return end
-
-    local targetPos = self.world.components.Position and self.world.components.Position[targetId]
-    if not targetPos then return end
-
-    local sourcePos = self.world.components.Position and self.world.components.Position[data.source]
-    if not sourcePos then return end
-
-    local dx = 0
-    local dy = 0
-    if targetPos.x > sourcePos.x then dx = 1
-    elseif targetPos.x < sourcePos.x then dx = -1 end
-    if targetPos.y > sourcePos.y then dy = 1
-    elseif targetPos.y < sourcePos.y then dy = -1 end
-
+    local dx = targetPos.x > sourcePos.x and 1 or (targetPos.x < sourcePos.x and -1 or 0)
+    local dy = targetPos.y > sourcePos.y and 1 or (targetPos.y < sourcePos.y and -1 or 0)
     if dx == 0 and dy == 0 then return end
-
     local mapRenderer = self.world:getSystem("MapRenderer")
-    local mapW = mapRenderer and mapRenderer.width or 0
-    local mapH = mapRenderer and mapRenderer.height or 0
-    local spatialHash = self.world:getSpatialHash()
-
-    local currentX = targetPos.x
-    local currentY = targetPos.y
-    local distance = data.distance or 1
-
-    for step = 1, distance do
-        local nextX = currentX + dx
-        local nextY = currentY + dy
-
-        if nextX < 1 or nextX > mapW or nextY < 1 or nextY > mapH then
+    local mapW, mapH = mapRenderer and mapRenderer.width or 0, mapRenderer and mapRenderer.height or 0
+    local currentX, currentY = targetPos.x, targetPos.y
+    local collision
+    for _ = 1, math.max(1, data.distance or 1) do
+        local nextX, nextY = currentX + dx, currentY + dy
+        if nextX < 1 or nextY < 1 or (mapW > 0 and nextX > mapW) or (mapH > 0 and nextY > mapH) then
+            collision = {x = nextX, y = nextY, kind = "bounds"}
             break
         end
         if mapRenderer and mapRenderer:isSolid(nextX, nextY) then
+            collision = {x = nextX, y = nextY, kind = "wall"}
             break
         end
-        local entities = spatialHash:getAt(nextX, nextY)
-        if entities and #entities > 0 then
+        local occupied = false
+        for _, otherId in ipairs(self.world:getSpatialHash():getAt(nextX, nextY) or {}) do
+            if otherId ~= targetId then occupied = true break end
+        end
+        if occupied then
+            collision = {x = nextX, y = nextY, kind = "entity"}
             break
         end
-
-        currentX = nextX
-        currentY = nextY
+        currentX, currentY = nextX, nextY
     end
 
-    if currentX == targetPos.x and currentY == targetPos.y then return end
-
-    local oldX = targetPos.x
-    local oldY = targetPos.y
-    self.world:setComponent(targetId, "Position", {x = currentX, y = currentY})
-
-    local tweenSystem = _ruleEngineGetTweenSystem(self)
-    if tweenSystem then
-        tweenSystem:startTween(targetId, oldX, oldY)
+    local moved = currentX ~= targetPos.x or currentY ~= targetPos.y
+    if moved then
+        _ruleEngineRelocateEntity(self, targetId, currentX, currentY, {skipOpportunityAttack = true})
+        if self.events then
+            self.events:emit("KnockbackApplied", {
+                source = data.source, target = targetId,
+                fromX = targetPos.x, fromY = targetPos.y, toX = currentX, toY = currentY,
+            })
+        end
     end
+    data.result.success = moved
 
-    if self.events then
-        self.events:emit("KnockbackApplied", {
-            source = data.source,
-            target = targetId,
-            fromX = oldX,
-            fromY = oldY,
-            toX = currentX,
-            toY = currentY,
-        })
+    if collision then
+        local attackerStats = _ruleEngineGetStatsComponent(self, data.source)
+        local strength = attackerStats and attackerStats.base.strength or 10
+        local agility = attackerStats and attackerStats.base.agility or 10
+        local attackDamage = data.attackDamage or 0
+        local collisionDamage = math.max(1, math.floor(attackDamage * 0.25
+            * (1 + (strength - 10) * 0.02 + (agility - 10) * 0.01)))
+        data.result.collision = collision
+        data.result.collisionDamage = collisionDamage
+        if self.events then
+            self.events:emit("KnockbackCollision", {
+                source = data.source, target = targetId,
+                x = collision.x, y = collision.y, collisionType = collision.kind,
+                collisionDamage = collisionDamage,
+            })
+            self.events:emit("DamageRequest", {
+                source = data.source, target = targetId,
+                baseValue = collisionDamage, damageType = EffectDef.DamageType.PHYSICAL,
+                cannotMiss = true, isCollision = true, result = {},
+            })
+        else
+            _ruleEngineProcessDamage(self, {
+                source = data.source, target = targetId,
+                baseValue = collisionDamage, damageType = EffectDef.DamageType.PHYSICAL,
+                cannotMiss = true, isCollision = true, result = {},
+            })
+        end
+        if collision.kind == "wall" then
+            local stunRequest = {
+                source = data.source, target = targetId, buffId = "stunned", duration = 1, chance = 0.5,
+            }
+            if self.events then self.events:emit("BuffApplyRequest", stunRequest)
+            else _ruleEngineProcessBuffApply(self, stunRequest) end
+        end
     end
 end
 
@@ -795,54 +1531,54 @@ function _ruleEngineReduceCooldowns(self)
     end
 end
 
--- Private: Process buff ticks and expiration
 function _ruleEngineProcessBuffTicks(self)
-    if not self.world.components.Buffs then
-        debugPrint("[RuleEngine] No Buffs component found")
-        return
-    end
-
+    if not self.world.components.Buffs then return end
     for entityId, buffs in pairs(self.world.components.Buffs) do
-        if not buffs.activeBuffs then goto continue end
-
-        for buffId, buffData in pairs(buffs.activeBuffs) do
-            if not buffData.permanent then
-                -- First reduce duration and check expiration
-                buffData.duration = buffData.duration - 1
-
-                -- Only emit tick and keep buff if duration is still >= 0 after reduction
-                if buffData.duration >= 0 then
-                    -- Emit tick event if buff has tickEffect (tick happens AFTER this turn)
-                    if buffData.definition and buffData.definition.tickEffect and self.events then
-                        self.events:emit("BuffTickRequest", {
-                            entity = entityId,
-                            buffId = buffId,
-                            effectId = buffData.definition.tickEffect,
-                            source = buffData.source,
-                            stacks = buffData.stacks,
-                        })
+        local buffIds = {}
+        for buffId in pairs((buffs and buffs.activeBuffs) or {}) do buffIds[#buffIds + 1] = buffId end
+        table.sort(buffIds)
+        for _, buffId in ipairs(buffIds) do
+            local buffData = buffs.activeBuffs[buffId]
+            if buffData and not buffData.permanent and buffData.duration ~= PERMANENT_BUFF_DURATION then
+                if buffData.freshTick then
+                    buffData.freshTick = false
+                else
+                    if buffData.duration > 0 and buffData.definition and buffData.definition.tickEffect then
+                        local remaining = buffData.duration
+                        if self.events then
+                            self.events:emit("BuffTickRequest", {
+                                entity = entityId, buffId = buffId,
+                                effectId = buffData.definition.tickEffect,
+                                source = buffData.source, stacks = buffData.stacks,
+                            })
+                        else
+                            _ruleEngineProcessBuffTick(self, {
+                                entity = entityId, buffId = buffId,
+                                effectId = buffData.definition.tickEffect,
+                                source = buffData.source, stacks = buffData.stacks,
+                            })
+                        end
+                        if self.events then
+                            self.events:emit("BuffTicked", {
+                                entity = entityId, buffId = buffId,
+                                duration = remaining, stacks = buffData.stacks,
+                            })
+                        end
                     end
-                end
-
-                -- Remove buff if duration expired
-                if buffData.duration < 0 then
-                    buffs.activeBuffs[buffId] = nil
-                    local stats = _ruleEngineGetStatsComponent(self, entityId)
-                    if stats and stats.modifiers and stats.modifiers[buffId] then
-                        stats.modifiers[buffId] = nil
-                        _ruleEngineRecalcComputed(stats)
-                    end
-                    if self.events then
-                        self.events:emit("BuffExpired", {
-                            entity = entityId,
-                            buffId = buffId,
-                        })
+                    buffData.duration = (buffData.duration or 0) - 1
+                    if buffData.duration <= 0 then
+                        _ruleEngineRemoveBuff(self, entityId, buffId, "expired")
+                    else
+                        if self.events then
+                            self.events:emit("StatusChanged", {
+                                entity = entityId, buffId = buffId, active = true,
+                                duration = buffData.duration, stacks = buffData.stacks,
+                            })
+                        end
                     end
                 end
             end
         end
-
-        ::continue::
     end
 end
 
@@ -872,58 +1608,57 @@ function _ruleEngineGetAbilityInfo(self, entityId, abilityId)
     }
 end
 
--- Apply passive abilities for an entity (called when entity spawns)
--- Scans entity's abilities for PASSIVE mode abilities and applies their permanent buffs
--- @param entityId number
-function _ruleEngineApplyPassiveAbilities(self, entityId)
-    local comp = _ruleEngineGetAbilityComponent(self, entityId)
-    if not comp then return end
-
-    for abilityId in pairs(comp.abilities) do
-        local ability = self.abilities[abilityId]
-        if ability and ability.mode == AbilityDef.Mode.PASSIVE then
-            local buffId = ability.passiveBuff
-            if buffId and self.buffs[buffId] then
-                if self.events then
-                    self.events:emit("BuffApplyRequest", {
-                        source = entityId,
-                        target = entityId,
-                        buffId = buffId,
-                        duration = PERMANENT_BUFF_DURATION,
-                        permanent = true,
-                    })
-                end
-            end
-        end
+local function _ruleEnginePassiveRequirementsMet(self, entityId, ability)
+    local required = ability.requiresWeaponTags or ability.requiredWeaponTags
+    if not required or #required == 0 then return true end
+    local weapon = _ruleEngineGetResolvedWeaponStats(self, entityId)
+    local definition = WeaponDef.builtin[weapon.weaponId] or WeaponDef.builtin.fists
+    local tags = weapon.tags or definition.tags or {}
+    for _, requiredTag in ipairs(required) do
+        if not _ruleEngineContainsTag(tags, requiredTag) then return false end
     end
+    return true
 end
 
--- Remove passive abilities buffs for an entity (called before entity death/despawn)
--- Cleans up modifiers and recalculates computed stats
--- @param entityId number
-function _ruleEngineRemovePassiveAbilities(self, entityId)
-    local stats = _ruleEngineGetStatsComponent(self, entityId)
-    if not stats then return end
-
-    local buffs = _ruleEngineGetBuffsComponent(self, entityId)
-    if not buffs or not buffs.activeBuffs then return end
-
+function _ruleEngineApplyPassiveAbilities(self, entityId)
     local comp = _ruleEngineGetAbilityComponent(self, entityId)
-    if not comp then return end
-
-    for abilityId in pairs(comp.abilities) do
+    if not comp then return false end
+    for abilityId in pairs(comp.abilities or {}) do
         local ability = self.abilities[abilityId]
         if ability and ability.mode == AbilityDef.Mode.PASSIVE and ability.passiveBuff then
-            local buffId = ability.passiveBuff
-            if buffs.activeBuffs[buffId] and buffs.activeBuffs[buffId].permanent then
-                buffs.activeBuffs[buffId] = nil
-                if stats.modifiers and stats.modifiers[buffId] then
-                    stats.modifiers[buffId] = nil
-                    _ruleEngineRecalcComputed(stats)
+            local buffs = _ruleEngineGetBuffsComponent(self, entityId)
+            local active = buffs and buffs.activeBuffs and buffs.activeBuffs[ability.passiveBuff]
+            if _ruleEnginePassiveRequirementsMet(self, entityId, ability) then
+                if not active then
+                    local request = {
+                        source = entityId, target = entityId, buffId = ability.passiveBuff,
+                        duration = PERMANENT_BUFF_DURATION, permanent = true,
+                    }
+                    if self.events then self.events:emit("BuffApplyRequest", request)
+                    else _ruleEngineProcessBuffApply(self, request) end
                 end
+            elseif active and active.permanent then
+                _ruleEngineRemoveBuff(self, entityId, ability.passiveBuff, "requirements_lost")
             end
         end
     end
+    return true
+end
+
+function _ruleEngineRemovePassiveAbilities(self, entityId)
+    local comp = _ruleEngineGetAbilityComponent(self, entityId)
+    if not comp then return false end
+    for abilityId in pairs(comp.abilities or {}) do
+        local ability = self.abilities[abilityId]
+        if ability and ability.mode == AbilityDef.Mode.PASSIVE and ability.passiveBuff then
+            local buffs = _ruleEngineGetBuffsComponent(self, entityId)
+            local active = buffs and buffs.activeBuffs and buffs.activeBuffs[ability.passiveBuff]
+            if active and active.permanent then
+                _ruleEngineRemoveBuff(self, entityId, ability.passiveBuff, "passive_removed")
+            end
+        end
+    end
+    return true
 end
 
 return {createRuleEngine = createRuleEngine}

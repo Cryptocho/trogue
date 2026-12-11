@@ -3,6 +3,7 @@
 -- Add future test modules to this list; tests need no external test framework.
 local modules = {
     "tests.test_preflight",
+    "tests.test_combat",
 }
 
 local registered = {}
