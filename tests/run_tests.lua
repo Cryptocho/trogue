@@ -14,6 +14,7 @@ local modules = {
     "tests.test_combat_feedback",
     "tests.test_sprite_render",
     "tests.test_viewport_ui",
+    "tests.test_inventory_view",
 }
 
 local registered = {}

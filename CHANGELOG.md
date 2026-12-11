@@ -2,7 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]### 2K 大屏与动态窗口缩放
+## [Unreleased]
+
+### 装备栏与背包像素界面
+
+- 影响的文件: `src/systems/inventory_ui.lua`, `src/ui/skin.lua`, `tests/test_inventory_view.lua`, `tests/run_tests.lua`
+- 像素素材: `src/assets/ui/inventory/generate_art.py`, `src/assets/ui/inventory/ghost_armor.png`, `src/assets/ui/inventory/ghost_helmet.png`, `src/assets/ui/inventory/ghost_main_hand.png`, `src/assets/ui/inventory/ghost_off_hand.png`, `src/assets/ui/inventory/inv_l_cell.png`, `src/assets/ui/inventory/inv_l_corner.png`, `src/assets/ui/inventory/inv_l_edge.png`, `src/assets/ui/inventory/inv_l_fill.png`, `src/assets/ui/inventory/inv_l_socket.png`, `src/assets/ui/inventory/inv_s_cell.png`, `src/assets/ui/inventory/inv_s_corner.png`, `src/assets/ui/inventory/inv_s_edge.png`, `src/assets/ui/inventory/inv_s_fill.png`, `src/assets/ui/inventory/inv_s_socket.png`
+- 边框四角锚定，直边和底纹平铺；背包格与装备槽使用两套尺寸的专用画片，四个空装备槽各有剪影。
+- 品级以槽内半透明底染和细边显示，保留物品原色；键盘选中和鼠标悬停使用单独轮廓。
+- 旧 PixelLab 皮肤保留，修复九切片底边丢失并按整数素材倍率绘制大屏边框。
+
+### 2K 大屏与动态窗口缩放
 
 - 影响的文件: `src/main.lua`, `src/ui/viewport.lua`, `src/ui/game_hud.lua`, `src/ui/character_modal.lua`, `src/systems/input.lua`, `src/systems/map_renderer.lua`, `src/systems/render.lua`, `src/runtime_smoke.lua`, `src/runtime_smoke_extended.lua`, `tests/run_tests.lua`, `tests/run_isolated_smoke.sh`, `tests/test_controls.lua`, `tests/test_viewport_ui.lua`
 - 大屏桌面默认启动更大的可调整窗口，不开启全屏。世界采用整数倍像素缩放，HUD 和角色面板按视口适配，迷雾规则不变。

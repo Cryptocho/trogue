@@ -1,5 +1,6 @@
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
+local Skin = require("src.ui.skin")
 
 local CombatFeedback = {}
 
@@ -323,11 +324,7 @@ local function createCombatFeedback(world, bus)
         offsetY = isFinite(offsetY) and offsetY or 0
 
         if type(graphics.push) == "function" then graphics.push("all") end
-        local font
-        local skinOk, skin = pcall(require, "src.ui.skin")
-        if skinOk and skin and type(skin.getFont) == "function" then
-            font = skin.getFont(FONT_SIZE)
-        end
+        local font = Skin.getFont(FONT_SIZE)
         if font and type(graphics.setFont) == "function" then graphics.setFont(font) end
 
         for _, label in ipairs(self.labels) do
