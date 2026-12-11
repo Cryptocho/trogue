@@ -469,7 +469,7 @@ function InventorySystem:_handleEquip(data)
     -- Free the incoming item's cells before returning the replaced item.
     local oldRow, oldCol = item.row, item.col
     self:clearGridOnly(inv, data.itemKey)
-    if oldItemKey and not self:_handleUnequip({entity = data.entity, slot = slot}) then
+    if oldItemKey and not self:_handleUnequip({entity = data.entity, slot = slot}, slot == "main_hand") then
         item.row = oldRow
         item.col = oldCol
         for r = oldRow, oldRow + itemDef.gridHeight - 1 do
@@ -505,7 +505,7 @@ end
 
 -- Unequip
 
-function InventorySystem:_handleUnequip(data)
+function InventorySystem:_handleUnequip(data, deferMainHandPassiveRefresh)
     if not data.entity or not data.slot then return false end
 
     local inv = self.world:getComponent(data.entity, "Inventory")
@@ -540,7 +540,7 @@ function InventorySystem:_handleUnequip(data)
         end
     end
 
-    if data.slot == "main_hand" then
+    if data.slot == "main_hand" and not deferMainHandPassiveRefresh then
         self:_setMainHandWeapon(data.entity, "fists")
     end
     equip.slots[data.slot] = nil

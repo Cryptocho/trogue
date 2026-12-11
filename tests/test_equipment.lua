@@ -130,7 +130,7 @@ return function(register)
         assertEqual(ability.abilities.gs_heavy_cleave, nil, "later fixed slots stay locked")
         assertEqual(ability.abilities.gs_stance, nil)
         assertEqual(ability.abilities.gs_wolf_leap, nil)
-        assertEqual(ability.skillPoints, 0)
+        assertEqual(world:getComponent(playerId, "Player").skillPoints, 0)
 
         local tags = {}
         for _, tag in ipairs(WeaponDef.builtin.greatsword.tags) do tags[tag] = true end
@@ -158,6 +158,70 @@ return function(register)
         assertEqual(blankInv.items[1].itemId, "weapon_greatsword")
         assertEqual(blankInv.items[1].row, 0)
         assertEqual(world:getComponent(blankPlayerId, "Weapon").weaponId, "greatsword")
+    end)
+
+    register("weapon changes refresh Brutal Training once without passive stat drift", function()
+        local world, events, ruleEngine, inventorySystem = createFixture()
+        local playerId = spawnPlayer(world, {
+            Ability = {abilities = {gs_brutal_training = true}, cooldowns = {}},
+        })
+        local stats = world:getComponent(playerId, "Stats")
+        local buffs = world:getComponent(playerId, "Buffs")
+        local inv = world:getComponent(playerId, "Inventory")
+        ruleEngine:recalculateStats(playerId)
+        local baseCrit = stats.computed.critChance
+        local baseMaxEnergy = stats.max.energy
+
+        local applyCalls = 0
+        local applyPassiveAbilities = ruleEngine.applyPassiveAbilities
+        ruleEngine.applyPassiveAbilities = function(self, entityId)
+            applyCalls = applyCalls + 1
+            return applyPassiveAbilities(self, entityId)
+        end
+
+        local greatsword = addItem(inventorySystem, inv, "weapon_greatsword", 1, 1)
+        local shortsword = addItem(inventorySystem, inv, "weapon_shortsword", 1, 4)
+
+        events:emit("InventoryEquipItem", {entity = playerId, itemKey = greatsword})
+        assertEqual(applyCalls, 1, "equip refreshes the conditional passive once")
+        assertEqual(world:getComponent(playerId, "Weapon").weaponId, "greatsword")
+        assert(buffs.activeBuffs.gs_brutal_training_buff, "two-handed sword activates Brutal Training")
+        assertEqual(stats.max.energy, baseMaxEnergy + 5)
+        assertNear(stats.computed.critChance, baseCrit + 0.04)
+
+        events:emit("InventoryEquipItem", {entity = playerId, itemKey = shortsword})
+        assertEqual(applyCalls, 2, "a weapon swap refreshes once after the final weapon is set")
+        assertEqual(world:getComponent(playerId, "Weapon").weaponId, "shortsword")
+        assertEqual(buffs.activeBuffs.gs_brutal_training_buff, nil)
+        assertEqual(stats.max.energy, baseMaxEnergy)
+        assertNear(stats.computed.critChance, baseCrit)
+
+        events:emit("InventoryDropItem", {entity = playerId, itemKey = shortsword})
+        assertEqual(applyCalls, 2, "dropping an equipped weapon is rejected without refreshing")
+        events:emit("InventoryUnequipItem", {entity = playerId, slot = "main_hand"})
+        assertEqual(applyCalls, 3, "unequip refreshes once")
+        assertEqual(world:getComponent(playerId, "Weapon").weaponId, "fists")
+        assertEqual(stats.max.energy, baseMaxEnergy)
+        assertNear(stats.computed.critChance, baseCrit)
+
+        events:emit("InventoryDropItem", {entity = playerId, itemKey = shortsword})
+        assertEqual(applyCalls, 3, "dropping an unequipped item does not change the active weapon")
+        assertEqual(countItems(inv), 1)
+
+        for _ = 1, 20 do
+            events:emit("InventoryEquipItem", {entity = playerId, itemKey = greatsword})
+            assertEqual(applyCalls % 2, 0)
+            assert(buffs.activeBuffs.gs_brutal_training_buff)
+            assertEqual(stats.max.energy, baseMaxEnergy + 5)
+            assertNear(stats.computed.critChance, baseCrit + 0.04)
+
+            events:emit("InventoryUnequipItem", {entity = playerId, slot = "main_hand"})
+            assertEqual(applyCalls % 2, 1)
+            assertEqual(buffs.activeBuffs.gs_brutal_training_buff, nil)
+            assertEqual(stats.max.energy, baseMaxEnergy)
+            assertNear(stats.computed.critChance, baseCrit)
+            assertEqual(countItems(inv), 1, "weapon cycles do not duplicate inventory items")
+        end
     end)
 
     register("armor and helmet replace symmetrically without modifier drift", function()
