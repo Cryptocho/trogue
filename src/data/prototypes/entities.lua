@@ -1,6 +1,6 @@
 return {
     player = {
-        Renderable = {tileIndex = 2},
+        Renderable = {tileIndex = 2, sprite = "assets/sprites/player_greatsword.png", drawWidth = 24, drawHeight = 24},
         Player = {
             level = 1,
             currentXP = 0,
@@ -44,7 +44,6 @@ return {
         Ability = {
             abilities = {basic_attack = true, gs_step_slash = true},
             hotbar = {"basic_attack", "gs_step_slash", "gs_heavy_cleave", "gs_stance", "gs_wolf_leap"},
-            skillPoints = 0,
             cooldowns = {},
         },
         Buffs = {activeBuffs = {}},
@@ -63,14 +62,14 @@ return {
     },
 
     goblin = {
-        Renderable = {tileIndex = 3},
-        Actor = {},
+        Renderable = {tileIndex = 3, sprite = "assets/sprites/goblin.png", drawWidth = 24, drawHeight = 24},
+        Actor = {prototypeId = "goblin", displayName = "Goblin", xpReward = 25},
         AIState = {state = "idle", alertedTurn = 0, targetX = nil, targetY = nil},
         Weapon = {weaponId = "shortsword"},
         Stats = {
             base = {strength = 8, agility = 6, sensing = 3, spirit = 4, magic = 3, tenacity = 0},
-            current = {hp = 25, energy = 30},
-            max = {hp = 25, energy = 30},
+            current = {hp = 36, energy = 30},
+            max = {hp = 36, energy = 30},
             computed = {
                 physicalDamageBonus = 0,
                 blockChance = 0,
@@ -94,6 +93,7 @@ return {
                 heroicChance = 0,
                 damageAbsorb = 0,
                 armorPenetration = 0,
+                defense = 1,
                 damageReduction = 0,
             },
             modifiers = {},
@@ -106,14 +106,14 @@ return {
     },
 
     rat = {
-        Renderable = {tileIndex = 4},
-        Actor = {},
+        Renderable = {tileIndex = 4, sprite = "assets/sprites/rat.png", drawWidth = 16, drawHeight = 16},
+        Actor = {prototypeId = "rat", displayName = "Rat", xpReward = 10},
         AIState = {state = "idle", alertedTurn = 0, targetX = nil, targetY = nil},
         Weapon = {weaponId = "fangs"},
         Stats = {
             base = {strength = 4, agility = 8, sensing = 2, spirit = 2, magic = 2, tenacity = 0},
-            current = {hp = 3, energy = 20},
-            max = {hp = 3, energy = 20},
+            current = {hp = 14, energy = 20},
+            max = {hp = 14, energy = 20},
             computed = {
                 physicalDamageBonus = 0,
                 blockChance = 0,
@@ -123,7 +123,7 @@ return {
                 handsPower = 0,
                 critChance = 0.10,
                 critMultiplier = 1.5,
-                fieldOfView = 6,
+                fieldOfView = 5,
                 sanPower = 0,
                 naturalResistance = 0,
                 cooling = 0,
@@ -137,6 +137,7 @@ return {
                 heroicChance = 0,
                 damageAbsorb = 0,
                 armorPenetration = 0,
+                defense = 0,
                 damageReduction = 0,
             },
             modifiers = {},
@@ -149,14 +150,14 @@ return {
     },
 
     orc = {
-        Renderable = {tileIndex = 5},
-        Actor = {},
+        Renderable = {tileIndex = 5, sprite = "assets/sprites/orc.png", drawWidth = 24, drawHeight = 24},
+        Actor = {prototypeId = "orc", displayName = "Orc", xpReward = 45},
         AIState = {state = "idle", alertedTurn = 0, targetX = nil, targetY = nil},
         Weapon = {weaponId = "battle_axe"},
         Stats = {
             base = {strength = 12, agility = 3, sensing = 2, spirit = 5, magic = 2, tenacity = 0},
-            current = {hp = 35, energy = 40},
-            max = {hp = 35, energy = 40},
+            current = {hp = 65, energy = 40},
+            max = {hp = 65, energy = 40},
             computed = {
                 physicalDamageBonus = 0,
                 blockChance = 0,
@@ -166,7 +167,7 @@ return {
                 handsPower = 0,
                 critChance = 0.03,
                 critMultiplier = 1.5,
-                fieldOfView = 4,
+                fieldOfView = 5,
                 sanPower = 0,
                 naturalResistance = 0,
                 cooling = 0,
@@ -180,12 +181,55 @@ return {
                 heroicChance = 0,
                 damageAbsorb = 0,
                 armorPenetration = 0,
+                defense = 3,
                 damageReduction = 0,
             },
             modifiers = {},
         },
         Ability = {
             abilities = {punch = true},
+            cooldowns = {},
+        },
+        Buffs = {activeBuffs = {}},
+    },
+
+    mad_blue_wolf = {
+        Renderable = {
+            tileIndex = 5,
+            sprite = "assets/sprites/mad_blue_wolf.png",
+            drawWidth = 32,
+            drawHeight = 32,
+        },
+        Actor = {
+            prototypeId = "mad_blue_wolf",
+            displayName = "The Mad Blue Wolf",
+            xpReward = 150,
+            isBoss = true,
+        },
+        AIState = {state = "idle", alertedTurn = 0, targetX = nil, targetY = nil},
+        Weapon = {weaponId = "wolf_fangs"},
+        Stats = {
+            base = {strength = 10, agility = 5, sensing = 5, spirit = 5, magic = 5, tenacity = 0},
+            current = {hp = 150, energy = 80},
+            max = {hp = 150, energy = 80},
+            computed = {
+                physicalDamageBonus = 0,
+                blockChance = 0,
+                blockPower = 0,
+                dodge = 0,
+                hitRate = 0,
+                handsPower = 0,
+                critChance = 0.05,
+                critMultiplier = 1.5,
+                fieldOfView = 7,
+                defense = 3,
+                damageReduction = 0,
+                armorPenetration = 0,
+            },
+            modifiers = {},
+        },
+        Ability = {
+            abilities = {wolf_claw = true, wolf_pounce = true, wolf_howl = true},
             cooldowns = {},
         },
         Buffs = {activeBuffs = {}},

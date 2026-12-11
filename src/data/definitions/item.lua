@@ -23,6 +23,17 @@ local Rarity = {
     RARE     = "rare",
 }
 
+local function defaultItemSprite(def)
+    if def.id == "consumable_bandage" then
+        return "assets/sprites/drop_bandage.png"
+    elseif def.type == ItemType.WEAPON then
+        return "assets/sprites/drop_weapon.png"
+    elseif def.type == ItemType.EQUIPMENT then
+        return "assets/sprites/drop_armor.png"
+    end
+    return "assets/sprites/drop_potion.png"
+end
+
 local function createItemDef(def)
     return {
         id          = def.id          or error("Item id required"),
@@ -37,6 +48,8 @@ local function createItemDef(def)
         effectValue = def.effectValue or nil,
         statModifiers = def.statModifiers or nil,
         armorWeight = def.armorWeight or nil,
+        icon        = def.icon        or defaultItemSprite(def),
+        dropSprite  = def.dropSprite  or defaultItemSprite(def),
         rarity      = def.rarity      or Rarity.COMMON,
         tags        = def.tags        or {},
     }

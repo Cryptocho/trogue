@@ -3,24 +3,40 @@
 
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
+local ItemDef = require("src.data.definitions.item")
+
+local MISSING_SPRITE = {}
+
 
 local RenderSystem = {
     priority = 4,
     name = "RenderSystem",
 
-    tileset = nil,      -- tileset.png (enemies + map)
-    playerImage = nil,  -- image.png (player sprite, scaled to TILE_SIZE)
+    tileset = nil,
+    playerImage = nil,
     quads = {},
+    spriteCache = {},
 }
+
+RenderSystem.MISSING_SPRITE = MISSING_SPRITE
 
 function RenderSystem:init(world)
     self.world = world
+    self.spriteCache = {}
+
 
     local okTileset, tileset = pcall(love.graphics.newImage, "assets/tileset.png")
     self.tileset = okTileset and tileset or nil
 
     local okPlayer, playerImg = pcall(love.graphics.newImage, "assets/image.png")
     self.playerImage = okPlayer and playerImg or nil
+    if self.tileset and type(self.tileset.setFilter) == "function" then
+        pcall(self.tileset.setFilter, self.tileset, "nearest", "nearest")
+    end
+    if self.playerImage and type(self.playerImage.setFilter) == "function" then
+        pcall(self.playerImage.setFilter, self.playerImage, "nearest", "nearest")
+    end
+
 
     if self.playerImage then
         local imgW, imgH = self.playerImage:getDimensions()
@@ -52,6 +68,146 @@ function RenderSystem:update(world, dt)
     -- Rendering happens in draw()
 end
 
+-- Cache both successful loads and misses, so bad paths do not trigger disk
+-- loads every frame. Every successful image uses crisp nearest filtering.
+function RenderSystem:getSprite(path)
+    if type(path) ~= "string" or path == "" then return nil end
+    self.spriteCache = self.spriteCache or {}
+    local cached = self.spriteCache[path]
+    if cached ~= nil then
+        if cached == MISSING_SPRITE then return nil end
+        return cached
+    end
+
+    local graphics = love and love.graphics
+    if not graphics or type(graphics.newImage) ~= "function" then
+        self.spriteCache[path] = MISSING_SPRITE
+        return nil
+    end
+    local ok, image = pcall(graphics.newImage, path)
+    if not ok or image == nil then
+        self.spriteCache[path] = MISSING_SPRITE
+        return nil
+    end
+    if type(image.setFilter) == "function" then
+        pcall(image.setFilter, image, "nearest", "nearest")
+    end
+    self.spriteCache[path] = image
+    return image
+end
+
+local function validDimension(value)
+    return type(value) == "number" and value == value
+        and value > 0 and value < math.huge
+end
+
+local function imageDimensions(image)
+    if image and type(image.getDimensions) == "function" then
+        local ok, width, height = pcall(image.getDimensions, image)
+        if ok and validDimension(width) and validDimension(height) then
+            return width, height
+        end
+    end
+    return Config.TILE_SIZE, Config.TILE_SIZE
+end
+
+local function spriteDimensions(image, drawWidth, drawHeight)
+    local imageWidth, imageHeight = imageDimensions(image)
+    if validDimension(drawWidth) and validDimension(drawHeight) then
+        return drawWidth, drawHeight, imageWidth, imageHeight
+    elseif validDimension(drawWidth) then
+        return drawWidth, imageHeight * drawWidth / imageWidth, imageWidth, imageHeight
+    elseif validDimension(drawHeight) then
+        return imageWidth * drawHeight / imageHeight, drawHeight, imageWidth, imageHeight
+    end
+    return imageWidth, imageHeight, imageWidth, imageHeight
+end
+
+-- Pure pixel-coordinate helper: the sprite bottom-center sits on the tile's
+-- bottom-center. Kept public for GUI-free alignment tests.
+function RenderSystem.getSpriteDrawPosition(tileX, tileY, drawWidth, drawHeight)
+    local worldX, worldY = Coordinates.tileToWorld(tileX, tileY)
+    drawWidth = validDimension(drawWidth) and drawWidth or Config.TILE_SIZE
+    drawHeight = validDimension(drawHeight) and drawHeight or Config.TILE_SIZE
+    return worldX + Config.TILE_SIZE / 2 - drawWidth / 2,
+        worldY + Config.TILE_SIZE - drawHeight
+end
+
+function RenderSystem:drawSpriteAtTile(image, tileX, tileY, drawWidth, drawHeight, offsetX, offsetY)
+    local width, height, imageWidth, imageHeight =
+        spriteDimensions(image, drawWidth, drawHeight)
+    local x, y = RenderSystem.getSpriteDrawPosition(tileX, tileY, width, height)
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(image, x + (offsetX or 0), y + (offsetY or 0), 0,
+        width / imageWidth, height / imageHeight)
+    return width, height
+end
+
+function RenderSystem:_drawEntityGraphic(tileX, tileY, offsetX, offsetY, renderable, isPlayer)
+    renderable = renderable or {}
+    local sprite = renderable.sprite and self:getSprite(renderable.sprite)
+    if sprite then
+        self:drawSpriteAtTile(sprite, tileX, tileY, renderable.drawWidth,
+            renderable.drawHeight, offsetX, offsetY)
+        return
+    end
+
+    if isPlayer and self.playerImage then
+        self:drawSpriteAtTile(self.playerImage, tileX, tileY,
+            self.playerDrawW, self.playerDrawH, offsetX, offsetY)
+    elseif self.tileset and self.quads[renderable.tileIndex] then
+        local worldX, worldY = Coordinates.tileToWorld(tileX, tileY)
+        love.graphics.setColor(1, 1, 1, 1)
+        love.graphics.draw(self.tileset, self.quads[renderable.tileIndex],
+            worldX + (offsetX or 0), worldY + (offsetY or 0))
+    elseif isPlayer then
+        local worldX, worldY = Coordinates.tileToWorld(tileX, tileY)
+        love.graphics.setColor(0, 1, 1, 1)
+        love.graphics.rectangle("fill", worldX + (offsetX or 0),
+            worldY + (offsetY or 0), Config.TILE_SIZE, Config.TILE_SIZE)
+    else
+        local worldX, worldY = Coordinates.tileToWorld(tileX, tileY)
+        love.graphics.setColor(1, 0.5, 0.5, 1)
+        love.graphics.rectangle("fill", worldX + (offsetX or 0) + 1,
+            worldY + (offsetY or 0) + 1, Config.TILE_SIZE - 2, Config.TILE_SIZE - 2)
+    end
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
+function RenderSystem:_drawGroundItem(item, pos, offsetX, offsetY)
+    local itemDef = item and ItemDef.builtin[item.itemId]
+    local sprite = itemDef and itemDef.dropSprite and self:getSprite(itemDef.dropSprite)
+    if sprite then
+        self:drawSpriteAtTile(sprite, pos.x, pos.y, Config.TILE_SIZE,
+            Config.TILE_SIZE, offsetX, offsetY)
+        return true
+    end
+
+    local worldX, worldY = Coordinates.tileToWorld(pos.x, pos.y)
+    local x, y = worldX + (offsetX or 0), worldY + (offsetY or 0)
+    local itemId = tostring(item and item.itemId or "")
+    local red, green, blue = 0.95, 0.76, 0.2
+    if itemId:find("bandage", 1, true) then
+        red, green, blue = 0.88, 0.86, 0.72
+    elseif itemId:find("health", 1, true) then
+        red, green, blue = 0.9, 0.2, 0.2
+    elseif itemId:find("energy", 1, true) then
+        red, green, blue = 0.25, 0.55, 1
+    end
+
+    love.graphics.setColor(0.05, 0.04, 0.03, 0.95)
+    love.graphics.rectangle("fill", x + 3, y + 3, 10, 10)
+    love.graphics.setColor(red, green, blue, 1)
+    love.graphics.rectangle("fill", x + 4, y + 4, 8, 8)
+    if itemId:find("bandage", 1, true) then
+        love.graphics.setColor(0.75, 0.12, 0.12, 1)
+        love.graphics.rectangle("fill", x + 7, y + 5, 2, 6)
+        love.graphics.rectangle("fill", x + 5, y + 7, 6, 2)
+    end
+    love.graphics.setColor(1, 1, 1, 1)
+    return false
+end
+
 -- Ground loot is drawn after floor tiles and before y-sorted trees/actors, so
 -- trees occlude it naturally. Items outside current fog visibility stay hidden.
 function RenderSystem:drawGroundItems(world, offsetX, offsetY, fogOfWar)
@@ -62,27 +218,7 @@ function RenderSystem:drawGroundItems(world, offsetX, offsetY, fogOfWar)
         local pos = result.components.Position
         local item = result.components.InventoryItem
         if pos and item and (not fogOfWar or fogOfWar:isVisible(pos.x, pos.y)) then
-            local wx, wy = Coordinates.tileToWorld(pos.x, pos.y)
-            local x, y = wx + offsetX, wy + offsetY
-            local itemId = tostring(item.itemId or "")
-            local red, green, blue = 0.95, 0.76, 0.2
-            if itemId:find("bandage", 1, true) then
-                red, green, blue = 0.88, 0.86, 0.72
-            elseif itemId:find("health", 1, true) then
-                red, green, blue = 0.9, 0.2, 0.2
-            elseif itemId:find("energy", 1, true) then
-                red, green, blue = 0.25, 0.55, 1
-            end
-
-            love.graphics.setColor(0.05, 0.04, 0.03, 0.95)
-            love.graphics.rectangle("fill", x + 3, y + 3, 10, 10)
-            love.graphics.setColor(red, green, blue, 1)
-            love.graphics.rectangle("fill", x + 4, y + 4, 8, 8)
-            if itemId:find("bandage", 1, true) then
-                love.graphics.setColor(0.75, 0.12, 0.12, 1)
-                love.graphics.rectangle("fill", x + 7, y + 5, 2, 6)
-                love.graphics.rectangle("fill", x + 5, y + 7, 6, 2)
-            end
+            self:_drawGroundItem(item, pos, offsetX, offsetY)
             drawn = drawn + 1
         end
     end
@@ -107,40 +243,18 @@ function RenderSystem:drawEntities(world, offsetX, offsetY)
             else
                 renderX, renderY = pos.x, pos.y
             end
-            local wx, wy = Coordinates.tileToWorld(renderX, renderY)
-            local x = wx + offsetX
-            local y = wy + offsetY
+            self:_drawEntityGraphic(renderX, renderY, offsetX, offsetY,
+                renderable, result.components.Player ~= nil)
 
-            if result.components.Player then
-                if self.playerImage then
-                    love.graphics.draw(self.playerImage, x + self.playerOffsetX, y + self.playerOffsetY, 0, self.playerScale, self.playerScale)
-                else
-                    love.graphics.setColor(0, 1, 1, 1)
-                    love.graphics.rectangle("fill", x, y, Config.TILE_SIZE, Config.TILE_SIZE)
-                    love.graphics.setColor(1, 1, 1, 1)
-                end
-            else
-                if self.tileset and self.quads[renderable.tileIndex] then
-                    love.graphics.draw(self.tileset, self.quads[renderable.tileIndex], x, y)
-                else
-                    love.graphics.setColor(1, 0.5, 0.5, 1)
-                    love.graphics.rectangle("fill", x + 1, y + 1, Config.TILE_SIZE - 2, Config.TILE_SIZE - 2)
-                    love.graphics.setColor(1, 1, 1, 1)
-                end
-
-                -- Draw alert indicator
+            if not result.components.Player then
+                local worldX, worldY = Coordinates.tileToWorld(renderX, renderY)
                 local aiState = result.components.AIState
                 if aiState and (aiState.state == "alerted" or aiState.state == "chasing") then
-                    self:_drawAlert(x, y)
+                    self:_drawAlert(worldX + offsetX, worldY + offsetY)
                 end
             end
         elseif result.components.InventoryItem and pos then
-            local wx, wy = Coordinates.tileToWorld(pos.x, pos.y)
-            local x = wx + offsetX
-            local y = wy + offsetY
-            love.graphics.setColor(1, 0.85, 0.2, 0.7)
-            love.graphics.circle("fill", x + Config.TILE_SIZE / 2, y + Config.TILE_SIZE / 2, Config.TILE_SIZE / 3)
-            love.graphics.setColor(1, 1, 1, 1)
+            self:_drawGroundItem(result.components.InventoryItem, pos, offsetX, offsetY)
         end
     end
 end
@@ -170,6 +284,9 @@ function RenderSystem:getEntityPositions(world)
                 logicY = pos.y,
                 isPlayer = result.components.Player ~= nil,
                 tileIndex = renderable.tileIndex,
+                sprite = renderable.sprite,
+                drawWidth = renderable.drawWidth,
+                drawHeight = renderable.drawHeight,
                 isAlerted = isAlerted,
             })
         end
@@ -179,38 +296,17 @@ function RenderSystem:getEntityPositions(world)
 end
 
 function RenderSystem:drawSingleEntity(entity, offsetX, offsetY, fogOfWar)
-    -- Skip entities outside visible area (except player)
     if fogOfWar and not entity.isPlayer then
         if not entity.renderX or not entity.renderY then return end
-        if not fogOfWar:isVisible(entity.renderX, entity.renderY) then
-            return
-        end
+        if not fogOfWar:isVisible(entity.renderX, entity.renderY) then return end
     end
 
-    local wx, wy = Coordinates.tileToWorld(entity.renderX, entity.renderY)
-    local x = wx + offsetX
-    local y = wy + offsetY
+    self:_drawEntityGraphic(entity.renderX, entity.renderY, offsetX, offsetY,
+        entity, entity.isPlayer)
 
-    if entity.isPlayer then
-        if self.playerImage then
-            love.graphics.draw(self.playerImage, x + self.playerOffsetX, y + self.playerOffsetY, 0, self.playerScale, self.playerScale)
-        else
-            love.graphics.setColor(0, 1, 1, 1)
-            love.graphics.rectangle("fill", x, y, Config.TILE_SIZE, Config.TILE_SIZE)
-            love.graphics.setColor(1, 1, 1, 1)
-        end
-    else
-        if self.tileset and self.quads[entity.tileIndex] then
-            love.graphics.draw(self.tileset, self.quads[entity.tileIndex], x, y)
-        else
-            love.graphics.setColor(1, 0.5, 0.5, 1)
-            love.graphics.rectangle("fill", x + 1, y + 1, Config.TILE_SIZE - 2, Config.TILE_SIZE - 2)
-            love.graphics.setColor(1, 1, 1, 1)
-        end
-
-        if entity.isAlerted then
-            self:_drawAlert(x, y)
-        end
+    if not entity.isPlayer and entity.isAlerted then
+        local worldX, worldY = Coordinates.tileToWorld(entity.renderX, entity.renderY)
+        self:_drawAlert(worldX + offsetX, worldY + offsetY)
     end
 end
 
@@ -236,41 +332,51 @@ function RenderSystem:drawHealthBars(world, offsetX, offsetY, fogOfWar)
     for _, result in ipairs(entities) do
         local pos = result.components.Position
         local stats = result.components.Stats
+        local renderable = result.components.Renderable
         local tween = result.components.PositionTween
+        local isPlayer = result.components.Player ~= nil
 
-        if (result.components.Player or result.components.Actor) and pos and stats then
-            -- Skip health bars for entities outside visible area (except player)
-            if fogOfWar and not result.components.Player then
-                if not pos.x or not pos.y or not fogOfWar:isVisible(pos.x, pos.y) then
-                    goto continue
+        if (isPlayer or result.components.Actor) and pos and stats and renderable then
+            local maxHp = stats.max and stats.max.hp or 0
+            local currentHp = stats.current and stats.current.hp or 0
+            if maxHp > 0 and (not fogOfWar or isPlayer or fogOfWar:isVisible(pos.x, pos.y)) then
+                local renderX, renderY = pos.x, pos.y
+                if tween and tween.active then
+                    renderX, renderY = tween.visualX, tween.visualY
                 end
-            end
 
-            local renderX, renderY = pos.x, pos.y
-            if tween and tween.active then
-                renderX, renderY = tween.visualX, tween.visualY
-            end
-            local wx, wy = Coordinates.tileToWorld(renderX, renderY)
-            local x = wx + offsetX
-            local y = wy + offsetY - 4
+                local drawWidth, drawHeight = Config.TILE_SIZE, Config.TILE_SIZE
+                local sprite = renderable.sprite and self:getSprite(renderable.sprite)
+                if sprite then
+                    drawWidth, drawHeight = spriteDimensions(sprite,
+                        renderable.drawWidth, renderable.drawHeight)
+                elseif isPlayer and self.playerImage then
+                    drawWidth, drawHeight = self.playerDrawW, self.playerDrawH
+                end
 
-            -- Background bar
-            love.graphics.setColor(0.3, 0.3, 0.3, 1)
-            love.graphics.rectangle("fill", x, y, Config.TILE_SIZE, 3)
+                local worldX, worldY = Coordinates.tileToWorld(renderX, renderY)
+                local barWidth = math.max(Config.TILE_SIZE, drawWidth)
+                local barX = worldX + offsetX + Config.TILE_SIZE / 2 - barWidth / 2
+                local barY = worldY + offsetY + Config.TILE_SIZE - drawHeight - 4
+                local healthPercent = math.max(0, math.min(1, currentHp / maxHp))
 
-            -- Health bar
-            local healthPercent = stats.current.hp / stats.max.hp
-            if healthPercent > 0.5 then
-                love.graphics.setColor(0, 0.8, 0, 1)
-            elseif healthPercent > 0.25 then
-                love.graphics.setColor(1, 0.8, 0, 1)
-            else
-                love.graphics.setColor(1, 0, 0, 1)
+                love.graphics.setColor(0.08, 0.06, 0.05, 0.9)
+                love.graphics.rectangle("fill", barX - 1, barY - 1, barWidth + 2, 5)
+                love.graphics.setColor(0.3, 0.3, 0.3, 1)
+                love.graphics.rectangle("fill", barX, barY, barWidth, 3)
+
+                if healthPercent > 0.5 then
+                    love.graphics.setColor(0, 0.8, 0, 1)
+                elseif healthPercent > 0.25 then
+                    love.graphics.setColor(1, 0.8, 0, 1)
+                else
+                    love.graphics.setColor(1, 0, 0, 1)
+                end
+                love.graphics.rectangle("fill", barX, barY, barWidth * healthPercent, 3)
             end
-            love.graphics.rectangle("fill", x, y, Config.TILE_SIZE * healthPercent, 3)
         end
-        ::continue::
     end
+    love.graphics.setColor(1, 1, 1, 1)
 end
 
 function RenderSystem:drawAimPreview(offsetX, offsetY, cameraX, cameraY)

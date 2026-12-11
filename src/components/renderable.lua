@@ -1,6 +1,9 @@
 -- Renderable Component
--- Provides rendering data for entities (tileIndex set via prototype override)
-
-local RenderableComponent = {}
-
-return RenderableComponent
+-- Optional world sprite and dimensions. Sprites use a bottom-center tile anchor.
+return {
+    tileIndex = nil,
+    sprite = nil,
+    drawWidth = nil,
+    drawHeight = nil,
+    anchor = "bottom-center",
+}

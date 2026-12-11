@@ -16,6 +16,16 @@ local MapGenerator = require("src.utils.map_generator")
 local TweenSystem = require("src.systems.tween_system")
 local InventoryUI = require("src.systems.inventory_ui")
 local FogOfWar = require("src.systems.fog_of_war")
+local Greatsword = require("src.core.greatsword")
+local WolfAbilities = require("src.core.wolf_abilities")
+local BossPlacement = require("src.core.boss_placement")
+local Progression = require("src.core.progression")
+local Recovery = require("src.systems.recovery")
+local CombatFeedback = require("src.systems.combat_feedback")
+local RunLifecycle = require("src.core.run_lifecycle")
+local GameHUD = require("src.ui.game_hud")
+local CharacterModal = require("src.ui.character_modal")
+
 
 local TILE_BUSH = 10
 
@@ -87,6 +97,20 @@ local function hasCommandLineFlag(flag, args)
     return contains(args) or contains(arg)
 end
 
+local function createSystemInstance(systemDefinition)
+    return copyTable(systemDefinition)
+end
+
+local RUN_STATE_FIELDS = {
+    "world", "events", "prototypes", "turnSystem", "inputSystem", "ruleEngine",
+    "progression", "recovery", "combatFeedback", "weaponSystem", "selectedAbility",
+    "inventoryVisible", "gameState", "runId", "enemiesKilled", "bossDefeated",
+    "levelReached", "turnCount", "runSummary", "bossSpawn", "visibleBoss",
+    "bossSighted", "currentMapType", "churchEntrancePos", "playerReturnPos",
+    "lastMapData", "lastEnemySpawns", "forestState", "initialItemSpawnCount",
+    "lastCameraX", "lastCameraY", "playerId",
+}
+
 local game = {
     world = nil,
     events = nil,
@@ -94,8 +118,24 @@ local game = {
     turnSystem = nil,
     inputSystem = nil,
     ruleEngine = nil,
+    progression = nil,
+    recovery = nil,
+    combatFeedback = nil,
+    gameHUD = nil,
+    characterModal = nil,
+    runLifecycle = nil,
     selectedAbility = nil,
     inventoryVisible = false,
+    gameState = "playing",
+    runId = 0,
+    enemiesKilled = 0,
+    levelReached = 1,
+    turnCount = 1,
+    runSummary = nil,
+    bossDefeated = false,
+    bossSpawn = nil,
+    visibleBoss = nil,
+    bossSighted = false,
     -- Map switching state
     currentMapType = "forest",
     churchEntrancePos = {x = 25, y = 25},
@@ -145,11 +185,16 @@ function game:_clearTransitionTransients()
     self._down_i = false
     if self.inputSystem then
         local input = self.inputSystem
+        if input.cancelAim then input:cancelAim() end
+        if input.stopAutoMove then input:stopAutoMove() end
+        if input.flushKeyBuffer then input:flushKeyBuffer() end
         input.pendingClickTarget = nil
         input.keyBuffer = {}
         input.keyBufferTimer = 0
         input.aimMode = false
         input.pendingAbilityId = nil
+        input.pendingActionToken = nil
+        input._playerTurnEndRequested = false
         input.showInventoryUI = false
         input.autoMoveActive = false
         input.autoMovePath = nil
@@ -158,6 +203,7 @@ function game:_clearTransitionTransients()
         input.autoMovePlayerId = nil
         input._pendingAutoMove = nil
     end
+    if self.characterModal then self.characterModal:reset() end
     InventoryUI:resetCursor()
 end
 
@@ -196,68 +242,93 @@ function game:failRuntimeSmoke(message)
     love.event.quit(1)
 end
 
-function love.load(args)
-    game.smokeMode = hasCommandLineFlag("--smoke", args)
-    if game.smokeMode then math.randomseed(4122026) end
+function game:initializeFreshRun()
+    local previous = {}
+    for _, field in ipairs(RUN_STATE_FIELDS) do previous[field] = self[field] end
+    local nextRunId = (self.runId or 0) + 1
 
-    -- Set global default filter for pixel-perfect scaling
-    love.graphics.setDefaultFilter("nearest", "nearest")
+    self:_clearTransitionTransients()
+    self.currentMapType = "forest"
+    self.churchEntrancePos = {x = 25, y = 25}
+    self.playerReturnPos = nil
+    self.lastMapData = nil
+    self.lastEnemySpawns = nil
+    self.forestState = nil
+    self.initialItemSpawnCount = 0
+    self.lastCameraX = nil
+    self.lastCameraY = nil
+    self.selectedAbility = nil
+    self.inventoryVisible = false
+    self.visibleBoss = nil
+    self.bossSighted = false
+    self.bossSpawn = nil
+    self.bossDefeated = false
+    self.enemiesKilled = 0
+    self.levelReached = 1
+    self.turnCount = 1
+    self.runSummary = nil
+    self.gameState = "playing"
+    self.weaponSystem = nil
+    self.turnSystem = nil
+    self.inputSystem = nil
+    self.progression = nil
+    self.recovery = nil
+    self.combatFeedback = nil
+    self.playerId = nil
 
-    game.events = EventBusModule.createEventBus()
-    game.world = ECS.createWorld()
-    game.world.eventBus = game.events
-    game.prototypes = PrototypeManagerModule.createPrototypeManager(game.world)
-    game.prototypes:load("src.data.prototypes.entities")
-
-    -- Create RuleEngine
-    game.ruleEngine = RuleEngineModule.createRuleEngine(game.world, game.events)
-    
-    game.skillIcons = {}
-    local iconFiles = {
-        punch = "assets/hit.png",
-        heal = "assets/heal.png",
-        shield = "assets/defend.png",
-        fireball = "assets/fireball.png",
-    }
-    for key, path in pairs(iconFiles) do
-        local ok, img = pcall(love.graphics.newImage, path)
-        if ok then game.skillIcons[key] = img end
+    if self.smokeMode then
+        math.randomseed(4122026 + nextRunId)
+    else
+        math.randomseed(os.time() + nextRunId)
     end
 
-    initGameWorld()
-    
-    -- Register debug event handlers
-    game.events:on("DamageDealt", function(data)
-        -- print("Damage: " .. data.amount .. " dealt to " .. data.target)
-    end)
-    
-    game.events:on("HealingApplied", function(data)
-        -- print("Heal: " .. data.amount .. " applied to " .. data.target)
-    end)
-    
-    game.events:on("EntityDied", function(data)
-        print("Entity " .. data.entity .. " died")
-        game.ruleEngine:removePassiveAbilities(data.entity)
-        game.world:despawn(data.entity, "death")
-    end)
-    
-    game.events:on("AbilityUsed", function(data)
-        print("Used ability: " .. data.abilityId)
-    end)
-    
-    game.events:on("AbilityUseFailed", function(data)
-        print("Ability failed: " .. data.reason)
-    end)
-    
-    game.events:on("BuffAdded", function(data)
-        print("Buff added: " .. data.buffId)
-    end)
-    
-    -- PlayerTurnEnd triggers enemy turn
-    game.events:on("PlayerTurnEnd", function()
-        -- Enemy turn is handled by AISystem
-    end)
-    
+    self.world = ECS.createWorld()
+    self.events = EventBusModule.createEventBus()
+    self.world.eventBus = self.events
+    self.prototypes = PrototypeManagerModule.createPrototypeManager(self.world)
+    self.prototypes:load("src.data.prototypes.entities")
+    self.ruleEngine = RuleEngineModule.createRuleEngine(self.world, self.events)
+    self.world.ruleEngine = self.ruleEngine
+    Greatsword.register(self.ruleEngine)
+    WolfAbilities.register(self.ruleEngine)
+
+    local ok, result = pcall(initGameWorld, nextRunId)
+    if not ok then
+        for _, field in ipairs(RUN_STATE_FIELDS) do self[field] = previous[field] end
+        return false, tostring(result)
+    end
+
+    self.runId = nextRunId
+    self.gameState = "playing"
+    return {
+        world = self.world,
+        events = self.events,
+        turnSystem = self.turnSystem,
+        playerId = self.playerId,
+    }
+end
+
+function love.load(args)
+    game.smokeMode = hasCommandLineFlag("--smoke", args)
+    love.graphics.setDefaultFilter("nearest", "nearest")
+
+    game.gameHUD = GameHUD.create()
+    game.characterModal = CharacterModal.create()
+
+    local runtime, reason = game:initializeFreshRun()
+    if not runtime then error("Unable to initialize a fresh run: " .. tostring(reason)) end
+    game.runLifecycle = RunLifecycle.createRunLifecycle(
+        game,
+        game.world,
+        game.events,
+        {
+            playerId = runtime.playerId,
+            initializeFreshRun = function(currentGame)
+                return currentGame:initializeFreshRun()
+            end,
+        }
+    )
+
     print("Game ready!")
     if game.smokeMode then
         local ok, message = pcall(RuntimeSmoke.start, game)
@@ -265,57 +336,150 @@ function love.load(args)
     end
 end
 
-function love.update(dt)
-    -- Inventory toggle via polling (Tab or I key)
-    for _, testKey in ipairs({"tab", "i"}) do
-        if love.keyboard.isDown(testKey) then
-            if not game["_down_" .. testKey] then
-                game["_down_" .. testKey] = true
-                game.inventoryVisible = not game.inventoryVisible
-                if game.inputSystem then
-                    game.inputSystem.showInventoryUI = game.inventoryVisible
+local function isGameplayAllowed()
+    if game.gameState ~= "playing" then return false end
+    if game.runLifecycle then
+        return game.runLifecycle:isGameplayActionAllowed() == true
+    end
+    return true
+end
+
+function game:setInventoryVisible(visible)
+    visible = visible == true
+    if visible and (not isGameplayAllowed() or
+        (self.characterModal and self.characterModal:isOpen())) then
+        return false
+    end
+    self.inventoryVisible = visible
+    if self.inputSystem then self.inputSystem.showInventoryUI = visible end
+    if not visible then InventoryUI:resetCursor() end
+    return true
+end
+
+function game:openCharacterModal()
+    if not isGameplayAllowed() or not self.characterModal then return false end
+    if self.inventoryVisible then self:setInventoryVisible(false) end
+    if self.inputSystem then
+        if self.inputSystem.cancelAim then self.inputSystem:cancelAim() end
+        if self.inputSystem.stopAutoMove then self.inputSystem:stopAutoMove() end
+        if self.inputSystem.flushKeyBuffer then self.inputSystem:flushKeyBuffer() end
+    end
+    self.selectedAbility = nil
+    return self.characterModal:open()
+end
+
+function game:updateVisibleBoss()
+    local world = self.world
+    local fogOfWar = world and world:getSystem("FogOfWar")
+    if not world or not fogOfWar then
+        self.visibleBoss = nil
+        return nil
+    end
+
+    for _, result in ipairs(world:query({"Actor", "Position"})) do
+        local actor = result.components.Actor
+        local pos = result.components.Position
+        local stats = result.components.Stats
+        if actor and actor.isBoss and pos and
+           (not stats or not stats.current or (stats.current.hp or 0) > 0) and
+           fogOfWar:isVisible(pos.x, pos.y) then
+            local name = actor.displayName or "The Mad Blue Wolf"
+            self.visibleBoss = {
+                id = result.id,
+                entity = result.id,
+                entityId = result.id,
+                name = name,
+            }
+            if not self.bossSighted then
+                self.bossSighted = true
+                if self.events then
+                    self.events:emit("BossSighted", {entity = result.id, name = name})
                 end
-                if not game.inventoryVisible then InventoryUI:resetCursor() end
             end
-        else
-            game["_down_" .. testKey] = false
+            return self.visibleBoss
         end
     end
 
-    -- Pickup via polling (P key)
+    self.visibleBoss = nil
+    return nil
+end
+
+function love.update(dt)
+    -- Keep polling as a fallback for window managers that miss text input callbacks.
+    for _, key in ipairs({"tab", "i"}) do
+        if love.keyboard.isDown(key) then
+            if not game["_down_" .. key] then
+                game["_down_" .. key] = true
+                if game.characterModal and game.characterModal:isOpen() then
+                    if key == "tab" then game.characterModal:handleKey("tab") end
+                elseif isGameplayAllowed() then
+                    game:setInventoryVisible(not game.inventoryVisible)
+                end
+            end
+        else
+            game["_down_" .. key] = false
+        end
+    end
+
     if love.keyboard.isDown("p") then
         if not game._down_p then
             game._down_p = true
-            if game.inputSystem then game.inputSystem:handlePickup() end
+            if isGameplayAllowed() and not game.inventoryVisible and
+               not (game.characterModal and game.characterModal:isOpen()) and game.inputSystem then
+                game.inputSystem:handlePickup()
+            end
         end
     else
         game._down_p = false
     end
 
     if game.world then
-        game.world:update(dt)
+        if isGameplayAllowed() then
+            game.world:update(dt)
+        end
         game.world:processDespawns()
 
-        -- Check map transition tiles
-        local mapRenderer = game:getSystem("MapRenderer")
-        local players = game.world:query({"Player", "Position"})
-        if #players > 0 and mapRenderer then
-            local pos = players[1].components.Position
-
-            if game.currentMapType == "forest" then
-                if mapRenderer.entrancePos and pos.x == mapRenderer.entrancePos.x and
-                   pos.y == mapRenderer.entrancePos.y then
-                    game:loadChurchMap()
-                end
-            elseif game.currentMapType == "church" then
-                local exitPos = mapRenderer.exitPos
-                if exitPos and pos.x == exitPos.x and pos.y == exitPos.y then
-                    game:returnFromChurch()
+        if isGameplayAllowed() then
+            local mapRenderer = game:getSystem("MapRenderer")
+            local players = game.world:query({"Player", "Position"})
+            if #players > 0 and mapRenderer then
+                local pos = players[1].components.Position
+                if game.currentMapType == "forest" then
+                    if mapRenderer.entrancePos and pos.x == mapRenderer.entrancePos.x and
+                       pos.y == mapRenderer.entrancePos.y then
+                        game:loadChurchMap()
+                    end
+                elseif game.currentMapType == "church" then
+                    local exitPos = mapRenderer.exitPos
+                    if exitPos and pos.x == exitPos.x and pos.y == exitPos.y then
+                        game:returnFromChurch()
+                    end
                 end
             end
+            game:updateVisibleBoss()
+        else
+            game.visibleBoss = nil
         end
     end
 
+    if not isGameplayAllowed() then
+        game:setInventoryVisible(false)
+        if game.characterModal and game.characterModal:isOpen() then
+            game.characterModal:reset()
+        end
+    end
+    if game.runLifecycle and game.gameState ~= "playing" then
+        local summary = game.runLifecycle:getTerminalSnapshot()
+        if summary then
+            game.runSummary = summary
+            game.levelReached = summary.levelReached
+            game.turnCount = summary.turnsSurvived
+            game.enemiesKilled = summary.enemiesSlain
+            game.bossDefeated = summary.bossDefeated
+        end
+    end
+
+    if game.combatFeedback then game.combatFeedback:update(dt) end
     if game.smokeMode and game.runtimeSmoke then RuntimeSmoke.afterUpdate(game) end
 end
 
@@ -426,6 +590,7 @@ function love.draw()
     if game.world then
         -- Get camera position from player
         local cameraX, cameraY = nil, nil
+        local mapRenderer = game:getSystem("MapRenderer")
         local players = game.world:query({"Player", "Position"})
         if #players > 0 then
             local pos = players[1].components.Position
@@ -443,7 +608,7 @@ function love.draw()
             game.lastCameraY = cameraY
         else
             -- Player dead or not found, keep last position
-            cameraX = game.lastCameraX or 0
+            cameraX = game.lastCameraX or (mapRenderer and math.max(1, mapRenderer.width / 2) or 0)
             cameraY = game.lastCameraY or 0
         end
         
@@ -462,7 +627,6 @@ function love.draw()
         love.graphics.scale(Config.SCALE)
         
         -- Draw map tiles
-        local mapRenderer = game:getSystem("MapRenderer")
         local fogOfWar = game:getSystem("FogOfWar")
         if mapRenderer then
             mapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
@@ -575,6 +739,7 @@ function love.draw()
             renderSystem:drawHealthBars(game.world, offsetX, offsetY, fogOfWar)
             renderSystem:drawAimPreview(offsetX, offsetY, cameraX, cameraY)
         end
+        if game.combatFeedback then game.combatFeedback:drawWorld(offsetX, offsetY) end
         
         -- Pop transform
         love.graphics.pop()
@@ -588,127 +753,110 @@ function love.draw()
         end
     end
     
-    -- Draw turn count
-    love.graphics.setColor(1, 1, 1, 1)
-    local screenH = love.graphics.getHeight()
-    local turnCount = game.turnSystem and game.turnSystem:getTurnCount() or 0
-    love.graphics.print("Turn: " .. turnCount, 10, screenH - 20)
-
-    -- Draw mouse tile coordinates
-    if game.lastCameraX then
-        local mx, my = love.mouse.getPosition()
-        local screenW = love.graphics.getWidth()
-        local tileX, tileY = Coordinates.screenToTile(mx, my, game.lastCameraX, game.lastCameraY, screenW, screenH, Config.SCALE)
-        love.graphics.print(string.format("Mouse: %d,%d", tileX, tileY), 10, screenH - 40)
-    end
     if game.smokeMode and game.runtimeSmoke then RuntimeSmoke.afterDraw(game) end
 end
 
--- Draw UI (ability bar, health bar, energy bar)
 function game:drawUI()
-    love.graphics.setColor(1, 1, 1, 1)
-
-    local screenWidth = love.graphics.getWidth()
-    local screenHeight = love.graphics.getHeight()
-
-    local playerId = self:getPlayerId()
-    if not playerId then return end
-
-    local abilities = {"punch", "heal", "shield", "fireball"}
-    local boxSize = 48
-    local boxPadding = 8
-    local barHeight = 20
-    local barWidth = 200
-    local barPadding = 16
-    local barY = screenHeight - barHeight - 10
-    local skillY = barY - boxSize - boxPadding
-
-    local totalBarWidth = barWidth * 2 + barPadding
-    local barStartX = (screenWidth - totalBarWidth) / 2
-
-    local totalSkillWidth = #abilities * boxSize + (#abilities - 1) * boxPadding
-    local skillStartX = (screenWidth - totalSkillWidth) / 2
-
-    for i, abilityId in ipairs(abilities) do
-        local bx = skillStartX + (i - 1) * (boxSize + boxPadding)
-        local info = self.ruleEngine:getAbilityInfo(playerId, abilityId)
-        local cd = info.currentCooldown or 0
-        local canUse = info.canUse
-
-        if i == self.selectedAbility then
-            love.graphics.setColor(0.3, 0.5, 1, 1)
-            love.graphics.rectangle("fill", bx - 3, skillY - 3, boxSize + 6, boxSize + 6, 4, 4)
-        end
-
-        love.graphics.setColor(1, 1, 1, 1)
-        local icon = self.skillIcons[abilityId]
-        if icon then
-            love.graphics.draw(icon, bx, skillY, 0, boxSize / icon:getWidth(), boxSize / icon:getHeight())
-        end
-
-        if cd > 0 then
-            love.graphics.setColor(0, 0, 0, 0.6)
-            love.graphics.rectangle("fill", bx, skillY, boxSize, boxSize)
-            love.graphics.setColor(1, 1, 1, 1)
-            love.graphics.printf(tostring(cd), bx, skillY + 14, boxSize, "center")
-        elseif not canUse then
-            love.graphics.setColor(1, 0, 0, 0.4)
-            love.graphics.rectangle("fill", bx, skillY, boxSize, boxSize)
-        end
-
-        love.graphics.setColor(0, 0, 0, 0.7)
-        love.graphics.rectangle("fill", bx + boxSize - 18, skillY + boxSize - 16, 16, 14, 3, 3)
-        love.graphics.setColor(1, 1, 1, 1)
-        love.graphics.printf( i , bx + boxSize - 18, skillY + boxSize - 14, 16, "center")
+    if self.gameHUD then self.gameHUD:draw(self) end
+    if self.characterModal and self.characterModal:isOpen() then
+        self.characterModal:draw(self, self.progression)
     end
-
-    local statsComp = self.world:getComponent(playerId, "Stats")
-    local currentHealth = statsComp and statsComp.current and statsComp.current.hp or 0
-    local maxHealth = statsComp and statsComp.max and statsComp.max.hp or 100
-
-    local currentEnergy = statsComp and statsComp.current and statsComp.current.energy or 0
-    local maxEnergy = statsComp and statsComp.max and statsComp.max.energy or 50
-
-    love.graphics.setColor(0.8, 0.8, 0.8, 1)
-    love.graphics.rectangle("fill", barStartX, barY, barWidth, barHeight, 4, 4)
-    love.graphics.setColor(1, 0.2, 0.2, 1)
-    love.graphics.rectangle("fill", barStartX, barY, barWidth * (currentHealth / maxHealth), barHeight, 4, 4)
-    love.graphics.setColor(1, 1, 1, 1)
-    love.graphics.printf(string.format("HP %d/%d", currentHealth, maxHealth), barStartX, barY + 3, barWidth, "center")
-
-    local energyBarX = barStartX + barWidth + barPadding
-    love.graphics.setColor(0.8, 0.8, 0.8, 1)
-    love.graphics.rectangle("fill", energyBarX, barY, barWidth, barHeight, 4, 4)
-    love.graphics.setColor(0.2, 0.4, 1, 1)
-    love.graphics.rectangle("fill", energyBarX, barY, barWidth * (currentEnergy / maxEnergy), barHeight, 4, 4)
-    love.graphics.setColor(1, 1, 1, 1)
-    love.graphics.printf(string.format("Energy %d/%d", currentEnergy, maxEnergy), energyBarX, barY + 3, barWidth, "center")
 end
 
 function game:getPlayerId()
+    if not self.world then return nil end
     local players = self.world:query({"Player", "Position"})
     if #players == 0 then return nil end
     return players[1].id
 end
 
--- Delegate keyboard input to InputSystem
 function love.keypressed(key, scancode, isrepeat)
+    if key == "tab" or key == "i" then
+        local latch = "_down_" .. key
+        local alreadyDown = game[latch]
+        game[latch] = true
+        if isrepeat or alreadyDown then return end
+        if game.characterModal and game.characterModal:isOpen() then
+            if key == "tab" then game.characterModal:handleKey("tab") end
+            return
+        end
+        if isGameplayAllowed() then game:setInventoryVisible(not game.inventoryVisible) end
+        return
+    elseif key == "p" then
+        local alreadyDown = game._down_p
+        game._down_p = true
+        if isrepeat or alreadyDown then return end
+    elseif isrepeat then
+        return
+    end
+
+    if not isGameplayAllowed() then
+        if game.runLifecycle and (key == "r" or key == "enter" or key == "return") then
+            local lifecycleKey = key == "return" and "enter" or key
+            local handled, reason = game.runLifecycle:handleKey(lifecycleKey)
+            if not handled and reason then print(reason) end
+        end
+        return
+    end
+
+    if game.characterModal and game.characterModal:isOpen() then
+        if key == "escape" or key == "k" then
+            game.characterModal:close()
+        else
+            game.characterModal:handleKey(key)
+        end
+        return
+    end
+
+    if key == "k" then
+        game:openCharacterModal()
+        return
+    end
+
     if game.inventoryVisible then
-        InventoryUI:handleKey(key, game.world)
+        if key == "escape" then
+            game:setInventoryVisible(false)
+        else
+            InventoryUI:handleKey(key, game.world)
+        end
         return
     end
 
     if key == "escape" and game.inputSystem and game.inputSystem:isInAimMode() then
         game.inputSystem:cancelAim()
+        game.selectedAbility = nil
         return
     end
     if game.inputSystem then
+        local slot = tonumber(key)
+        if slot then
+            local abilityId = game.inputSystem:getHotbarAbility(slot)
+            if abilityId then game.selectedAbility = abilityId end
+        end
         game.inputSystem:handleKey(key, scancode, isrepeat)
     end
 end
 
--- Delegate mouse input to InputSystem
+function love.keyreleased(key)
+    if key == "tab" or key == "i" then
+        game["_down_" .. key] = false
+    elseif key == "p" then
+        game._down_p = false
+    end
+end
+
+function love.wheelmoved(x, y)
+    if game.characterModal and game.characterModal:isOpen() then
+        game.characterModal:handleWheel(y)
+    end
+end
+
 function love.mousepressed(x, y, button)
+    if game.characterModal and game.characterModal:isOpen() then
+        game.characterModal:handleMouse(x, y, button, game, game.progression)
+        return
+    end
+    if not isGameplayAllowed() then return end
     if game.inventoryVisible then
         InventoryUI:handleMouse(x, y, button, game.world)
         return
@@ -720,20 +868,18 @@ function love.mousepressed(x, y, button)
             else
                 game.inputSystem:handleClick(x, y)
             end
-        elseif button == 2 then
-            if game.inputSystem:isInAimMode() then
-                game.inputSystem:cancelAim()
-            end
+        elseif button == 2 and game.inputSystem:isInAimMode() then
+            game.inputSystem:cancelAim()
         end
     end
 end
 
 -- Get system by name
 function game:getSystem(systemName)
-    return self.world:getSystem(systemName)
+    return self.world and self.world:getSystem(systemName) or nil
 end
 
-function initGameWorld()
+function initGameWorld(runId)
     local mapData, enemySpawns, itemSpawns = MapGenerator.generateMap("forest", 60, 60, {
         treeMinDist = 2.24,
         densityThreshold = 0.5,
@@ -771,76 +917,134 @@ function initGameWorld()
     end
     if not entranceX then error("Generated forest has no safe church entrance") end
     game.churchEntrancePos = {x = entranceX, y = entranceY}
-    mapData[entranceY] = mapData[entranceY]:sub(1, entranceX - 1) .. "E" .. mapData[entranceY]:sub(entranceX + 1)
-    
-    -- Find nearest floor tile to center and spawn player
+    mapData[entranceY] = mapData[entranceY]:sub(1, entranceX - 1) ..
+        "E" .. mapData[entranceY]:sub(entranceX + 1)
+
+    -- Select the actual player tile before choosing the distant boss tile.
     local centerX, centerY = 30, 30
     local bestX, bestY = centerX, centerY
     local bestDist = math.huge
-    
     for y = 1, 60 do
         for x = 1, 60 do
             if mapData[y]:sub(x, x) == "." then
-                local d = math.abs(x - centerX) + math.abs(y - centerY)
-                if d < bestDist then
-                    bestDist = d
+                local distance = math.abs(x - centerX) + math.abs(y - centerY)
+                if distance < bestDist then
+                    bestDist = distance
                     bestX, bestY = x, y
                 end
             end
         end
     end
-    
-    game.prototypes:spawn("player", {Position = {x = bestX, y = bestY}})
-    local playerId = game:getPlayerId()
-    if playerId then
-        game.ruleEngine:applyPassiveAbilities(playerId)
+
+    local occupiedPositions = {}
+    for _, spawn in ipairs(enemySpawns or {}) do
+        occupiedPositions[#occupiedPositions + 1] = {x = spawn.x, y = spawn.y}
     end
-    
-    if enemySpawns then
-        for _, spawn in ipairs(enemySpawns) do
-            game.prototypes:spawn(spawn.type, {Position = {x = spawn.x, y = spawn.y}})
-        end
+    for _, spawn in ipairs(itemSpawns or {}) do
+        occupiedPositions[#occupiedPositions + 1] = {x = spawn.x, y = spawn.y}
     end
-    game.initialItemSpawnCount = game:spawnGroundItems(itemSpawns)
-    
-    -- Add systems (by priority)
-    game.world:addSystem(MapRenderer)
-    game.world:addSystem(FogOfWar)
-    game.world:addSystem(TurnSystem)
-    game.world:addSystem(InventorySystemModule)
-    game.world:addSystem(TweenSystem)
-    game.world:addSystem(MovementSystem)
-    game.world:addSystem(CombatSystem)
-    game.world:addSystem(WeaponSystem)
-    game.world:addSystem(InputSystem)
-    game.world:addSystem(AISystem)
-    game.world:addSystem(RenderSystem)
-    
-    -- Initialize MapRenderer
-    local mapRenderer = game:getSystem("MapRenderer")
-    if mapRenderer then
-        mapRenderer:loadMap(mapData)
-        mapRenderer.savedMapData = copyMapData(mapData)
+    local bossSpawn, bossReason = BossPlacement.select(mapData, {x = bestX, y = bestY}, {
+        occupiedPositions = occupiedPositions,
+    })
+    if not bossSpawn then
+        -- Ground items do not block movement, so retain only actor blockers for
+        -- the selector's reachability pass before treating this map as invalid.
+        bossSpawn, bossReason = BossPlacement.select(mapData, {x = bestX, y = bestY}, {
+            occupiedPositions = enemySpawns or {},
+        })
+    end
+    if not bossSpawn then
+        error("Generated forest cannot place a reachable Mad Blue Wolf: " .. tostring(bossReason))
     end
 
-    -- Initialize FogOfWar with map dimensions
-    local fogOfWar = game:getSystem("FogOfWar")
-    if fogOfWar and mapRenderer then
-        fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
+    game.bossSpawn = {
+        x = bossSpawn.x,
+        y = bossSpawn.y,
+        direction = bossSpawn.direction,
+        distance = bossSpawn.distance,
+        hasClearing = bossSpawn.hasClearing,
+        usedDistanceFallback = bossSpawn.usedDistanceFallback,
+    }
+    game.lastEnemySpawns = copyTable(enemySpawns or {})
+
+    game.prototypes:spawn("player", {Position = {x = bestX, y = bestY}})
+    local playerId = game:getPlayerId()
+    if not playerId then error("Unable to spawn player in the generated forest") end
+    game.playerId = playerId
+
+    for _, spawn in ipairs(enemySpawns or {}) do
+        game.prototypes:spawn(spawn.type, {Position = {x = spawn.x, y = spawn.y}})
     end
-    
-    -- Store system references and set up inter-system dependencies
+    local bossEntityId = game.prototypes:spawn("mad_blue_wolf", {
+        Position = {x = bossSpawn.x, y = bossSpawn.y},
+    })
+    local bossActor = bossEntityId and game.world:getComponent(bossEntityId, "Actor")
+    if not bossActor or bossActor.isBoss ~= true then
+        error("Missing or invalid mad_blue_wolf boss prototype")
+    end
+    game.bossSpawn.entity = bossEntityId
+    game.bossSpawn.entityId = bossEntityId
+    game.initialItemSpawnCount = game:spawnGroundItems(itemSpawns)
+
+    for entityId in pairs(game.world.components.Stats or {}) do
+        game.ruleEngine:recalculateStats(entityId)
+    end
+
+    -- Each run owns fresh system tables. These modules contain per-world state
+    -- and event listeners, so adding their singleton tables would leak across R.
+    for _, definition in ipairs({
+        MapRenderer, FogOfWar, TurnSystem, InventorySystemModule, TweenSystem,
+        MovementSystem, CombatSystem, WeaponSystem, InputSystem, AISystem, RenderSystem,
+    }) do
+        game.world:addSystem(createSystemInstance(definition))
+    end
+
+    local mapRenderer = game:getSystem("MapRenderer")
+    mapRenderer:loadMap(mapData)
+    mapRenderer.savedMapData = copyMapData(mapData)
+
+    local fogOfWar = game:getSystem("FogOfWar")
+    fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
+
     game.turnSystem = game:getSystem("TurnSystem")
     game.inputSystem = game:getSystem("InputSystem")
-    
-    -- Set up inter-system dependencies (via setter methods)
-    if game.inputSystem then
-        game.inputSystem:setTurnSystem(game.turnSystem)
-        game.inputSystem:setRuleEngine(game.ruleEngine)
-    end
-    
-    local aiSystem = game:getSystem("AISystem")
-    if aiSystem then
-        aiSystem:setRuleEngine(game.ruleEngine)
+    game.weaponSystem = game:getSystem("WeaponSystem")
+    game.inputSystem:setTurnSystem(game.turnSystem)
+    game.inputSystem:setRuleEngine(game.ruleEngine)
+    game:getSystem("MovementSystem"):setRuleEngine(game.ruleEngine)
+    game:getSystem("InventorySystem"):setRuleEngine(game.ruleEngine)
+    game:getSystem("AISystem"):setRuleEngine(game.ruleEngine)
+
+    local inventorySystem = game:getSystem("InventorySystem")
+    local initializedLoadout = inventorySystem:initializePlayerLoadout(playerId)
+    if not initializedLoadout then error("Unable to initialize the player starter loadout") end
+
+    game.progression = Progression.create(game.world, game.events, game.ruleEngine)
+    game.recovery = Recovery.create(game.world, game.events)
+    game.inputSystem:setRecovery(game.recovery)
+    game.combatFeedback = CombatFeedback.createCombatFeedback(game.world, game.events)
+
+    game.events:on("DamageDealt", function() end)
+    game.events:on("HealingApplied", function() end)
+    game.events:on("EntityDied", function(data)
+        if not data or not data.entity then return end
+        game.ruleEngine:removePassiveAbilities(data.entity)
+        game.world:despawn(data.entity, "death")
+    end, 5000)
+    game.events:on("AbilityUsed", function(data)
+        if data and data.abilityId then print("Used ability: " .. data.abilityId) end
+    end)
+    game.events:on("AbilityUseFailed", function(data)
+        if data and data.reason then print("Ability failed: " .. data.reason) end
+    end)
+    game.events:on("BuffAdded", function(data)
+        if data and data.buffId then print("Buff added: " .. data.buffId) end
+    end)
+
+    if game.bossSpawn.direction then
+        game.events:emit("BossHint", {
+            entity = game.bossSpawn.entity,
+            direction = game.bossSpawn.direction,
+        })
     end
 end

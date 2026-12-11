@@ -12,6 +12,7 @@ local modules = {
     "tests.test_run_lifecycle",
     "tests.test_boss_spawn",
     "tests.test_wolf_abilities",
+    "tests.test_sprite_render",
 }
 
 local registered = {}

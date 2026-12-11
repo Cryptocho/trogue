@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### M4 Pixel-art assets and visual integration
+
+- Add the PixelLab UI frames, bundled CJK font, skill/status icons, character sprites and item-drop sprites.
+- Add the nine-slice skin helper, crisp sprite loading with fallback, and integrate the tested M1–M3 systems into the playable interface.
+
 ### 多树变体渲染系统
 
 - 影响的文件: `src/assets/tileset.lua`, `src/systems/map_renderer.lua`, `src/main.lua`

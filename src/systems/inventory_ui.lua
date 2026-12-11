@@ -1,14 +1,16 @@
 local ItemDef = require("src.data.definitions.item")
 local Config = require("src.config")
-local Coordinates = require("src.core.coordinates")
+local Skin = require("src.ui.skin")
+
 
 local SLOT_SIZE = 30
 local SLOT_GAP   = 3
 local PANEL_PAD  = 12
 local TITLE_H    = 20
+local FOOTER_H   = 24
 local GRID_COLS  = 10
 local GRID_ROWS  = 8
-local REF_W, REF_H = 640, 480  -- reference window size
+local REF_W, REF_H = 640, 480
 
 local InventoryUI = {
     cursorRow = 1,
@@ -17,23 +19,45 @@ local InventoryUI = {
     heldSource  = nil,
     heldItemId  = nil,
     heldSlot    = nil,
-    _smallFont  = nil,
 }
 
-local function getSmallFont()
-    if not InventoryUI._smallFont then
-        InventoryUI._smallFont = love.graphics.newFont(8)
-    end
-    return InventoryUI._smallFont
+local function getUIFont(size)
+    size = math.max(8, math.floor(size))
+    return Skin.getFont(size) or love.graphics.newFont(size)
 end
 
-local function getScaledSmallFont(scale)
-    local size = math.max(8, math.floor(8 * scale))
-    local key = "_font_" .. size
-    if not InventoryUI[key] then
-        InventoryUI[key] = love.graphics.newFont(size)
+
+local function resetFont()
+    love.graphics.setFont(getUIFont(12))
+end
+
+local function getItemSprite(world, path)
+    if type(path) ~= "string" or path == "" or not world
+        or type(world.getSystem) ~= "function" then
+        return nil
     end
-    return InventoryUI[key]
+    local renderSystem = world:getSystem("RenderSystem")
+    if renderSystem and type(renderSystem.getSprite) == "function" then
+        return renderSystem:getSprite(path)
+    end
+    return nil
+end
+
+local function drawItemIcon(world, itemDef, x, y, width, height)
+    local image = itemDef and getItemSprite(world, itemDef.icon)
+    if not image or type(image.getDimensions) ~= "function" then return false end
+    local ok, imageWidth, imageHeight = pcall(image.getDimensions, image)
+    if not ok or type(imageWidth) ~= "number" or type(imageHeight) ~= "number"
+        or imageWidth <= 0 or imageHeight <= 0 then
+        return false
+    end
+
+    local scale = math.min(width / imageWidth, height / imageHeight)
+    local drawWidth, drawHeight = imageWidth * scale, imageHeight * scale
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(image, x + (width - drawWidth) / 2,
+        y + (height - drawHeight) / 2, 0, scale, scale)
+    return true
 end
 
 local ITEM_COLORS = {
@@ -44,11 +68,58 @@ local ITEM_COLORS = {
 
 local EQUIP_SLOTS = {"main_hand", "off_hand", "armor", "helmet"}
 local EQUIP_LABELS = {
-    main_hand = "Main Hand",
-    off_hand  = "Off Hand",
-    armor     = "Armor",
-    helmet    = "Helmet",
+    main_hand = "主手",
+    off_hand  = "副手",
+    armor     = "护甲",
+    helmet    = "头盔",
 }
+
+local ITEM_NAMES_ZH = {
+    weapon_greatsword = "双手大剑",
+    weapon_shortsword = "短剑",
+    weapon_battle_axe = "战斧",
+    weapon_dagger = "匕首",
+    weapon_spear = "长矛",
+    weapon_mace = "钉锤",
+    weapon_longbow = "长弓",
+    weapon_fire_wand = "火焰法杖",
+    weapon_longsword = "长剑",
+    weapon_iron_sword = "铁剑",
+    consumable_bandage = "绷带",
+    consumable_health_potion = "生命药水",
+    consumable_energy_potion = "能量药水",
+    equipment_leather_armor = "皮甲",
+    equipment_iron_helmet = "铁盔",
+    equipment_chainmail = "锁子甲",
+}
+
+local function truncateToWidth(text, width, font)
+    if font:getWidth(text) <= width then return text end
+    local ellipsis = "…"
+    local result = ""
+    local index = 1
+    while index <= #text do
+        local firstByte = text:byte(index)
+        local charLength = firstByte < 0x80 and 1
+            or (firstByte < 0xE0 and 2)
+            or (firstByte < 0xF0 and 3)
+            or 4
+        local character = text:sub(index, index + charLength - 1)
+        if font:getWidth(result .. character .. ellipsis) > width then break end
+        result = result .. character
+        index = index + charLength
+    end
+    if font:getWidth(ellipsis) <= width then return result .. ellipsis end
+    return result
+end
+
+local function displayItemName(itemId)
+    return ITEM_NAMES_ZH[itemId] or "物品"
+end
+
+local function isCompactEquipment(scale)
+    return scale < 0.75
+end
 
 -- Layout helpers
 
@@ -77,7 +148,8 @@ local function gridPanelWidth(s)
 end
 
 local function gridPanelHeight(s)
-    return GRID_ROWS * SLOT_SIZE * s + (GRID_ROWS - 1) * SLOT_GAP * s + PANEL_PAD * s * 2 + TITLE_H * s
+    return GRID_ROWS * SLOT_SIZE * s + (GRID_ROWS - 1) * SLOT_GAP * s
+        + PANEL_PAD * s * 2 + TITLE_H * s + FOOTER_H * s
 end
 
 local function equipPanelX(gridPanelX, s)
@@ -85,7 +157,118 @@ local function equipPanelX(gridPanelX, s)
 end
 
 local function equipPanelWidth(s)
-    return 4 * (SLOT_SIZE * s + SLOT_GAP * s) + PANEL_PAD * s * 2
+    if isCompactEquipment(s) then
+        return (SLOT_SIZE * 6 + PANEL_PAD * 2) * s
+    end
+    return (4 * (SLOT_SIZE + SLOT_GAP) + PANEL_PAD * 2) * s
+end
+
+local function equipmentSlotRect(eqX, panelY, panelW, panelH, index, s)
+    local pad = PANEL_PAD * s
+    if isCompactEquipment(s) then
+        local columnGap = 4 * s
+        local rowGap = 8 * s
+        local cardW = (panelW - pad * 2 - columnGap) / 2
+        local cardH = 64 * s
+        local availableH = panelH - pad * 2 - TITLE_H * s
+        local blockH = cardH * 2 + rowGap
+        local firstY = panelY + pad + TITLE_H * s + math.max(0, (availableH - blockH) / 2)
+        local column = (index - 1) % 2
+        local row = math.floor((index - 1) / 2)
+        return eqX + pad + column * (cardW + columnGap),
+            firstY + row * (cardH + rowGap), cardW, cardH
+    end
+
+    local cardSize = SLOT_SIZE * 1.5 * s
+    local stepY = (SLOT_SIZE * 2 + 8) * s
+    return eqX + pad, panelY + pad + TITLE_H * s + (index - 1) * stepY,
+        cardSize, cardSize
+end
+
+-- Shared by drawing and hit-testing; this pure layout also supports fast
+-- viewport-bounds checks without opening a LÖVE window.
+local function getLayoutBounds(width, height)
+    if type(width) ~= "number" or type(height) ~= "number"
+        or width <= 0 or height <= 0 then
+        return nil
+    end
+    local s = math.min(width / REF_W, height / REF_H)
+    local panelW = gridPanelWidth(s)
+    local panelH = gridPanelHeight(s)
+    local gearW = equipPanelWidth(s)
+    local totalW = panelW + gearW + 16 * s
+    local x, y = (width - totalW) / 2, (height - panelH) / 2
+    local gearX = equipPanelX(x, s)
+    local gridW = GRID_COLS * SLOT_SIZE * s + (GRID_COLS - 1) * SLOT_GAP * s
+    local gridH = GRID_ROWS * SLOT_SIZE * s + (GRID_ROWS - 1) * SLOT_GAP * s
+    local pad = PANEL_PAD * s
+
+    local layout = {
+        scale = s,
+        x = x,
+        y = y,
+        width = totalW,
+        height = panelH,
+        gridPanel = {x = x, y = y, width = panelW, height = panelH},
+        grid = {x = gridX(x, s), y = gridY(y, s), width = gridW, height = gridH},
+        footer = {
+            x = x + pad,
+            y = gridY(y, s) + gridH + 2 * s,
+            width = panelW - pad * 2,
+            height = FOOTER_H * s,
+        },
+        equipment = {x = gearX, y = y, width = gearW, height = panelH},
+        equipmentSlots = {},
+        equipmentLabels = {},
+    }
+    for index, slot in ipairs(EQUIP_SLOTS) do
+        local slotX, slotY, slotW, slotH =
+            equipmentSlotRect(gearX, y, gearW, panelH, index, s)
+        local slotBounds = {
+            x = slotX, y = slotY, width = slotW, height = slotH,
+        }
+        layout.equipmentSlots[slot] = slotBounds
+        if isCompactEquipment(s) then
+            layout.equipmentLabels[slot] = slotBounds
+        else
+            layout.equipmentLabels[slot] = {
+                x = slotX, y = slotY + slotH + 2 * s,
+                width = slotW, height = 14 * s,
+            }
+        end
+    end
+    return layout
+end
+
+function InventoryUI.getLayoutBounds(width, height)
+    return getLayoutBounds(width, height)
+end
+
+local function getFocusedItemId(ui, inv, equip)
+    if ui.heldItemId then return ui.heldItemId end
+
+    local function itemIdAt(row, col)
+        local key = inv.slots[row] and inv.slots[row][col]
+        local item = key and inv.items[key]
+        return item and item.itemId or nil
+    end
+
+    local itemId = itemIdAt(ui.cursorRow, ui.cursorCol)
+    if itemId then return itemId end
+
+    local mouseX, mouseY = love.mouse.getPosition()
+    local row, col = ui:_gridPosAt(mouseX, mouseY, inv)
+    if row then
+        itemId = itemIdAt(row, col)
+        if itemId then return itemId end
+    end
+    if equip then
+        local slot = ui:_getEquipSlotAt(mouseX, mouseY, equip)
+        local key = slot and equip.slots[slot]
+        local item = key and inv.items[key]
+        if item then return item.itemId end
+    end
+    return nil
 end
 
 -- Main draw
@@ -97,36 +280,31 @@ function InventoryUI:draw(world)
     local player = players[1]
     local invComp = player.components.Inventory
     local equipComp = player.components.Equipment
-    local playerId = player.id
 
-    local s = getScale()
+    local layout = getLayoutBounds(love.graphics.getWidth(), love.graphics.getHeight())
+    local s = layout.scale
     local ss = SLOT_SIZE * s
     local sg = SLOT_GAP * s
-    local sp = PANEL_PAD * s
-    local st = TITLE_H * s
+    local gridPanelW = layout.gridPanel.width
+    local eqPanelW = layout.equipment.width
+    local totalH = layout.height
+    local startX, startY = layout.x, layout.y
 
-    -- Panel positions (centered)
-    local eqPanelW = equipPanelWidth(s)
-    local totalW = gridPanelWidth(s) + eqPanelW + 16 * s
-    local totalH = gridPanelHeight(s)
-    local startX = (love.graphics.getWidth() - totalW) / 2
-    local startY = (love.graphics.getHeight() - totalH) / 2
+    love.graphics.setColor(0.015, 0.02, 0.025, 0.4)
+    love.graphics.rectangle("fill", 0, 0, love.graphics.getWidth(), love.graphics.getHeight())
+    love.graphics.setColor(1, 1, 1, 1)
 
-    -- Inventory background
-    love.graphics.setColor(0.06, 0.06, 0.06, 0.92)
-    love.graphics.rectangle("fill", startX, startY, gridPanelWidth(s), totalH, 6 * s, 6 * s)
-    love.graphics.setColor(0.35, 0.35, 0.35, 1)
-    love.graphics.rectangle("line", startX, startY, gridPanelWidth(s), totalH, 6 * s, 6 * s)
+    Skin.drawFrame("main_frame", startX, startY, gridPanelW, totalH)
 
     -- Title
-    local titleFont = love.graphics.newFont(math.floor(12 * s))
+    local titleFont = getUIFont(12 * s)
     love.graphics.setFont(titleFont)
     love.graphics.setColor(0.9, 0.9, 0.9, 1)
-    love.graphics.printf("Inventory", startX, startY + 5 * s, gridPanelWidth(s), "center")
-    love.graphics.setFont(love.graphics.newFont())  -- reset to default
+    love.graphics.printf("背包", startX, startY + 5 * s, gridPanelW, "center")
+    resetFont()
 
     -- Grid slots
-    self:_drawGrid(startX, startY, invComp, s)
+    self:_drawGrid(startX, startY, invComp, s, world)
 
     -- Keyboard cursor
     if not self.heldItemKey then
@@ -138,33 +316,43 @@ function InventoryUI:draw(world)
 
     -- Equipment panel
     if equipComp then
-        local eqX = equipPanelX(startX, s)
-        love.graphics.setColor(0.06, 0.06, 0.06, 0.92)
-        love.graphics.rectangle("fill", eqX, startY, eqPanelW, totalH, 6 * s, 6 * s)
-        love.graphics.setColor(0.35, 0.35, 0.35, 1)
-        love.graphics.rectangle("line", eqX, startY, eqPanelW, totalH, 6 * s, 6 * s)
+        local eqX = layout.equipment.x
+        Skin.drawFrame("gear_frame", eqX, startY, eqPanelW, totalH)
         love.graphics.setFont(titleFont)
         love.graphics.setColor(0.9, 0.9, 0.9, 1)
-        love.graphics.printf("Equipment", eqX, startY + 5 * s, eqPanelW, "center")
-        love.graphics.setFont(love.graphics.newFont())
+        love.graphics.printf("装备", eqX, startY + 5 * s, eqPanelW, "center")
+        resetFont()
 
-        self:_drawEquipment(eqX, startY, invComp, equipComp, s)
+        self:_drawEquipment(eqX, startY, invComp, equipComp, s, world)
+
     end
 
-    -- Capacity text
-    local used = 0
-    for _ in pairs(invComp.items) do
-        used = used + 1
+    -- Selected item and controls are shown once in the fixed Chinese footer.
+    local selectedItemId = getFocusedItemId(self, invComp, equipComp)
+    local selectedDef = selectedItemId and ItemDef.builtin[selectedItemId]
+    local footerFont = getUIFont(10 * s)
+    local footerText
+    if selectedDef then
+        local actionText = "E用/装 D丢"
+        if self.heldItemKey then
+            actionText = "Enter放置 D丢"
+        elseif selectedDef.type == ItemDef.ItemType.CONSUMABLE then
+            actionText = "E使用 D丢"
+        elseif selectedDef.equipSlot then
+            actionText = "E装备 D丢"
+        end
+        footerText = "选中:" .. displayItemName(selectedItemId) .. "  " .. actionText
+    else
+        footerText = "方向键选  Enter拿放  E用/装  D丢"
     end
-    local total = invComp.gridCols * invComp.gridRows
-    local capFont = love.graphics.newFont(math.floor(10 * s))
-    love.graphics.setFont(capFont)
-    love.graphics.setColor(0.7, 0.7, 0.7, 1)
-    love.graphics.printf(string.format("Items: %d  Cells: %d", used, total),
-        startX, startY + totalH - 18 * s, gridPanelWidth(s), "center")
-    love.graphics.setFont(love.graphics.newFont())
+    footerText = truncateToWidth(footerText, layout.footer.width, footerFont)
+    love.graphics.setFont(footerFont)
+    love.graphics.setColor(0.9, 0.85, 0.68, 1)
+    local footerY = layout.footer.y
+        + math.max(0, (layout.footer.height - footerFont:getHeight()) / 2)
+    love.graphics.printf(footerText, layout.footer.x, footerY, layout.footer.width, "center")
+    resetFont()
 
-    -- Held item (mouse drag)
     if self.heldItemKey then
         local mx, my = love.mouse.getPosition()
         local itemDef = ItemDef.builtin[self.heldItemId]
@@ -174,21 +362,16 @@ function InventoryUI:draw(world)
             local c = ITEM_COLORS[itemDef.type] or {0.5, 0.5, 0.5}
             love.graphics.setColor(c[1], c[2], c[3], 0.8)
             love.graphics.rectangle("fill", mx - w / 2, my - h / 2, w, h, 3 * s, 3 * s)
-            local dragFont = love.graphics.newFont(math.floor(10 * s))
-            love.graphics.setFont(dragFont)
-            love.graphics.setColor(1, 1, 1, 0.9)
-            love.graphics.printf(itemDef.name, mx - w / 2, my - h / 2 + 8 * s, w, "center")
-            love.graphics.setFont(love.graphics.newFont())
+            local iconSize = math.min(24 * s, w - 4 * s, h - 4 * s)
+            drawItemIcon(world, itemDef, mx - iconSize / 2, my - iconSize / 2,
+                iconSize, iconSize)
         end
     end
-
-    -- Tooltip
-    self:_drawTooltip(startX, startY, invComp, equipComp, playerId, s)
 
     love.graphics.setColor(1, 1, 1, 1)
 end
 
-function InventoryUI:_drawGrid(panelX, panelY, invComp, s)
+function InventoryUI:_drawGrid(panelX, panelY, invComp, s, world)
     local ss = SLOT_SIZE * s
     local sg = SLOT_GAP * s
 
@@ -205,7 +388,6 @@ function InventoryUI:_drawGrid(panelX, panelY, invComp, s)
     end
 
     -- Draw items (only those NOT held)
-    local smallFont = getScaledSmallFont(s)
     for key, item in pairs(invComp.items) do
         if key ~= self.heldItemKey and item.row > 0 then
             local itemDef = ItemDef.builtin[item.itemId]
@@ -224,54 +406,58 @@ function InventoryUI:_drawGrid(panelX, panelY, invComp, s)
                     love.graphics.rectangle("line", sx + 1, sy + 1, w - 2, h - 2, 3 * s, 3 * s)
                 end
 
-                love.graphics.setColor(1, 1, 1, 0.95)
-                love.graphics.setFont(smallFont)
-                love.graphics.printf(self:_shortName(itemDef.name), sx, sy + h / 2 - 6 * s, w, "center")
+                local iconSize = math.min(24 * s, h * 0.8, w * 0.8)
+                drawItemIcon(world, itemDef, sx + (w - iconSize) / 2,
+                    sy + (h - iconSize) / 2, iconSize, iconSize)
             end
         end
     end
 end
 
-function InventoryUI:_drawEquipment(eqX, eqY, invComp, equipComp, s)
-    local ss = SLOT_SIZE * s
-    local sp = PANEL_PAD * s
-    local st = TITLE_H * s
-    local slotY = eqY + sp + st
+function InventoryUI:_drawEquipment(eqX, eqY, invComp, equipComp, s, world)
+    local panelW = equipPanelWidth(s)
+    local panelH = gridPanelHeight(s)
+    local compact = isCompactEquipment(s)
+    local labelFont = getUIFont(compact and 10 * s or 8 * s)
 
-    for i, slot in ipairs(EQUIP_SLOTS) do
-        local y = slotY + (i - 1) * (ss * 2 + 8 * s)
-        local sx = eqX + sp
-        local sy = y
-
-        love.graphics.setColor(0.25, 0.25, 0.25, 1)
-        love.graphics.rectangle("fill", sx, sy, ss * 1.5, ss * 1.5, 4 * s, 4 * s)
-        love.graphics.setColor(0.5, 0.5, 0.5, 1)
-        love.graphics.rectangle("line", sx, sy, ss * 1.5, ss * 1.5, 4 * s, 4 * s)
-
-        local labelFont = love.graphics.newFont(math.floor(8 * s))
-        love.graphics.setFont(labelFont)
-        love.graphics.setColor(0.6, 0.6, 0.6, 1)
-        love.graphics.printf(EQUIP_LABELS[slot], sx, sy + ss * 1.5 + 2 * s, ss * 1.5, "center")
-        love.graphics.setFont(love.graphics.newFont())
+    for index, slot in ipairs(EQUIP_SLOTS) do
+        local sx, sy, slotW, slotH =
+            equipmentSlotRect(eqX, eqY, panelW, panelH, index, s)
+        Skin.drawFrame("button_a", sx, sy, slotW, slotH)
 
         local itemKey = equipComp.slots[slot]
-        if itemKey and itemKey ~= self.heldItemKey then
-            local item = invComp.items[itemKey]
-            if item then
-                local itemDef = ItemDef.builtin[item.itemId]
-                if itemDef then
-                    local c = ITEM_COLORS[itemDef.type] or {0.5, 0.5, 0.5}
-                    love.graphics.setColor(c[1], c[2], c[3], 0.85)
-                    love.graphics.rectangle("fill", sx + 2, sy + 2, ss * 1.5 - 4, ss * 1.5 - 4, 3 * s, 3 * s)
-                    local smallFont = getScaledSmallFont(s)
-                    love.graphics.setFont(smallFont)
-                    love.graphics.setColor(1, 1, 1, 0.95)
-                    love.graphics.printf(self:_shortName(itemDef.name), sx + 2, sy + ss * 0.5, ss * 1.5 - 4, "center")
-                    love.graphics.setFont(love.graphics.newFont())
-                end
+        local item = itemKey and itemKey ~= self.heldItemKey and invComp.items[itemKey]
+        local itemDef = item and ItemDef.builtin[item.itemId]
+        if itemDef then
+            local color = ITEM_COLORS[itemDef.type] or {0.5, 0.5, 0.5}
+            love.graphics.setColor(color[1], color[2], color[3], 0.35)
+            love.graphics.rectangle("fill", sx + 2 * s, sy + 2 * s,
+                slotW - 4 * s, slotH - 4 * s, 3 * s, 3 * s)
+        end
+
+        love.graphics.setFont(labelFont)
+        love.graphics.setColor(0.88, 0.87, 0.8, 1)
+        if compact then
+            local iconSize = math.min(24 * s, slotH * 0.48, slotW * 0.31)
+            if itemDef then
+                drawItemIcon(world, itemDef, sx + 2 * s,
+                    sy + (slotH - iconSize) / 2, iconSize, iconSize)
             end
+            local labelX = sx + (itemDef and iconSize + 5 * s or 2 * s)
+            local labelWidth = slotW - (labelX - sx) - 2 * s
+            love.graphics.printf(EQUIP_LABELS[slot], labelX,
+                sy + (slotH - labelFont:getHeight()) / 2, labelWidth, "center")
+        else
+            if itemDef then
+                local iconSize = math.min(24 * s, slotW * 0.55, slotH * 0.5)
+                drawItemIcon(world, itemDef, sx + (slotW - iconSize) / 2,
+                    sy + 2 * s, iconSize, iconSize)
+            end
+            love.graphics.printf(EQUIP_LABELS[slot], sx,
+                sy + slotH + 2 * s, slotW, "center")
         end
     end
+    resetFont()
 end
 
 function InventoryUI:_drawTooltip(panelX, panelY, invComp, equipComp, playerId, s)
@@ -322,50 +508,61 @@ function InventoryUI:_showTooltip(itemId, mx, my, s)
     local itemDef = ItemDef.builtin[itemId]
     if not itemDef then return end
 
+    local typeNames = {
+        weapon = "武器",
+        consumable = "消耗品",
+        equipment = "装备",
+    }
     local lines = {
         itemDef.name,
-        "Type: " .. itemDef.type,
+        "类型: " .. (typeNames[itemDef.type] or itemDef.type),
     }
     if itemDef.gridWidth > 1 or itemDef.gridHeight > 1 then
-        table.insert(lines, string.format("Size: %dx%d", itemDef.gridWidth, itemDef.gridHeight))
+        table.insert(lines, string.format("尺寸: %dx%d", itemDef.gridWidth, itemDef.gridHeight))
     end
     if itemDef.description and itemDef.description ~= "" then
         table.insert(lines, itemDef.description)
     end
     if itemDef.weaponId then
-        table.insert(lines, "Weapon: " .. itemDef.weaponId)
+        table.insert(lines, "武器: " .. itemDef.weaponId)
     end
     if itemDef.rarity then
-        table.insert(lines, "Rarity: " .. itemDef.rarity)
+        table.insert(lines, "品质: " .. itemDef.rarity)
     end
 
-    local lineH = 14 * s
-    local pad = 6 * s
-    local tooltipFont = love.graphics.newFont(math.floor(10 * s))
+    local tooltipFont = getUIFont(10 * s)
+    local lineH = math.max(14 * s, tooltipFont:getHeight() + 2 * s)
+    local pad = math.max(4, 6 * s)
+    local screenWidth, screenHeight = love.graphics.getWidth(), love.graphics.getHeight()
+    local maxTextWidth = math.max(1, screenWidth - pad * 4)
+    local wrappedLines = {}
     local maxW = 0
     for _, line in ipairs(lines) do
-        local w = tooltipFont:getWidth(line)
-        if w > maxW then maxW = w end
+        local wrapped = {line}
+        if type(tooltipFont.getWrap) == "function" then
+            local ok, _, result = pcall(tooltipFont.getWrap, tooltipFont, line, maxTextWidth)
+            if ok and type(result) == "table" and #result > 0 then
+                wrapped = result
+            end
+        end
+        for _, part in ipairs(wrapped) do
+            wrappedLines[#wrappedLines + 1] = part
+            maxW = math.max(maxW, math.min(tooltipFont:getWidth(part), maxTextWidth))
+        end
     end
-    local tw = maxW + pad * 2
-    local th = #lines * lineH + pad * 2
-    local tx = mx + 12 * s
-    local ty = my - th - 4 * s
-    if tx + tw > love.graphics.getWidth() then
-        tx = mx - tw - 12 * s
-    end
+    local tw = math.min(maxW + pad * 2, screenWidth - 4)
+    local th = #wrappedLines * lineH + pad * 2
+    local tx = math.max(2, math.min(mx + 12 * s, screenWidth - tw - 2))
+    local ty = math.max(2, math.min(my - th - 4 * s, screenHeight - th - 2))
 
-    love.graphics.setColor(0.05, 0.05, 0.08, 0.92)
-    love.graphics.rectangle("fill", tx, ty, tw, th, 4 * s, 4 * s)
-    love.graphics.setColor(0.5, 0.5, 0.6, 1)
-    love.graphics.rectangle("line", tx, ty, tw, th, 4 * s, 4 * s)
+    Skin.drawFrame("button_a", tx, ty, tw, th)
 
     love.graphics.setFont(tooltipFont)
     love.graphics.setColor(1, 1, 1, 1)
-    for i, line in ipairs(lines) do
+    for i, line in ipairs(wrappedLines) do
         love.graphics.print(line, tx + pad, ty + pad + (i - 1) * lineH)
     end
-    love.graphics.setFont(love.graphics.newFont())
+    resetFont()
 end
 
 -- Keyboard handling
@@ -626,25 +823,12 @@ function InventoryUI:_gridPosAt(mx, my, inv)
 end
 
 function InventoryUI:_getEquipSlotAt(mx, my, equip)
-    local s = getScale()
-    local ss = SLOT_SIZE * s
-    local sp = PANEL_PAD * s
-    local st = TITLE_H * s
-
-    local panelW = gridPanelWidth(s)
-    local eqPanelW = equipPanelWidth(s)
-    local totalW = panelW + eqPanelW + 16 * s
-    local totalH = gridPanelHeight(s)
-    local startX = (love.graphics.getWidth() - totalW) / 2
-    local startY = (love.graphics.getHeight() - totalH) / 2
-
-    local eqX = equipPanelX(startX, s)
-    if mx < eqX + sp or mx > eqX + sp + ss * 1.5 then return nil end
-
-    local slotY = startY + sp + st
-    for i, slot in ipairs(EQUIP_SLOTS) do
-        local y = slotY + (i - 1) * (ss * 2 + 8 * s)
-        if my >= y and my < y + ss * 1.5 then
+    if not equip then return nil end
+    local layout = getLayoutBounds(love.graphics.getWidth(), love.graphics.getHeight())
+    for _, slot in ipairs(EQUIP_SLOTS) do
+        local bounds = layout.equipmentSlots[slot]
+        if mx >= bounds.x and mx < bounds.x + bounds.width
+            and my >= bounds.y and my < bounds.y + bounds.height then
             return slot
         end
     end

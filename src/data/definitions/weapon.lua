@@ -117,6 +117,18 @@ local builtin = {
         tags        = {"melee", "unarmed", "natural"},
     }),
 
+    wolf_fangs = createWeaponDef({
+        id          = "wolf_fangs",
+        name        = "Wolf Fangs",
+        description = "The razor-sharp bite of a mad blue wolf",
+        weaponType  = WeaponCategory.MELEE,
+        damageType  = DamageType.PHYSICAL,
+        baseDamage  = 13,
+        bleedChance = 0.25,
+        critChance  = 0.10,
+        tags        = {"melee", "natural", "wolf"},
+    }),
+
     -- ── Melee — Swords ──
     greatsword = createWeaponDef({
         id          = "greatsword",
@@ -218,7 +230,7 @@ local builtin = {
         description = "A heavy axe that cleaves through armor",
         weaponType  = WeaponCategory.MELEE,
         damageType  = DamageType.PHYSICAL,
-        baseDamage  = 16,
+        baseDamage  = 14,
         armorPenetration  = 8,
         physicalDamageBonus = 4,
         staggerRate       = 0.20,
