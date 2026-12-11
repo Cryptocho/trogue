@@ -132,10 +132,7 @@ src/
 │   ├── minheap.lua      # 最小堆 (A* 寻路用)
 │   ├── autotile.lua     # AutoTile 4-bit bitmask + Quad 构建
 │   └── tween.lua        # kikito/tween.lua (保留但未直接使用)
-├── assets/              # 游戏资源 (瓦片图、图标、音效等)
-│
-tools/
-└── addons/              # tileset 导出
+└── assets/              # 游戏资源 (瓦片图、图标、音效等)
 ```
 
 ---
@@ -182,20 +179,10 @@ love src
 ```
 
 ### 运行测试
-禁止自己运行 `love src`。游戏测试由用户自行执行，不要尝试启动游戏。
-
-### 开发流程
-1. 给出计划等待批准 (当前处于unreleased阶段所以可以大胆地进行计划,包括架构上的更改建议等)
-2. 实现计划
-3. Subagent检查未提交代码是否合理,优雅,风格统一,无逻辑问题
-4. 在检查之后或用户要求时, 更新 CHANGELOG.md, 检查之前禁止修改CHANGELOG.md
-5. 检查是否需要更新AGENTS.md
-6. 询问用户是否写 commit message ,如果是则给出 commit message(英文) 预览等待用户确认,禁止直接提交
-7. 确认后提交**所有**变更(包括非本次变更)并推送
-> - Plans must include detailed steps and specifics, including steps in the development process (step 3~7) and placed in .kilo/plans
-> - After creating a plan, you must use a subagent to review it for feasibility and completeness, then you can call `plan_exit`
-> - CHANGELOG和提交消息不应包含阶段数, AGENTS.md, TODO.md等内部内容
-> - 禁止自检, 自检是没用的, 必须使用subagent
+如需自行启动 `love src` 进行启动冒烟或端到端测试，必须使用 `Xvfb` 并清理 Wayland 相关环境变量（避免直接弹出到桌面或走 Wayland 后端），并优先通过游戏内置测试参数（如 `--smoke` / `--test`）在 Lua 脚本完成帧更新与断言后调用 `love.event.quit(0/1)` 自动退出：
+```bash
+env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE SDL_VIDEODRIVER=x11 xvfb-run -a love src --smoke
+```
 
 ### CHANGELOG 格式规范
 在 `## [Unreleased]` 下按功能模块组织变更，每个模块使用 `### 功能描述` 标题。
