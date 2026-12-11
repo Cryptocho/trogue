@@ -3,6 +3,7 @@ local Events = require("src.core.events")
 local RuleEngine = require("src.core.rule_engine")
 local WeaponSystem = require("src.systems.weapon_system")
 local AbilityDef = require("src.data.definitions.ability")
+local EffectDef = require("src.data.definitions.effect")
 
 local function assertEqual(actual, expected, message)
     if actual ~= expected then
@@ -521,6 +522,51 @@ return function(register)
         assertFalse(resistedKnockback.success)
         assertEqual(resistedKnockback.reason, "resisted")
         assertEqual(world:getComponent(target, "Position").x, 3)
+    end)
+
+    register("Control-effect chance and resistance roll once through RuleEngine", function()
+        local world, _, _, addActor, installEngine = makeFixture()
+        local source = addActor({x = 2, y = 2})
+        local target = addActor({x = 3, y = 2, tenacity = 10})
+        local engine = installEngine()
+        assertNear(world:getComponent(target, "Stats").computed.controlResistance, 0.1)
+
+        engine.effects.control_resistance_probe = EffectDef.create({
+            id = "control_resistance_probe",
+            type = EffectDef.Type.BUFF,
+            buffId = "stunned",
+            chance = 0.5,
+            duration = 1,
+        })
+        local draws, result = withRandom({0.43}, function()
+            return engine:applyEffect("control_resistance_probe", source, target)
+        end)
+        assertEqual(draws, 1, "effect chance and control resistance must share one roll")
+        assertTrue(result.success)
+        assertTrue(engine:getBuffsComponent(target).activeBuffs.stunned,
+            "0.43 should pass the once-adjusted 0.45 chance")
+    end)
+
+    register("Generic target resolution honors empty-target opt-in", function()
+        local _, _, _, addActor, installEngine = makeFixture()
+        local source = addActor({x = 2, y = 2})
+        local engine = installEngine()
+        local accepted, outcomes = engine:applyAbility(source, {
+            id = "empty_target_opt_in",
+            targetType = AbilityDef.TargetType.SINGLE,
+            effects = {},
+            allowEmptyTargets = true,
+        }, 4, 2, {})
+        assertTrue(accepted, "allowEmptyTargets should permit an empty resolved target list")
+        assertEqual(#outcomes, 0)
+
+        local rejected, _, reason = engine:applyAbility(source, {
+            id = "empty_target_default",
+            targetType = AbilityDef.TargetType.SINGLE,
+            effects = {},
+        }, 4, 2, {})
+        assertFalse(rejected)
+        assertEqual(reason, "No valid targets")
     end)
 
     register("Action tokens prevent repeated confusion rolls across a bump-to-melee handoff", function()

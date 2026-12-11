@@ -646,13 +646,9 @@ function _ruleEngineApplyAbility(self, sourceId, ability, targetX, targetY, cont
             context.effect = effect
             if not (lastDamageHit == false and effect and not effect.applyOnMiss) then
                 local result = _ruleEngineApplyEffect(self, effectId, sourceId, targetId, {
-                    abilityId = ability.id,
-                    castId = context.castId,
-                    attackId = context.castId,
-                    armorPenBonus = context.armorPenBonus,
-                    damageScale = context.damageScale,
-                    hitBonus = context.hitBonus,
-                    critBonus = context.critBonus,
+                    abilityId = ability.id, castId = context.castId, attackId = context.castId,
+                    armorPenBonus = context.armorPenBonus, damageScale = context.damageScale,
+                    hitBonus = context.hitBonus, critBonus = context.critBonus,
                 })
                 if effect and effect.type == EffectDef.Type.DAMAGE then
                     lastDamageHit = result and result.hit == true
@@ -688,13 +684,8 @@ function _ruleEngineApplyEffect(self, effectId, sourceId, targetId, options)
     local triggerChance = effect.chanceFormula
         and _ruleEngineEvaluateChanceFormula(self, sourceId, effect.chanceFormula)
         or effect.chance
-    if triggerChance ~= nil then
-        local targetStats = _ruleEngineGetStatsComponent(self, targetId)
-        if effect.type == EffectDef.Type.BUFF or effect.type == EffectDef.Type.DEBUFF
-            or effect.type == EffectDef.Type.KNOCKBACK then
-            local resistance = targetStats and targetStats.computed.controlResistance or 0
-            triggerChance = triggerChance * (1 - math.max(0, math.min(0.95, resistance)))
-        end
+    if triggerChance ~= nil and effect.type ~= EffectDef.Type.BUFF
+        and effect.type ~= EffectDef.Type.DEBUFF and effect.type ~= EffectDef.Type.KNOCKBACK then
         if math.random() >= triggerChance then
             result.hit = false
             result.success = false
