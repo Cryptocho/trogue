@@ -197,4 +197,48 @@ return function(register)
         assert(logs[1].text == "记录2")
         assert(logs[#logs].text == "记录" .. tostring(CombatFeedback.LOG_LIMIT + 1))
     end)
+
+    register("combat feedback never leaks raw status identifiers", function()
+        local _, bus, feedback, player, enemy = createFixture()
+        local announced = {
+            bleeding = "流血",
+            stunned = "眩晕",
+            confused = "困惑",
+            shield = "护盾",
+            burning = "燃烧",
+            strength = "强健",
+            passive_strength_buff = "力量",
+            gs_stance_buff = "大剑架势",
+            gs_brutal_training_buff = "残酷训练",
+        }
+        for id, name in pairs(announced) do
+            local labelCount = #feedback.labels
+            local logCount = #feedback:getLog()
+            bus:emit("BuffAdded", {entity = enemy, buffId = id, duration = 3})
+            assert(feedback.labels[#feedback.labels].text == name,
+                "status label for " .. id .. " is localized")
+            assert(#feedback.labels == labelCount + 1)
+            local entry = feedback:getLog()[#feedback:getLog()]
+            assert(entry.text == "获得" .. name .. "（3回合）",
+                "status log for " .. id .. " is localized, got " .. entry.text)
+            assert(#feedback:getLog() == logCount + 1)
+            assert(entry.text:find("_", 1, true) == nil, "no raw identifier in " .. entry.text)
+        end
+
+        -- Stance weight companions ride along with the stance and stay silent.
+        for _, id in ipairs({"gs_stance_heavy_buff", "gs_stance_light_buff"}) do
+            local labelCount = #feedback.labels
+            local logCount = #feedback:getLog()
+            bus:emit("BuffAdded", {entity = player, buffId = id, duration = 10})
+            bus:emit("BuffExpired", {entity = player, buffId = id})
+            assert(#feedback.labels == labelCount, id .. " adds no floating label")
+            assert(#feedback:getLog() == logCount, id .. " adds no log line")
+        end
+
+        -- An unknown status is still announced, but never with its identifier.
+        bus:emit("BuffAdded", {entity = enemy, buffId = "future_unknown_buff", duration = 2})
+        local unknown = feedback:getLog()[#feedback:getLog()]
+        assert(unknown.text == "获得状态（2回合）", "unknown status stays generic: " .. unknown.text)
+        assert(unknown.text:find("future_unknown_buff", 1, true) == nil)
+    end)
 end

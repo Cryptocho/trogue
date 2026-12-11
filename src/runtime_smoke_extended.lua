@@ -3,7 +3,8 @@
 -- Other fixed smoke sizes: --smoke-size=640x480 or --smoke-size=320x240.
 -- Startup check: tests/run_isolated_smoke.sh --server-size=2560x1440 --artifacts-dir="$(pwd -P)/.smoke-artifacts" --smoke --smoke-startup-window --smoke-resize --smoke-captures="$(pwd -P)/.smoke-artifacts/startup" (no --smoke-size; QHD startup is 2176x1224).
 -- Artifacts and captures must use absolute paths inside the repository artifact tree.
--- Captures: forest-hud, character, inventory, character-modal, character-skills, boss, victory, death.
+-- Captures: forest-hud, character, inventory, character-modal, character-skills, boss, victory, death,
+-- and with a capture directory the post-run art fixture adds art-actors-grass, art-actors-foliage, art-status-chips, art-orc.
 -- Without --smoke-captures or TROGUE_SMOKE_CAPTURE_DIR, smoke writes no images.
 -- Explicit sizes set the real LÖVE window before its first draw.
 -- Resize assertions follow actual setMode, update, and draw; the original size is restored before forest-hud capture.
@@ -14,6 +15,7 @@ local ItemDefinitions = require("src.data.definitions.item")
 local InventoryUI = require("src.systems.inventory_ui")
 local RenderSystem = require("src.systems.render")
 local Viewport = require("src.ui.viewport")
+local RuntimeSmokeArt = require("src.runtime_smoke_art")
 
 local RuntimeSmokeExtended = {}
 local MISSING_SPRITE_PATH = "assets/sprites/__runtime_smoke_missing__.png"
@@ -768,6 +770,10 @@ end
 
 function RuntimeSmokeExtended.afterUpdate(game, smoke)
     if smoke.captureInFlight then return end
+    if smoke.artFixture then
+        RuntimeSmokeArt.afterUpdate(game, smoke, RuntimeSmokeExtended.requestCapture)
+        return
+    end
     local id = playerId(game)
 
     if smoke.phase == "post_setup" then
@@ -1000,7 +1006,17 @@ function RuntimeSmokeExtended.afterUpdate(game, smoke)
             "character modal play input was not blocked while open")
         local screenWidth, screenHeight = love.graphics.getDimensions()
         if screenWidth == 320 and screenHeight == 240 then
-            mouse(230, 52, 1)
+            local skillsTab
+            for _, button in ipairs(modal._buttons) do
+                if button.kind == "tab" and button.value == "skills" then skillsTab = button end
+            end
+            check(skillsTab ~= nil, "compact character modal did not draw its skills tab")
+            check(skillsTab.width > 0 and skillsTab.height > 0
+                and skillsTab.x >= 0 and skillsTab.y >= 0
+                and skillsTab.x + skillsTab.width <= screenWidth
+                and skillsTab.y + skillsTab.height <= screenHeight,
+                "compact skills tab hitbox is empty or leaves the viewport")
+            mouse(skillsTab.x + skillsTab.width / 2, skillsTab.y + skillsTab.height / 2, 1)
             check(modal.activeTab == "skills", "compact character modal did not select its skills tab")
             smoke.skillScrollAttempts = 0
             smoke.phase = "post_modal_skills_draw"
@@ -1111,8 +1127,10 @@ function RuntimeSmokeExtended.afterUpdate(game, smoke)
 
     elseif smoke.phase == "post_fresh_gameover_run" then
         assertFreshHintOnly(game, smoke.freshRun, "gameover R restart")
-        smoke.phase = "done"
-        resetWait(smoke)
+        if not RuntimeSmokeArt.start(game, smoke) then
+            smoke.phase = "done"
+            resetWait(smoke)
+        end
     end
 end
 

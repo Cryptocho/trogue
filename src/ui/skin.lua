@@ -2,22 +2,29 @@ local Skin = {}
 
 -- Insets match the generated PixelLab element metadata; keep this module independent
 -- from any particular HUD or inventory layout.
+-- Insets are the real frame regions measured from each PNG: the corner patch
+-- must contain the whole corner cap and the centre patch must be pure
+-- interior, otherwise tiling the centre patch repeats rail and brass pixels
+-- as fake posts and sub-frames. Every frame PNG is cropped to its opaque
+-- frame region, because the generated art carried a detached strip above a
+-- transparent gap (gear_frame, status_bar) and transparent margins that made
+-- the visible frame float inside its rectangle.
 local ASSETS = {
     main_frame = {
         path = "assets/ui/main_frame.png",
-        left = 12, right = 12, top = 12, bottom = 12,
+        left = 21, right = 20, top = 21, bottom = 22,
     },
     end_banner = {
         path = "assets/ui/end_banner.png",
-        left = 12, right = 12, top = 12, bottom = 12,
+        left = 19, right = 18, top = 19, bottom = 14,
     },
     status_bar = {
         path = "assets/ui/status_bar.png",
-        left = 10, right = 10, top = 8, bottom = 8,
+        left = 8, right = 8, top = 10, bottom = 7,
     },
     gear_frame = {
         path = "assets/ui/gear_frame.png",
-        left = 10, right = 10, top = 10, bottom = 10,
+        left = 15, right = 14, top = 14, bottom = 1,
     },
     character_frame = {
         path = "assets/ui/character_frame.png",
@@ -25,19 +32,19 @@ local ASSETS = {
     },
     button_a = {
         path = "assets/ui/button_a.png",
-        left = 8, right = 8, top = 8, bottom = 8,
+        left = 9, right = 11, top = 12, bottom = 2,
     },
     button_b = {
         path = "assets/ui/button_b.png",
-        left = 8, right = 8, top = 8, bottom = 8,
+        left = 12, right = 11, top = 14, bottom = 3,
     },
     button_c = {
         path = "assets/ui/button_c.png",
-        left = 8, right = 8, top = 8, bottom = 8,
+        left = 11, right = 11, top = 12, bottom = 2,
     },
     button_d = {
         path = "assets/ui/button_d.png",
-        left = 8, right = 8, top = 8, bottom = 8,
+        left = 11, right = 11, top = 12, bottom = 2,
     },
 }
 
@@ -353,6 +360,38 @@ local function drawFallback(graphics, x, y, width, height)
     end)
 end
 
+-- Art scale actually used for a frame: whole numbers above 1x so a fractional
+-- Viewport.uiScale cannot give every ornament uneven pixel widths.
+function Skin.frameArtScale(scale)
+    scale = finite(scale) and scale > 0 and scale or 1
+    if scale >= 1 then
+        return math.floor(scale + 0.5)
+    end
+    return scale
+end
+
+-- Art-pixel insets of a frame asset, or nil when the name is unknown.
+function Skin.getFrameInsets(name)
+    local spec = type(name) == "string" and ASSETS[name] or nil
+    if not spec then return nil end
+    return {left = spec.left, right = spec.right, top = spec.top, bottom = spec.bottom}
+end
+
+-- Screen-space interior of a frame drawn at the given caller scale. Callers
+-- must align their fills and text with this, not with the caller's own scale,
+-- because the art scale is snapped.
+function Skin.getFrameInterior(name, x, y, width, height, scale)
+    local spec = Skin.getFrameInsets(name)
+    if not spec then return x, y, width, height end
+    local artScale = Skin.frameArtScale(scale)
+    local left, right = spec.left * artScale, spec.right * artScale
+    local top, bottom = spec.top * artScale, spec.bottom * artScale
+    if width <= left + right or height <= top + bottom then
+        return x, y, width, height
+    end
+    return x + left, y + top, width - left - right, height - top - bottom
+end
+
 -- PixelLab's original frames remain available to every existing callsite. The
 -- previous nine-slice stretched each edge and center patch by independent
 -- destination/source ratios and ignored caller scale, which enlarged and
@@ -371,10 +410,7 @@ function Skin.drawFrame(name, x, y, width, height, scale)
 
     local graphics = graphicsApi()
     if not graphics then return false end
-    scale = finite(scale) and scale > 0 and scale or 1
-    if scale >= 1 then
-        scale = math.floor(scale + 0.5)
-    end
+    scale = Skin.frameArtScale(scale)
 
     local spec = type(name) == "string" and ASSETS[name] or nil
     if spec and type(graphics.setColor) == "function" and type(graphics.draw) == "function" then

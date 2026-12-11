@@ -14,9 +14,9 @@ local function assertNear(actual, expected, message, epsilon)
 end
 
 local IMAGE_SIZES = {
-    ["assets/ui/main_frame.png"] = {230, 151},
-    ["assets/ui/gear_frame.png"] = {111, 79},
-    ["assets/ui/button_a.png"] = {53, 41},
+    ["assets/ui/main_frame.png"] = {215, 140},
+    ["assets/ui/gear_frame.png"] = {101, 62},
+    ["assets/ui/button_a.png"] = {46, 36},
     ["assets/ui/inventory/inv_s_edge.png"] = {6, 6},
     ["assets/ui/inventory/inv_s_corner.png"] = {6, 6},
     ["assets/ui/inventory/inv_s_fill.png"] = {8, 8},
@@ -199,6 +199,8 @@ return function(register)
         Skin.resetCachesForTests()
         local graphics = makeGraphics(2560, 1440)
         withLove(graphics, 0, 0, function()
+            local mainInsets = Skin.getFrameInsets("main_frame")
+            local mainSize = IMAGE_SIZES["assets/ui/main_frame.png"]
             assertTrue(Skin.drawFrame("main_frame", 654, 244, 1029, 951, 3),
                 "QHD legacy main frame loads")
             local qhdEnd = #graphics.drawCalls
@@ -208,13 +210,16 @@ return function(register)
                 assertNear(call.scaleX, 3, "QHD frame source X scale stays native")
                 assertNear(call.scaleY, 3, "QHD frame source Y scale stays native")
                 assertTrue(call.scissor ~= nil, "QHD legacy tiles stay inside each patch")
-                if call.quad and call.quad.x == 12 and call.quad.y == 12
-                    and (call.quad.width < 206 or call.quad.height < 127) then
+                if call.quad and call.quad.x == mainInsets.left and call.quad.y == mainInsets.top
+                    and (call.quad.width < mainSize[1] - mainInsets.left - mainInsets.right
+                        or call.quad.height < mainSize[2] - mainInsets.top - mainInsets.bottom) then
                     qhdClipped = true
                 end
             end
             assertTrue(qhdClipped, "QHD frame crops its final repeat instead of stretching")
 
+            local gearInsets = Skin.getFrameInsets("gear_frame")
+            local gearSize = IMAGE_SIZES["assets/ui/gear_frame.png"]
             local firstGear = #graphics.drawCalls
             assertTrue(Skin.drawFrame("gear_frame", 11, 19, 319, 201, 2.5),
                 "legacy gear frame loads")
@@ -226,8 +231,9 @@ return function(register)
                 assertNear(call.scaleX, 3, "fractional caller scale snaps to a whole art pixel")
                 assertNear(call.scaleY, 3, "frame source Y scale stays native")
                 assertTrue(call.scissor ~= nil, "each legacy tile has a clipping region")
-                if call.quad and call.quad.x == 10 and call.quad.y == 10
-                    and (call.quad.width < 99 or call.quad.height < 59) then
+                if call.quad and call.quad.x == gearInsets.left and call.quad.y == gearInsets.top
+                    and (call.quad.width < gearSize[1] - gearInsets.left - gearInsets.right
+                        or call.quad.height < gearSize[2] - gearInsets.top - gearInsets.bottom) then
                     clipped = true
                 end
             end
@@ -237,10 +243,12 @@ return function(register)
             assertTrue(Skin.drawFrame("gear_frame", 2, 3, 10, 12, 3),
                 "small arbitrary frame also draws")
             assertTrue(#graphics.drawCalls > firstSmall)
+            local fitScale = math.min(3, 10 / (gearInsets.left + gearInsets.right),
+                12 / (gearInsets.top + gearInsets.bottom))
             for index = firstSmall + 1, #graphics.drawCalls do
-                assertNear(graphics.drawCalls[index].scaleX, 0.5,
+                assertNear(graphics.drawCalls[index].scaleX, fitScale,
                     "tiny frames shrink corners uniformly to fit")
-                assertNear(graphics.drawCalls[index].scaleY, 0.5,
+                assertNear(graphics.drawCalls[index].scaleY, fitScale,
                     "tiny frames do not distort source pixels")
             end
         end)

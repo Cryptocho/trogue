@@ -1,6 +1,7 @@
 local Viewport = require("src.ui.viewport")
 local GameHUD = require("src.ui.game_hud")
 local CharacterModal = require("src.ui.character_modal")
+local Skin = require("src.ui.skin")
 
 local function assertEqual(actual, expected, message)
     if actual ~= expected then
@@ -150,7 +151,10 @@ local function checkViewportLayouts()
     end
 
     local qhdHud = GameHUD.getLayoutBounds(2560, 1440)
-    assertEqual(qhdHud.hotbar.slotSize, 102, "QHD ability slots use proportional target geometry")
+    local qhdInsets = Skin.getFrameInsets("gear_frame")
+    assertTrue(qhdHud.hotbar.slotSize >= (qhdInsets.left + qhdInsets.right) * 3 + 64,
+        "QHD ability slots hold the real frame rails plus a whole 64 px icon")
+    assertTrue(qhdHud.hotbar.slotSize % 1 == 0, "QHD ability slots stay on whole pixels")
     assertTrue(qhdHud.badge.width >= 270, "QHD level badge is proportionally sized")
     local compactModal = CharacterModal.getLayoutBounds(320, 240)
     assertTrue(compactModal.compact, "320x240 modal keeps compact interaction layout")
@@ -174,10 +178,12 @@ local function checkModalDrawAndHitboxes()
             if button.kind == "tab" and button.value == "skills" then skillsTab = button end
         end
         assertTrue(skillsTab ~= nil, "compact modal exposes the drawn Skills tab hitbox")
-        assertTrue(230 >= skillsTab.x and 230 <= skillsTab.x + skillsTab.width
-            and 52 >= skillsTab.y and 52 <= skillsTab.y + skillsTab.height,
-            "compact smoke coordinates hit the drawn Skills tab")
-        assertTrue(modal:handleMouse(230, 52, 1, context, progression), "compact Skills tab click is handled")
+        assertTrue(skillsTab.x + skillsTab.width <= modal._panel.x + modal._panel.width
+            and skillsTab.y + skillsTab.height <= modal._panel.y + modal._panel.height,
+            "compact Skills tab stays inside the modal panel")
+        assertTrue(modal:handleMouse(skillsTab.x + skillsTab.width / 2,
+            skillsTab.y + skillsTab.height / 2, 1, context, progression),
+            "compact Skills tab click is handled")
         assertEqual(modal.activeTab, "skills", "compact click selects Skills")
 
         assertTrue(modal:draw(context, progression), "compact Skills tab draws")

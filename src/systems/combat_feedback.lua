@@ -30,6 +30,11 @@ local STATUS_NAMES = {
     knockback = "击退",
     confused = "困惑",
     gs_stance_buff = "大剑架势",
+    gs_stance_heavy_buff = "重装架势",
+    gs_stance_light_buff = "轻装架势",
+    gs_brutal_training_buff = "残酷训练",
+    strength = "强健",
+    passive_strength_buff = "力量",
     shield = "护盾",
     burning = "燃烧",
     poisoned = "中毒",
@@ -46,6 +51,11 @@ local STATUS_COLORS = {
     knockback = COLORS.yellow,
     confused = COLORS.purple,
     gs_stance_buff = COLORS.gold,
+    gs_stance_heavy_buff = COLORS.gold,
+    gs_stance_light_buff = COLORS.gold,
+    gs_brutal_training_buff = COLORS.gold,
+    strength = COLORS.steel,
+    passive_strength_buff = COLORS.steel,
     shield = COLORS.steel,
     burning = COLORS.red,
     poisoned = COLORS.purple,
@@ -53,6 +63,19 @@ local STATUS_COLORS = {
     weakened = COLORS.gray,
     slowed = COLORS.steel,
 }
+
+-- The stance weight companions are applied, refreshed and removed together
+-- with the stance itself, so their own feedback would duplicate the stance
+-- line and overlap its floating label. The HUD chips still show both.
+local COMPANION_STATUS = {
+    gs_stance_heavy_buff = true,
+    gs_stance_light_buff = true,
+}
+
+local function isCompanionStatus(buffId)
+    local id = type(buffId) == "string" and buffId:lower() or ""
+    return COMPANION_STATUS[id] == true
+end
 
 local ITEM_NAMES = {
     weapon_greatsword = "大剑",
@@ -147,7 +170,9 @@ end
 
 local function statusName(buffId)
     local id = type(buffId) == "string" and buffId:lower() or ""
-    return STATUS_NAMES[id] or (id ~= "" and ("状态：" .. tostring(buffId)) or "状态")
+    -- Never fall back to the raw identifier: a status the table does not know
+    -- is still announced, but only as a generic status.
+    return STATUS_NAMES[id] or "状态"
 end
 
 local function statusColor(buffId)
@@ -385,6 +410,7 @@ local function createCombatFeedback(world, bus)
 
     subscribe(bus, "BuffAdded", function(data)
         if type(data) ~= "table" or data.entity == nil then return end
+        if isCompanionStatus(data.buffId) then return end
         local name = statusName(data.buffId)
         local duration = isFinite(data.duration) and ("（" .. tostring(rounded(data.duration)) .. "回合）") or ""
         createLabel(self, data.entity, name, statusColor(data.buffId), data)
@@ -393,6 +419,7 @@ local function createCombatFeedback(world, bus)
 
     local function handleBuffRemoved(data)
         if type(data) ~= "table" or data.entity == nil then return end
+        if isCompanionStatus(data.buffId) then return end
         local name = statusName(data.buffId)
         createLabel(self, data.entity, name .. "结束", COLORS.gray, data)
         self:addLog(name .. "效果结束", COLORS.gray)

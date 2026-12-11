@@ -91,8 +91,10 @@ local function getModalLayout(width, height)
     local panelY = (height - panelH) / 2
     local headerH = compact and math.max(31, math.floor(38 * scale + 0.5)) or 42 * geometryScale
     local footerH = compact and 24 or math.max(24, math.floor(28 * geometryScale + 0.5))
-    local bodyTop = panelY + headerH + 5 * geometryScale
-    local footerY = panelY + panelH - 12 * geometryScale - footerH - 4 * geometryScale
+    local frameX, frameY, frameW, frameH = Skin.getFrameInterior("main_frame",
+        panelX, panelY, panelW, panelH, scale)
+    local bodyTop = frameY + headerH + 5 * geometryScale
+    local footerY = frameY + frameH - footerH - 4 * geometryScale
     local bodyBottom = footerY - 8 * geometryScale
     return {
         width = width,
@@ -101,6 +103,7 @@ local function getModalLayout(width, height)
         scale = scale,
         geometryScale = geometryScale,
         panel = {x = panelX, y = panelY, width = panelW, height = panelH},
+        frame = {x = frameX, y = frameY, width = frameW, height = frameH},
         headerHeight = headerH,
         footerHeight = footerH,
         bodyTop = bodyTop,
@@ -274,16 +277,16 @@ end
 
 local function drawButton(graphics, self, button, label, enabled, fontSize, kind, value, scale)
     local x, y, width, height = button.x, button.y, button.width, button.height
-    Skin.drawFrame(enabled and "button_a" or "button_d", x, y, width, height, scale)
+    local frameName = enabled and "button_a" or "button_d"
+    Skin.drawFrame(frameName, x, y, width, height, scale)
+    local ix, iy, iw, ih = Skin.getFrameInterior(frameName, x, y, width, height, scale)
     if not enabled then
         graphics.setColor(0.10, 0.10, 0.09, 0.48)
-        graphics.rectangle("fill", x + 2 * scale, y + 2 * scale,
-            math.max(0, width - 4 * scale), math.max(0, height - 4 * scale))
+        graphics.rectangle("fill", ix, iy, math.max(0, iw), math.max(0, ih))
     end
     graphics.setFont(font(graphics, fontSize))
     setTextColor(graphics, enabled and {0.93, 0.87, 0.72, 1} or {0.54, 0.53, 0.49, 1})
-    centered(graphics, label, x + 2 * scale,
-        y + math.max(scale, (height - fontSize) / 2 - scale), width - 4 * scale)
+    centered(graphics, label, ix, iy + math.max(0, (ih - fontSize) / 2), iw)
     button.kind = kind or button.kind
     button.value = value or button.value
     button.enabled = enabled
@@ -420,7 +423,7 @@ local function drawHeader(graphics, self, x, y, width, height, state, compact, s
     local titleSize = math.max(11, math.floor(16 * fontScale + 0.5))
     graphics.setFont(font(graphics, titleSize))
     setTextColor(graphics, {0.91, 0.84, 0.68, 1})
-    text(graphics, "角色与战技", x + 20 * geometryScale, y + 14 * geometryScale)
+    text(graphics, "角色与战技", x + 2 * geometryScale, y + 4 * geometryScale)
     local pointSize = math.max(8, math.floor(10 * fontScale + 0.5))
     graphics.setFont(font(graphics, pointSize))
     setTextColor(graphics, {0.88, 0.77, 0.51, 1})
@@ -428,48 +431,47 @@ local function drawHeader(graphics, self, x, y, width, height, state, compact, s
         .. "　属性点 " .. tostring(math.floor(finiteNumber(state.attributePoints, 0)))
         .. "　技能点 " .. tostring(math.floor(finiteNumber(state.skillPoints, 0)))
     if type(graphics.printf) == "function" then
-        graphics.printf(pointText, x + width * 0.43, y + 16 * geometryScale,
-            width * 0.54 - 12 * geometryScale, "right")
+        graphics.printf(pointText, x + width * 0.43, y + 6 * geometryScale,
+            width * 0.57 - 2 * geometryScale, "right")
     end
     if not compact then
         graphics.setColor(0.52, 0.47, 0.38, 0.45)
-        graphics.line(x + 20 * geometryScale, y + height - geometryScale,
-            x + width - 20 * geometryScale, y + height - geometryScale)
+        graphics.line(x + 2 * geometryScale, y + height - geometryScale,
+            x + width - 2 * geometryScale, y + height - geometryScale)
     end
 end
 
 local function drawTabs(graphics, self, x, y, width, scale, geometryScale)
     local gap = 6 * geometryScale
-    local tabW = (width - 12 * geometryScale - gap) / 2
-    local tabH = math.max(19, math.floor(24 * scale + 0.5))
+    local tabW = (width - gap) / 2
+    local tabH = math.max(22, math.floor(27 * scale + 0.5))
     local tabs = {{id = "attributes", label = "属性"}, {id = "skills", label = "大剑战技"}}
     for index, tab in ipairs(tabs) do
-        local tabX = x + 6 * geometryScale + (index - 1) * (tabW + gap)
+        local tabX = x + (index - 1) * (tabW + gap)
         local active = self.activeTab == tab.id
         Skin.drawFrame(active and "button_a" or "button_d", tabX, y, tabW, tabH, scale)
+        local ix, iy, iw, ih = Skin.getFrameInterior(active and "button_a" or "button_d",
+            tabX, y, tabW, tabH, scale)
         local tabFont = math.max(8, math.floor(10 * math.min(2, scale) + 0.5))
         graphics.setFont(font(graphics, tabFont))
         setTextColor(graphics, active and {0.94, 0.87, 0.71, 1} or {0.65, 0.63, 0.57, 1})
-        centered(graphics, tab.label, tabX + 3 * geometryScale,
-            y + math.max(1, (tabH - tabFont) / 2), tabW - 6 * geometryScale)
+        centered(graphics, tab.label, ix, iy + math.max(0, (ih - tabFont) / 2), iw)
         addButton(self, {kind = "tab", value = tab.id, x = tabX, y = y, width = tabW, height = tabH, enabled = true})
     end
     return tabH
 end
 
 
-local function drawFooter(graphics, panelX, panelW, footerY, footerH, scale, geometryScale, canScroll)
-    local footerX = panelX + 20 * geometryScale
-    local footerW = panelW - 40 * geometryScale
+local function drawFooter(graphics, footerX, footerW, footerY, footerH, scale, geometryScale, canScroll)
     Skin.drawFrame("status_bar", footerX, footerY, footerW, footerH, scale)
+    local ix, iy, iw, ih = Skin.getFrameInterior("status_bar", footerX, footerY, footerW, footerH, scale)
     local fontSize = math.max(8, math.floor(9 * math.min(2, scale) + 0.5))
     graphics.setFont(font(graphics, fontSize))
     setTextColor(graphics, {0.88, 0.85, 0.76, 1})
     local hint = canScroll
         and "点击分配/解锁 · ↑↓滚动 · K/Esc关闭"
         or "点击分配/解锁 · K/Esc关闭"
-    centered(graphics, hint, footerX + 10 * geometryScale,
-        footerY + (footerH - fontSize) / 2, footerW - 20 * geometryScale)
+    centered(graphics, hint, ix, iy + math.max(0, (ih - fontSize) / 2), iw)
 end
 
 local function drawModal(self, context, progression)
@@ -502,10 +504,12 @@ local function drawModal(self, context, progression)
         graphics.setColor(0.015, 0.018, 0.02, 0.70)
         graphics.rectangle("fill", 0, 0, width, height)
         Skin.drawFrame("main_frame", panelX, panelY, panelW, panelH, scale)
-        drawHeader(graphics, self, panelX, panelY, panelW, headerH, state, compact, scale, geometryScale)
+        local frameX, frameY, frameW, frameH = Skin.getFrameInterior("main_frame",
+            panelX, panelY, panelW, panelH, scale)
+        drawHeader(graphics, self, frameX, frameY, frameW, headerH, state, compact, scale, geometryScale)
 
-        local contentX, contentY = panelX + 20 * geometryScale, bodyTop
-        local contentW = panelW - 40 * geometryScale
+        local contentX, contentY = frameX, bodyTop
+        local contentW = frameW
         if compact then
             local tabsH = drawTabs(graphics, self, contentX, contentY, contentW, scale, geometryScale)
             contentY = contentY + tabsH + 4 * geometryScale
@@ -563,7 +567,7 @@ local function drawModal(self, context, progression)
                 state, options, ability, activeProgression, playerId, scale, false)
             if type(graphics.setScissor) == "function" then graphics.setScissor() end
         end
-        drawFooter(graphics, panelX, panelW, footerY, footerH, scale,
+        drawFooter(graphics, frameX, frameW, footerY, footerH, scale,
             geometryScale, self.maxScroll > 0)
     end)
     if type(graphics.pop) == "function" then pcall(graphics.pop) end

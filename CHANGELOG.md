@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### M4 森林角色与战斗界面可读性精修
+
+- 影响的文件: `src/ui/game_hud.lua`, `src/ui/character_modal.lua`, `src/ui/skin.lua`, `src/systems/combat_feedback.lua`, `src/runtime_smoke_art.lua`, `src/runtime_smoke_extended.lua`, `tests/run_tests.lua`, `tests/test_combat_feedback.lua`, `tests/test_hud_art.lua`, `tests/test_inventory_view.lua`, `tests/test_viewport_ui.lua`
+- 角色素材: `src/assets/sprites/player_greatsword.png`, `src/assets/sprites/goblin.png`, `src/assets/sprites/orc.png`, `src/assets/sprites/rat.png`。使用 PixelLab 调整主要明暗和边缘，使角色在草地和树旁都更易辨认。
+- 图标素材: `src/assets/icons/skill_basic_attack.png`, `src/assets/icons/skill_step_slash.png`, `src/assets/icons/skill_heavy_cleave.png`, `src/assets/icons/skill_gs_stance.png`, `src/assets/icons/skill_wolf_leap.png`, `src/assets/icons/skill_brutal_training.png`, `src/assets/icons/status_bleed.png`, `src/assets/icons/status_stun.png`, `src/assets/icons/status_confused.png`, `src/assets/icons/status_stance.png`。使用 `generate_image` 重绘并整理透明背景；玩家和首领状态条接入对应图标，状态反馈使用中文显示名。
+- 框体素材: `src/assets/ui/gear_frame.png`, `src/assets/ui/main_frame.png`, `src/assets/ui/status_bar.png`, `src/assets/ui/end_banner.png`, `src/assets/ui/button_a.png`, `src/assets/ui/button_b.png`, `src/assets/ui/button_c.png`, `src/assets/ui/button_d.png`。裁掉多余边条、修正真正的内容内缩，首领血条与结算标题不再压住装饰框。
+
 ### 装备栏与背包像素界面
 
 - 影响的文件: `src/systems/inventory_ui.lua`, `src/ui/skin.lua`, `tests/test_inventory_view.lua`, `tests/run_tests.lua`
