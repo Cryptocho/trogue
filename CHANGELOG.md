@@ -2,12 +2,38 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [Unreleased]### 2K 大屏与动态窗口缩放
 
-### M4 Pixel-art assets and visual integration
+- 影响的文件: `src/main.lua`, `src/ui/viewport.lua`, `src/ui/game_hud.lua`, `src/ui/character_modal.lua`, `src/systems/input.lua`, `src/systems/map_renderer.lua`, `src/systems/render.lua`, `src/runtime_smoke.lua`, `src/runtime_smoke_extended.lua`, `tests/run_tests.lua`, `tests/run_isolated_smoke.sh`, `tests/test_controls.lua`, `tests/test_viewport_ui.lua`
+- 大屏桌面默认启动更大的可调整窗口，不开启全屏。世界采用整数倍像素缩放，HUD 和角色面板按视口适配，迷雾规则不变。
+- 地图绘制、树木悬停、瞄准预览和鼠标点击共用相机与窗口变换，覆盖窗口尺寸和位移动画同时变化的情况。
+- 新增 2560×1440、桌面自适应启动和动态缩放冒烟；图形验证在校验显示和会话环境后才启动游戏。
 
-- Add the PixelLab UI frames, bundled CJK font, skill/status icons, character sprites and item-drop sprites.
-- Add the nine-slice skin helper, crisp sprite loading with fallback, and integrate the tested M1–M3 systems into the playable interface.
+### 大剑森林试玩与疯狂蓝狼
+
+- 影响的文件: `src/main.lua`, `src/runtime_smoke.lua`, `src/components/ability.lua`, `src/components/stats.lua`, `src/core/rule_engine.lua`, `src/core/greatsword.lua`, `src/core/progression.lua`, `src/core/run_lifecycle.lua`, `src/core/boss_placement.lua`, `src/core/ai_abilities.lua`, `src/core/wolf_abilities.lua`, `src/data/definitions/ability.lua`, `src/data/definitions/buff.lua`, `src/data/definitions/effect.lua`, `src/data/definitions/item.lua`, `src/data/definitions/weapon.lua`, `src/data/prototypes/entities.lua`, `src/systems/ai.lua`, `src/systems/combat_feedback.lua`, `src/systems/input.lua`, `src/systems/inventory_system.lua`, `src/systems/movement.lua`, `src/systems/recovery.lua`, `src/ui/character_modal.lua`, `src/ui/game_hud.lua`, `tests/run_tests.lua`, `tests/test_boss_spawn.lua`, `tests/test_combat.lua`, `tests/test_combat_feedback.lua`, `tests/test_controls.lua`, `tests/test_equipment.lua`, `tests/test_greatsword.lua`, `tests/test_progression.lua`, `tests/test_run_lifecycle.lua`, `tests/test_wolf_abilities.lua`
+- 统一命中、护甲、穿甲、格挡和暴击结算，加入流血、眩晕、混乱和撞墙伤害。大剑技能使用固定热键，邻格敌人支持撞击或点击普攻。
+- 点击按最近一次画出的相机换算格位，避免角色移动动画期间瞄准偏一格。
+- 玩家开局装备大剑并携带药水、绷带。装备改变属性，消耗品通过规则层生效，战斗飘字和日志显示关键结果。
+- 休息、升级、属性点和技能解锁接入回合、状态栏与 `K` 面板。森林生成可达的蓝狼，并通过方向提示、三种不同距离的能力及首领血条构成遭遇。
+- 胜利后可继续探索，死亡或胜利可用 `R` 开始独立的新一局。
+- 运行测试文件: `src/runtime_smoke_extended.lua`。在实际窗口帧中验证战斗、物品、成长、首领、胜败与重开，并可采集界面截图。
+
+### 暗色像素界面与森林资产
+
+- 影响的文件: `src/components/renderable.lua`, `src/systems/render.lua`, `src/systems/inventory_ui.lua`, `src/ui/skin.lua`, `src/ui/game_hud.lua`, `src/ui/character_modal.lua`, `src/data/prototypes/entities.lua`, `src/data/definitions/item.lua`, `tests/test_sprite_render.lua`
+- 字体与皮肤: `src/assets/fonts/NotoSansCJKsc-Regular.otf`, `src/assets/fonts/OFL-NotoSansCJK.txt`, `src/assets/ui/medieval_frame_atlas.png`, `src/assets/ui/main_frame.png`, `src/assets/ui/status_bar.png`, `src/assets/ui/end_banner.png`, `src/assets/ui/gear_frame.png`, `src/assets/ui/character_frame.png`, `src/assets/ui/button_a.png`, `src/assets/ui/button_b.png`, `src/assets/ui/button_c.png`, `src/assets/ui/button_d.png`
+- 世界素材: `src/assets/sprites/player_greatsword.png`, `src/assets/sprites/rat.png`, `src/assets/sprites/goblin.png`, `src/assets/sprites/orc.png`, `src/assets/sprites/mad_blue_wolf.png`, `src/assets/sprites/drop_weapon.png`, `src/assets/sprites/drop_armor.png`, `src/assets/sprites/drop_potion.png`, `src/assets/sprites/drop_bandage.png`
+- HUD 图标: `src/assets/icons/skill_basic_attack.png`, `src/assets/icons/skill_step_slash.png`, `src/assets/icons/skill_heavy_cleave.png`, `src/assets/icons/skill_gs_stance.png`, `src/assets/icons/skill_wolf_leap.png`, `src/assets/icons/skill_brutal_training.png`, `src/assets/icons/status_bleed.png`, `src/assets/icons/status_stun.png`, `src/assets/icons/status_confused.png`, `src/assets/icons/status_stance.png`
+- PixelLab 像素面板使用九切片和中文字体；角色与拾取物底部居中并沿用 Y 排序，贴图缓存使用最近邻过滤和缺图回退。
+
+### 试玩前置修复：森林掉落与教堂往返
+
+- 影响的文件: `src/main.lua`, `src/runtime_smoke.lua`, `src/systems/weapon_system.lua`, `src/systems/map_renderer.lua`, `src/systems/render.lua`, `src/utils/map_generator.lua`, `src/data/definitions/item.lua`, `tests/run_tests.lua`, `tests/test_preflight.lua`
+- 无武器时安全使用徒手数据；教堂元数据经 LÖVE 虚拟文件系统读取。
+- 森林掉落包含武器、护甲、药剂和绷带；只在可见格绘制，位于树木和角色下方。
+- 教堂往返保留森林布局、幸存者、掉落和探索记录；返回入口旁非占用的可通行格。
+- 加入 LuaJIT 单元测试入口及 Xvfb 实际运行的教堂往返冒烟测试。
 
 ### 多树变体渲染系统
 

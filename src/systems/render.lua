@@ -3,6 +3,7 @@
 
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
+local Viewport = require("src.ui.viewport")
 local ItemDef = require("src.data.definitions.item")
 
 local MISSING_SPRITE = {}
@@ -379,7 +380,7 @@ function RenderSystem:drawHealthBars(world, offsetX, offsetY, fogOfWar)
     love.graphics.setColor(1, 1, 1, 1)
 end
 
-function RenderSystem:drawAimPreview(offsetX, offsetY, cameraX, cameraY)
+function RenderSystem:drawAimPreview(offsetX, offsetY, cameraX, cameraY, scale, screenW, screenH)
     local inputSystem = self._inputSystem
     if not inputSystem then
         self._inputSystem = self.world:getSystem("InputSystem")
@@ -408,9 +409,13 @@ function RenderSystem:drawAimPreview(offsetX, offsetY, cameraX, cameraY)
     if not mapRenderer then return end
 
     local mx, my = love.mouse.getPosition()
-    local screenW = love.graphics.getWidth()
-    local screenH = love.graphics.getHeight()
-    local tileX, tileY = Coordinates.screenToTile(mx, my, cameraX, cameraY, screenW, screenH, Config.SCALE)
+    screenW = screenW or love.graphics.getWidth()
+    screenH = screenH or love.graphics.getHeight()
+    scale = type(scale) == "number" and scale > 0 and scale
+        or Viewport.worldScale(screenW, screenH)
+    local tileX, tileY = Coordinates.screenToTile(
+        mx, my, cameraX, cameraY, screenW, screenH, scale
+    )
 
     local rangeTiles = abilityDef.rangeFunc(playerPos.x, playerPos.y, tileX, tileY, mapRenderer.width, mapRenderer.height)
     local mouseInRange = false

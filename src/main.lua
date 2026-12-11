@@ -32,6 +32,7 @@ local TILE_BUSH = 10
 -- Load configuration
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
+local Viewport = require("src.ui.viewport")
 local RuntimeSmoke = require("src.runtime_smoke")
 
 local FOREST_ITEM_TYPES = {
@@ -96,6 +97,38 @@ local function hasCommandLineFlag(flag, args)
     end
     return contains(args) or contains(arg)
 end
+-- Resize normal launches to a useful window without changing the display mode.
+-- The smoke startup option uses this exact path; ordinary --smoke stays 640x480.
+local function applyStartupWindowSize()
+    local window = love and love.window
+    if not window or type(window.setMode) ~= "function"
+        or type(window.getDesktopDimensions) ~= "function" then
+        return false
+    end
+
+    local display = type(window.getDisplayIndex) == "function"
+        and window.getDisplayIndex() or 1
+    local ok, desktopWidth, desktopHeight = pcall(window.getDesktopDimensions, display)
+    if not ok then return false end
+
+    local width, height = Viewport.startupSize(desktopWidth, desktopHeight)
+    local modeOK, result = pcall(window.setMode, width, height, {
+        resizable = true,
+        minwidth = 320,
+        minheight = 240,
+    })
+    if not modeOK or result == false then return false end
+
+    if type(desktopWidth) == "number" and type(desktopHeight) == "number"
+        and type(window.setPosition) == "function" then
+        pcall(window.setPosition,
+            math.floor((desktopWidth - width) / 2),
+            math.floor((desktopHeight - height) / 2),
+            display
+        )
+    end
+    return true
+end
 
 local function createSystemInstance(systemDefinition)
     return copyTable(systemDefinition)
@@ -108,7 +141,7 @@ local RUN_STATE_FIELDS = {
     "levelReached", "turnCount", "runSummary", "bossSpawn", "visibleBoss",
     "bossSighted", "currentMapType", "churchEntrancePos", "playerReturnPos",
     "lastMapData", "lastEnemySpawns", "forestState", "initialItemSpawnCount",
-    "lastCameraX", "lastCameraY", "playerId",
+    "lastCameraX", "lastCameraY", "lastWorldScale", "lastWorldWidth", "lastWorldHeight", "playerId",
 }
 
 local game = {
@@ -147,6 +180,10 @@ local game = {
     initialItemSpawnCount = 0,
     smokeMode = false,
     runtimeSmoke = nil,
+    lastWorldScale = nil,
+    lastWorldWidth = nil,
+    lastWorldHeight = nil,
+    startupWindowSmokeMode = false,
 }
 
 function game:spawnGroundItems(itemSpawns)
@@ -183,6 +220,11 @@ function game:_clearTransitionTransients()
     self._down_p = false
     self._down_tab = false
     self._down_i = false
+    self.lastCameraX = nil
+    self.lastCameraY = nil
+    self.lastWorldScale = nil
+    self.lastWorldWidth = nil
+    self.lastWorldHeight = nil
     if self.inputSystem then
         local input = self.inputSystem
         if input.cancelAim then input:cancelAim() end
@@ -202,6 +244,7 @@ function game:_clearTransitionTransients()
         input.autoMoveIndex = 1
         input.autoMovePlayerId = nil
         input._pendingAutoMove = nil
+        if input.clearRenderedCamera then input:clearRenderedCamera() end
     end
     if self.characterModal then self.characterModal:reset() end
     InventoryUI:resetCursor()
@@ -257,6 +300,9 @@ function game:initializeFreshRun()
     self.initialItemSpawnCount = 0
     self.lastCameraX = nil
     self.lastCameraY = nil
+    self.lastWorldScale = nil
+    self.lastWorldWidth = nil
+    self.lastWorldHeight = nil
     self.selectedAbility = nil
     self.inventoryVisible = false
     self.visibleBoss = nil
@@ -310,6 +356,11 @@ end
 
 function love.load(args)
     game.smokeMode = hasCommandLineFlag("--smoke", args)
+    game.startupWindowSmokeMode = game.smokeMode
+        and hasCommandLineFlag("--smoke-startup-window", args)
+    if not game.smokeMode or game.startupWindowSmokeMode then
+        applyStartupWindowSize()
+    end
     love.graphics.setDefaultFilter("nearest", "nearest")
 
     game.gameHUD = GameHUD.create()
@@ -603,11 +654,8 @@ function love.draw()
                 cameraX = pos.x
                 cameraY = pos.y
             end
-            -- Save last known player position
-            game.lastCameraX = cameraX
-            game.lastCameraY = cameraY
         else
-            -- Player dead or not found, keep last position
+            -- Player dead or not found, keep last rendered position.
             cameraX = game.lastCameraX or (mapRenderer and math.max(1, mapRenderer.width / 2) or 0)
             cameraY = game.lastCameraY or 0
         end
@@ -617,19 +665,18 @@ function love.draw()
         
         local screenWidth = love.graphics.getWidth()
         local screenHeight = love.graphics.getHeight()
-        
-        -- Calculate offset to center the view
-        local offsetX = screenWidth / 2 / Config.SCALE - cameraX * Config.TILE_SIZE - Config.TILE_SIZE / 2
-        local offsetY = screenHeight / 2 / Config.SCALE - cameraY * Config.TILE_SIZE - Config.TILE_SIZE / 2
-        
-        -- Push transform and scale
+        local worldScale = Viewport.worldScale(screenWidth, screenHeight)
+
+        -- Center the logical world transform using the same scale used to draw it.
+        local offsetX = screenWidth / 2 / worldScale - cameraX * Config.TILE_SIZE - Config.TILE_SIZE / 2
+        local offsetY = screenHeight / 2 / worldScale - cameraY * Config.TILE_SIZE - Config.TILE_SIZE / 2
+
         love.graphics.push()
-        love.graphics.scale(Config.SCALE)
-        
+        love.graphics.scale(worldScale)
         -- Draw map tiles
         local fogOfWar = game:getSystem("FogOfWar")
         if mapRenderer then
-            mapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
+            mapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar, worldScale)
         end
         
         -- Draw trees and entities sorted by y coordinate
@@ -637,13 +684,13 @@ function love.draw()
         if mapRenderer and renderSystem then
             -- Ground loot stays above floor tiles but below trees and actors.
             renderSystem:drawGroundItems(game.world, offsetX, offsetY, fogOfWar)
-            local trees = mapRenderer:getTreePositions(cameraX, cameraY)
+            local trees = mapRenderer:getTreePositions(cameraX, cameraY, worldScale)
             local entities = renderSystem:getEntityPositions(game.world)
             
             -- Get mouse screen position for hover transparency
             local mx, my = love.mouse.getPosition()
-            mx = mx / Config.SCALE
-            my = my / Config.SCALE
+            mx = mx / worldScale
+            my = my / worldScale
             
             -- Group by y: trees[y] and ents[y]
             local treesByY = {}
@@ -737,13 +784,25 @@ function love.draw()
         
         if renderSystem then
             renderSystem:drawHealthBars(game.world, offsetX, offsetY, fogOfWar)
-            renderSystem:drawAimPreview(offsetX, offsetY, cameraX, cameraY)
+            renderSystem:drawAimPreview(
+                offsetX, offsetY, cameraX, cameraY, worldScale, screenWidth, screenHeight
+            )
         end
         if game.combatFeedback then game.combatFeedback:drawWorld(offsetX, offsetY) end
         
-        -- Pop transform
+        -- Pop transform and record the exact presented world transform for input.
         love.graphics.pop()
-        
+        game.lastCameraX = cameraX
+        game.lastCameraY = cameraY
+        game.lastWorldScale = worldScale
+        game.lastWorldWidth = screenWidth
+        game.lastWorldHeight = screenHeight
+        if game.inputSystem and game.inputSystem.setRenderedCamera then
+            game.inputSystem:setRenderedCamera(
+                cameraX, cameraY, worldScale, screenWidth, screenHeight
+            )
+        end
+
         -- Draw UI
         game:drawUI()
 

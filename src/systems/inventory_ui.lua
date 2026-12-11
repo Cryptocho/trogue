@@ -1,6 +1,6 @@
 local ItemDef = require("src.data.definitions.item")
-local Config = require("src.config")
 local Skin = require("src.ui.skin")
+local Viewport = require("src.ui.viewport")
 
 
 local SLOT_SIZE = 30
@@ -123,9 +123,6 @@ end
 
 -- Layout helpers
 
-local function getScale()
-    return math.min(love.graphics.getWidth() / REF_W, love.graphics.getHeight() / REF_H)
-end
 
 local function gridX(panelX, s)
     return panelX + PANEL_PAD * s
@@ -192,7 +189,7 @@ local function getLayoutBounds(width, height)
         or width <= 0 or height <= 0 then
         return nil
     end
-    local s = math.min(width / REF_W, height / REF_H)
+    local s = Viewport.uiScale(width, height)
     local panelW = gridPanelWidth(s)
     local panelH = gridPanelHeight(s)
     local gearW = equipPanelWidth(s)
@@ -211,6 +208,8 @@ local function getLayoutBounds(width, height)
         height = panelH,
         gridPanel = {x = x, y = y, width = panelW, height = panelH},
         grid = {x = gridX(x, s), y = gridY(y, s), width = gridW, height = gridH},
+        slotSize = SLOT_SIZE * s,
+        slotGap = SLOT_GAP * s,
         footer = {
             x = x + pad,
             y = gridY(y, s) + gridH + 2 * s,
@@ -294,7 +293,7 @@ function InventoryUI:draw(world)
     love.graphics.rectangle("fill", 0, 0, love.graphics.getWidth(), love.graphics.getHeight())
     love.graphics.setColor(1, 1, 1, 1)
 
-    Skin.drawFrame("main_frame", startX, startY, gridPanelW, totalH)
+    Skin.drawFrame("main_frame", startX, startY, gridPanelW, totalH, s)
 
     -- Title
     local titleFont = getUIFont(12 * s)
@@ -317,7 +316,7 @@ function InventoryUI:draw(world)
     -- Equipment panel
     if equipComp then
         local eqX = layout.equipment.x
-        Skin.drawFrame("gear_frame", eqX, startY, eqPanelW, totalH)
+        Skin.drawFrame("gear_frame", eqX, startY, eqPanelW, totalH, s)
         love.graphics.setFont(titleFont)
         love.graphics.setColor(0.9, 0.9, 0.9, 1)
         love.graphics.printf("装备", eqX, startY + 5 * s, eqPanelW, "center")
@@ -399,11 +398,11 @@ function InventoryUI:_drawGrid(panelX, panelY, invComp, s, world)
                 local c = ITEM_COLORS[itemDef.type] or {0.5, 0.5, 0.5}
 
                 love.graphics.setColor(c[1], c[2], c[3], 0.85)
-                love.graphics.rectangle("fill", sx + 1, sy + 1, w - 2, h - 2, 3 * s, 3 * s)
+                love.graphics.rectangle("fill", sx + s, sy + s, w - 2 * s, h - 2 * s, 3 * s, 3 * s)
 
                 if itemDef.gridWidth > 1 or itemDef.gridHeight > 1 then
                     love.graphics.setColor(1, 1, 1, 0.15)
-                    love.graphics.rectangle("line", sx + 1, sy + 1, w - 2, h - 2, 3 * s, 3 * s)
+                    love.graphics.rectangle("line", sx + s, sy + s, w - 2 * s, h - 2 * s, 3 * s, 3 * s)
                 end
 
                 local iconSize = math.min(24 * s, h * 0.8, w * 0.8)
@@ -423,7 +422,7 @@ function InventoryUI:_drawEquipment(eqX, eqY, invComp, equipComp, s, world)
     for index, slot in ipairs(EQUIP_SLOTS) do
         local sx, sy, slotW, slotH =
             equipmentSlotRect(eqX, eqY, panelW, panelH, index, s)
-        Skin.drawFrame("button_a", sx, sy, slotW, slotH)
+        Skin.drawFrame("button_a", sx, sy, slotW, slotH, s)
 
         local itemKey = equipComp.slots[slot]
         local item = itemKey and itemKey ~= self.heldItemKey and invComp.items[itemKey]
@@ -555,7 +554,7 @@ function InventoryUI:_showTooltip(itemId, mx, my, s)
     local tx = math.max(2, math.min(mx + 12 * s, screenWidth - tw - 2))
     local ty = math.max(2, math.min(my - th - 4 * s, screenHeight - th - 2))
 
-    Skin.drawFrame("button_a", tx, ty, tw, th)
+    Skin.drawFrame("button_a", tx, ty, tw, th, s)
 
     love.graphics.setFont(tooltipFont)
     love.graphics.setColor(1, 1, 1, 1)
@@ -799,23 +798,13 @@ end
 -- Helpers
 
 function InventoryUI:_gridPosAt(mx, my, inv)
-    local s = getScale()
-    local ss = SLOT_SIZE * s
-    local sg = SLOT_GAP * s
+    local layout = getLayoutBounds(love.graphics.getWidth(), love.graphics.getHeight())
+    local grid = layout.grid
+    if mx < grid.x or my < grid.y then return nil, nil end
 
-    local panelW = gridPanelWidth(s)
-    local eqPanelW = equipPanelWidth(s)
-    local totalW = panelW + eqPanelW + 16 * s
-    local totalH = gridPanelHeight(s)
-    local startX = (love.graphics.getWidth() - totalW) / 2
-    local startY = (love.graphics.getHeight() - totalH) / 2
-
-    local gx = gridX(startX, s)
-    local gy = gridY(startY, s)
-    if mx < gx or my < gy then return nil, nil end
-
-    local col = math.floor((mx - gx) / (ss + sg)) + 1
-    local row = math.floor((my - gy) / (ss + sg)) + 1
+    local pitch = layout.slotSize + layout.slotGap
+    local col = math.floor((mx - grid.x) / pitch) + 1
+    local row = math.floor((my - grid.y) / pitch) + 1
     if col < 1 or col > inv.gridCols or row < 1 or row > inv.gridRows then
         return nil, nil
     end

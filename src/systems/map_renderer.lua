@@ -3,6 +3,7 @@
 
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
+local Viewport = require("src.ui.viewport")
 local Autotile = require("src.utils.autotile")
 
 local TILE_FLOOR = 0
@@ -360,12 +361,14 @@ function MapRenderer:isExitTile(x, y)
     return obj == "E"
 end
 
-function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
+function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar, scale)
     local screenWidth = love.graphics.getWidth()
     local screenHeight = love.graphics.getHeight()
+    scale = type(scale) == "number" and scale > 0 and scale
+        or Viewport.worldScale(screenWidth, screenHeight)
 
-    local viewWidth = screenWidth / Config.SCALE / Config.TILE_SIZE
-    local viewHeight = screenHeight / Config.SCALE / Config.TILE_SIZE
+    local viewWidth = screenWidth / scale / Config.TILE_SIZE
+    local viewHeight = screenHeight / scale / Config.TILE_SIZE
 
     local startX = math.max(1, math.floor(cameraX - viewWidth / 2))
     local endX = math.min(self.width, math.ceil(cameraX + viewWidth / 2))
@@ -379,7 +382,7 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
             for x = startX, endX do
                 local tileIndex = self.tiles[y][x]
                 local screenX, screenY = Coordinates.tileToScreen(x, y, cameraX, cameraY,
-                    screenWidth, screenHeight, Config.SCALE)
+                    screenWidth, screenHeight, scale)
                 screenX = math.floor(screenX)
                 screenY = math.floor(screenY)
 
@@ -414,7 +417,7 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
                     local objData = self.churchObjectImages[obj]
                     if objData then
                         local screenX, screenY = Coordinates.tileToScreen(x, y, cameraX, cameraY,
-                            screenWidth, screenHeight, Config.SCALE)
+                            screenWidth, screenHeight, scale)
                         screenX = math.floor(screenX)
                         screenY = math.floor(screenY)
                         local drawX = screenX + Config.TILE_SIZE / 2 - objData.regionW / 2
@@ -443,7 +446,7 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
         for y = startY, endY do
             for x = startX, endX do
                 local screenX, screenY = Coordinates.tileToScreen(x, y, cameraX, cameraY,
-                    screenWidth, screenHeight, Config.SCALE)
+                    screenWidth, screenHeight, scale)
                 screenX = math.floor(screenX)
                 screenY = math.floor(screenY)
 
@@ -474,7 +477,7 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
         for x = startX, endX do
             local tileIndex = self.tiles[y][x]
             local screenX, screenY = Coordinates.tileToScreen(x, y, cameraX, cameraY,
-                screenWidth, screenHeight, Config.SCALE)
+                screenWidth, screenHeight, scale)
             screenX = math.floor(screenX)
             screenY = math.floor(screenY)
 
@@ -541,11 +544,13 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
     end
 end
 
-function MapRenderer:getTreePositions(cameraX, cameraY)
+function MapRenderer:getTreePositions(cameraX, cameraY, scale)
     local screenWidth = love.graphics.getWidth()
     local screenHeight = love.graphics.getHeight()
-    local viewWidth = screenWidth / Config.SCALE / Config.TILE_SIZE
-    local viewHeight = screenHeight / Config.SCALE / Config.TILE_SIZE
+    scale = type(scale) == "number" and scale > 0 and scale
+        or Viewport.worldScale(screenWidth, screenHeight)
+    local viewWidth = screenWidth / scale / Config.TILE_SIZE
+    local viewHeight = screenHeight / scale / Config.TILE_SIZE
     local startX = math.max(1, math.floor(cameraX - viewWidth / 2))
     local endX = math.min(self.width, math.ceil(cameraX + viewWidth / 2))
     local startY = math.max(1, math.floor(cameraY - viewHeight / 2))
@@ -568,7 +573,7 @@ function MapRenderer:getTreePositions(cameraX, cameraY)
                 local vi = (variantMap[y] and variantMap[y][x]) or 1
                 local v = variants[vi] or variants[1]
                 local screenX, screenY = Coordinates.tileToScreen(x, y, cameraX, cameraY,
-                    screenWidth, screenHeight, Config.SCALE)
+                    screenWidth, screenHeight, scale)
                 screenX = math.floor(screenX)
                 screenY = math.floor(screenY)
                 local drawX = screenX + Config.TILE_SIZE / 2 - v.regionW / 2 + v.offsetX

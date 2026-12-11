@@ -3,6 +3,7 @@
 -- Architecture: main.lua love.keypressed delegates to this system
 
 local Coordinates = require("src.core.coordinates")
+local Viewport = require("src.ui.viewport")
 
 local InputSystem = {
     priority = 0,
@@ -802,9 +803,12 @@ function InputSystem:getPendingAbility()
     return self.pendingAbilityId
 end
 
--- Store the camera used by the latest completed world render.
+-- Store the full transform used by the most recently completed world draw.
 function InputSystem:setRenderedCamera(cameraX, cameraY, scale, screenWidth, screenHeight)
-    if type(cameraX) ~= "number" or type(cameraY) ~= "number" then
+    if type(cameraX) ~= "number" or type(cameraY) ~= "number"
+        or type(scale) ~= "number" or scale <= 0
+        or type(screenWidth) ~= "number" or screenWidth <= 0
+        or type(screenHeight) ~= "number" or screenHeight <= 0 then
         self.renderedCamera = nil
         return
     end
@@ -831,16 +835,13 @@ function InputSystem:_screenToWorldTile(screenX, screenY)
     local mapRenderer = self:_getMapRenderer()
     if not mapRenderer then return nil, nil end
 
-    local Config = require("src.config")
     local transform = self.renderedCamera
+    local screenW = transform and transform.screenWidth or love.graphics.getWidth()
+    local screenH = transform and transform.screenHeight or love.graphics.getHeight()
     local cameraX = transform and transform.x or playerPos.x
     local cameraY = transform and transform.y or playerPos.y
-    local scale = transform and transform.scale or Config.SCALE
-    local screenW = love.graphics.getWidth()
-    local screenH = love.graphics.getHeight()
+    local scale = transform and transform.scale or Viewport.worldScale(screenW, screenH)
 
-    -- Resize events update the viewport before the next completed draw. Use its
-    -- current dimensions with the last presented camera; draw uses the same offset formula.
     local tileX, tileY = Coordinates.screenToTile(
         screenX, screenY, cameraX, cameraY, screenW, screenH, scale
     )

@@ -341,20 +341,45 @@ return function(register)
         assertEqual(f.counts.collisions, 0)
         assertEqual(f.counts.playerTurnEnds, 1)
     end)
-    register("screen clicks use the last rendered tween camera and logical fallback", function()
+    register("shared viewport scales and normal startup window bounds", function()
+        local Viewport = require("src.ui.viewport")
+        local Config = require("src.config")
+        assertEqual(Viewport.worldScale(320, 240), 1)
+        assertEqual(Viewport.worldScale(640, 480), 2)
+        assertEqual(Viewport.worldScale(1920, 1080), 4)
+        assertEqual(Viewport.worldScale(2560, 1440), 6)
+        assertEqual(Viewport.uiScale(320, 240), 0.5)
+        assertEqual(Viewport.uiScale(640, 480), 1)
+        assertEqual(Viewport.uiScale(2560, 1440), 3, "UI scale is capped at 3")
+        assertEqual(Viewport.worldScale(nil, 480), Config.SCALE, "invalid world dimensions use legacy scale")
+        assertEqual(Viewport.uiScale(640, 0), 1, "invalid UI dimensions use reference scale")
+
+        local width, height = Viewport.startupSize(2560, 1440)
+        assertEqual(width, 2176, "QHD startup uses the 85% 16:9 cap")
+        assertEqual(height, 1224)
+        width, height = Viewport.startupSize(1024, 768)
+        assertEqual(width, 869, "small desktop uses a bounded 4:3 fallback")
+        assertEqual(height, 652)
+        width, height = Viewport.startupSize(nil, nil)
+        assertEqual(width, 640, "unknown desktop retains conf width")
+        assertEqual(height, 480, "unknown desktop retains conf height")
+    end)
+
+    register("screen clicks use presented camera, zoom, dimensions and logical fallback", function()
         local f = createFixture()
         local InputSystem = require("src.systems.input")
         local Coordinates = require("src.core.coordinates")
         local Config = require("src.config")
+        local Viewport = require("src.ui.viewport")
         f.mapRenderer.width = 60
         f.mapRenderer.height = 60
         f.world:setComponent(f.playerId, "Position", {x = 21, y = 19})
         f.world:addComponent(f.playerId, "PositionTween", {
             active = true,
             visualX = 20.327118150039,
-            visualY = 19,
+            visualY = 19.4,
             targetX = 22,
-            targetY = 19,
+            targetY = 20,
         })
 
         local previousLove = rawget(_G, "love")
@@ -364,32 +389,69 @@ return function(register)
             getHeight = function() return viewportHeight end,
         }}
         local ok, err = pcall(function()
-            local function pointForTile(tileX, tileY, cameraX, cameraY)
+            local function pointForTile(tileX, tileY, cameraX, cameraY, width, height, scale)
                 local x, y = Coordinates.tileToScreen(
-                    tileX, tileY, cameraX, cameraY,
-                    viewportWidth, viewportHeight, Config.SCALE
+                    tileX, tileY, cameraX, cameraY, width, height, scale
                 )
-                return math.floor((x + Config.TILE_SIZE / 2) * Config.SCALE),
-                    math.floor((y + Config.TILE_SIZE / 2) * Config.SCALE)
+                return math.floor((x + Config.TILE_SIZE / 2) * scale),
+                    math.floor((y + Config.TILE_SIZE / 2) * scale)
             end
 
-            local presentedCameraX = 20.167995983682
-            f.inputSystem:setRenderedCamera(presentedCameraX, 19, Config.SCALE, 640, 480)
-            local x, y = pointForTile(22, 19, presentedCameraX, 19)
-            local tileX, tileY = InputSystem._screenToWorldTile(f.inputSystem, x, y)
-            assertEqual(tileX, 22, "pixel from presented tween frame must hit its rendered tile")
-            assertEqual(tileY, 19)
-            viewportWidth = 800
-            x, y = pointForTile(22, 19, presentedCameraX, 19)
-            tileX, tileY = InputSystem._screenToWorldTile(f.inputSystem, x, y)
-            assertEqual(tileX, 22, "resize must use the current centered render offset")
-            assertEqual(tileY, 19)
+            local presentedCameraX, presentedCameraY = 20.327118150039, 19.4
+            local viewports = {
+                {width = 320, height = 240, scale = 1},
+                {width = 640, height = 480, scale = 2},
+                {width = 2560, height = 1440, scale = 6},
+            }
+            for _, viewport in ipairs(viewports) do
+                viewportWidth, viewportHeight = viewport.width, viewport.height
+                local scale = Viewport.worldScale(viewportWidth, viewportHeight)
+                assertEqual(scale, viewport.scale)
+                f.inputSystem:setRenderedCamera(
+                    presentedCameraX, presentedCameraY, scale, viewportWidth, viewportHeight
+                )
+                local x, y = pointForTile(
+                    22, 21, presentedCameraX, presentedCameraY,
+                    viewportWidth, viewportHeight, scale
+                )
+                local tileX, tileY = InputSystem._screenToWorldTile(f.inputSystem, x, y)
+                assertEqual(tileX, 22, "horizontal tile endpoint must round-trip at each zoom")
+                assertEqual(tileY, 21, "vertical tile endpoint must round-trip at each zoom")
+            end
 
+            -- Until a new frame is drawn after resize, use the dimensions and zoom
+            -- attached to the last presented camera rather than live window values.
+            viewportWidth, viewportHeight = 640, 480
+            local resizeCameraX, resizeCameraY, resizeScale = 20.167995983682, 19.125, 2
+            f.inputSystem:setRenderedCamera(
+                resizeCameraX, resizeCameraY, resizeScale, viewportWidth, viewportHeight
+            )
+            local x, y = pointForTile(
+                22, 21, resizeCameraX, resizeCameraY, viewportWidth, viewportHeight, resizeScale
+            )
+            viewportWidth, viewportHeight = 2560, 1440
+            local tileX, tileY = InputSystem._screenToWorldTile(f.inputSystem, x, y)
+            assertEqual(tileX, 22, "resize before redraw must keep the last presented horizontal transform")
+            assertEqual(tileY, 21, "resize before redraw must keep the last presented vertical transform")
+
+            -- A completed resized frame may use both a new scale and a new tween camera.
+            local resizedCameraX, resizedCameraY = 23.7, 22.7
+            local resizedScale = Viewport.worldScale(viewportWidth, viewportHeight)
+            f.inputSystem:setRenderedCamera(
+                resizedCameraX, resizedCameraY, resizedScale, viewportWidth, viewportHeight
+            )
+            x, y = pointForTile(
+                24, 23, resizedCameraX, resizedCameraY,
+                viewportWidth, viewportHeight, resizedScale
+            )
+            tileX, tileY = InputSystem._screenToWorldTile(f.inputSystem, x, y)
+            assertEqual(tileX, 24, "new zoom/camera must hit its presented horizontal tile")
+            assertEqual(tileY, 23, "new zoom/camera must hit its presented vertical tile")
 
             f.inputSystem:clearRenderedCamera()
-            x, y = pointForTile(22, 19, 21, 19)
+            x, y = pointForTile(22, 19, 21, 19, viewportWidth, viewportHeight, resizedScale)
             tileX, tileY = InputSystem._screenToWorldTile(f.inputSystem, x, y)
-            assertEqual(tileX, 22, "pre-render/idle fallback must use the logical camera")
+            assertEqual(tileX, 22, "pre-render/transition fallback must use the logical camera")
             assertEqual(tileY, 19)
         end)
         _G.love = previousLove

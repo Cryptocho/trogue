@@ -4,15 +4,16 @@
 local modules = {
     "tests.test_preflight",
     "tests.test_combat",
-    "tests.test_greatsword",
-    "tests.test_equipment",
     "tests.test_controls",
+    "tests.test_equipment",
+    "tests.test_greatsword",
     "tests.test_progression",
-    "tests.test_combat_feedback",
     "tests.test_run_lifecycle",
     "tests.test_boss_spawn",
     "tests.test_wolf_abilities",
+    "tests.test_combat_feedback",
     "tests.test_sprite_render",
+    "tests.test_viewport_ui",
 }
 
 local registered = {}
