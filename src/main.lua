@@ -22,6 +22,71 @@ local TILE_BUSH = 10
 -- Load configuration
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
+local RuntimeSmoke = require("src.runtime_smoke")
+
+local FOREST_ITEM_TYPES = {
+    "weapon_shortsword",
+    "weapon_battle_axe",
+    "equipment_leather_armor",
+    "equipment_iron_helmet",
+    "consumable_bandage",
+    "consumable_health_potion",
+    "consumable_energy_potion",
+}
+
+local ADJACENT_FOREST_DIRECTIONS = {
+    {dx = 0, dy = -1},
+    {dx = 1, dy = 0},
+    {dx = 0, dy = 1},
+    {dx = -1, dy = 0},
+}
+
+local function copyTable(value, seen)
+    if type(value) ~= "table" then return value end
+    seen = seen or {}
+    if seen[value] then return seen[value] end
+
+    local result = {}
+    seen[value] = result
+    for key, child in pairs(value) do
+        result[copyTable(key, seen)] = copyTable(child, seen)
+    end
+    return result
+end
+
+local function copyMapData(mapData)
+    if not mapData then return nil end
+    local result = {}
+    for y, row in ipairs(mapData) do result[y] = row end
+    return result
+end
+
+local function findAdjacentForestReturnTile(mapData, entrancePos, blockedPositions)
+    if not mapData or not entrancePos then return nil end
+    for _, direction in ipairs(ADJACENT_FOREST_DIRECTIONS) do
+        local x = entrancePos.x + direction.dx
+        local y = entrancePos.y + direction.dy
+        local row = mapData[y]
+        local key = x .. "," .. y
+        if row and (row:sub(x, x) == "." or row:sub(x, x) == ",") and
+           not (blockedPositions and blockedPositions[key]) then
+            return {x = x, y = y}
+        end
+    end
+    return nil
+end
+
+local function hasCommandLineFlag(flag, args)
+    local function contains(source)
+        if type(source) ~= "table" then return false end
+        for _, value in pairs(source) do
+            if value == flag then return true end
+        end
+        return false
+    end
+    return contains(args) or contains(arg)
+end
+
 local game = {
     world = nil,
     events = nil,
@@ -33,13 +98,108 @@ local game = {
     inventoryVisible = false,
     -- Map switching state
     currentMapType = "forest",
-    churchEntrancePos = {x = 25, y = 25},  -- church entrance in forest map
-    playerReturnPos = nil,  -- saved position when entering church
-    lastMapData = nil,      -- saved forest map data
+    churchEntrancePos = {x = 25, y = 25},
+    playerReturnPos = nil,
+    lastMapData = nil,
     lastEnemySpawns = nil,
+    forestState = nil,
+    forestItemTypes = FOREST_ITEM_TYPES,
+    initialItemSpawnCount = 0,
+    smokeMode = false,
+    runtimeSmoke = nil,
 }
 
-function love.load()
+function game:spawnGroundItems(itemSpawns)
+    local count = 0
+    for _, spawn in ipairs(itemSpawns or {}) do
+        if spawn.itemId and spawn.x and spawn.y then
+            self.world:spawn({
+                Position = {x = spawn.x, y = spawn.y},
+                InventoryItem = {itemId = spawn.itemId, quantity = spawn.quantity or 1},
+                Renderable = {tileIndex = 9},
+            })
+            count = count + 1
+        end
+    end
+    return count
+end
+
+function game:_resetPositionTween(entityId, position)
+    local tween = self.world:getComponent(entityId, "PositionTween")
+    if not tween then return end
+    tween.active = false
+    tween.startX = position.x
+    tween.startY = position.y
+    tween.targetX = position.x
+    tween.targetY = position.y
+    tween.visualX = position.x
+    tween.visualY = position.y
+    tween.clock = 0
+end
+
+function game:_clearTransitionTransients()
+    self.selectedAbility = nil
+    self.inventoryVisible = false
+    self._down_p = false
+    self._down_tab = false
+    self._down_i = false
+    if self.inputSystem then
+        local input = self.inputSystem
+        input.pendingClickTarget = nil
+        input.keyBuffer = {}
+        input.keyBufferTimer = 0
+        input.aimMode = false
+        input.pendingAbilityId = nil
+        input.showInventoryUI = false
+        input.autoMoveActive = false
+        input.autoMovePath = nil
+        input.autoMoveTarget = nil
+        input.autoMoveIndex = 1
+        input.autoMovePlayerId = nil
+        input._pendingAutoMove = nil
+    end
+    InventoryUI:resetCursor()
+end
+
+function game:_captureForestState(mapRenderer, fogOfWar, playerId)
+    local state = {
+        mapData = copyMapData(mapRenderer.savedMapData),
+        treeVariantMap = copyTable(mapRenderer.treeVariantMap),
+        grassVariantMap = copyTable(mapRenderer.grassVariantMap),
+        bushVariantMap = copyTable(mapRenderer.bushVariantMap),
+        explored = fogOfWar and copyTable(fogOfWar.explored) or nil,
+        entities = {},
+    }
+    if not state.mapData then return nil end
+
+    local entityStorage = self.world:getEntities()
+    for _, result in ipairs(self.world:query({"Position"})) do
+        if result.id ~= playerId then
+            local components = entityStorage[result.id]
+            if components and not components.ShouldDespawn then
+                local snapshot = copyTable(components)
+                snapshot.PositionTween = nil
+                snapshot.ShouldDespawn = nil
+                state.entities[#state.entities + 1] = snapshot
+                self.world:despawn(result.id, "map_switch")
+            end
+        end
+    end
+    self.world:processDespawns()
+    return state
+end
+
+function game:failRuntimeSmoke(message)
+    if self.runtimeSmokeFailed then return end
+    self.runtimeSmokeFailed = true
+    print("Runtime smoke failed: " .. tostring(message))
+    love.event.quit(1)
+end
+
+function love.load(args)
+    game.smokeMode = hasCommandLineFlag("--smoke", args)
+    if game.smokeMode then math.randomseed(4122026) end
+
     -- Set global default filter for pixel-perfect scaling
     love.graphics.setDefaultFilter("nearest", "nearest")
 
@@ -99,6 +259,10 @@ function love.load()
     end)
     
     print("Game ready!")
+    if game.smokeMode then
+        local ok, message = pcall(RuntimeSmoke.start, game)
+        if not ok then game:failRuntimeSmoke(message) end
+    end
 end
 
 function love.update(dt)
@@ -111,9 +275,7 @@ function love.update(dt)
                 if game.inputSystem then
                     game.inputSystem.showInventoryUI = game.inventoryVisible
                 end
-                if not game.inventoryVisible then
-                    InventoryUI:resetCursor()
-                end
+                if not game.inventoryVisible then InventoryUI:resetCursor() end
             end
         else
             game["_down_" .. testKey] = false
@@ -124,9 +286,7 @@ function love.update(dt)
     if love.keyboard.isDown("p") then
         if not game._down_p then
             game._down_p = true
-            if game.inputSystem then
-                game.inputSystem:handlePickup()
-            end
+            if game.inputSystem then game.inputSystem:handlePickup() end
         end
     else
         game._down_p = false
@@ -142,116 +302,125 @@ function love.update(dt)
         if #players > 0 and mapRenderer then
             local pos = players[1].components.Position
 
-            -- Forest: check church entrance
             if game.currentMapType == "forest" then
-                if mapRenderer.entrancePos and pos.x == mapRenderer.entrancePos.x and pos.y == mapRenderer.entrancePos.y then
+                if mapRenderer.entrancePos and pos.x == mapRenderer.entrancePos.x and
+                   pos.y == mapRenderer.entrancePos.y then
                     game:loadChurchMap()
                 end
-            -- Church: check exit
             elseif game.currentMapType == "church" then
-                if mapRenderer:isExitTile(pos.x, pos.y) then
+                local exitPos = mapRenderer.exitPos
+                if exitPos and pos.x == exitPos.x and pos.y == exitPos.y then
                     game:returnFromChurch()
                 end
             end
         end
     end
+
+    if game.smokeMode and game.runtimeSmoke then RuntimeSmoke.afterUpdate(game) end
 end
 
 function game:loadChurchMap()
-    -- Save player position
+    if self.currentMapType ~= "forest" then return end
     local players = self.world:query({"Player", "Position"})
     if #players == 0 then return end
-    local playerPos = players[1].components.Position
-    self.playerReturnPos = {x = playerPos.x, y = playerPos.y}
 
-    -- Save current forest map data
     local mapRenderer = self:getSystem("MapRenderer")
-    self.lastMapData = mapRenderer.savedMapData  -- we'll save this in initGameWorld
+    if not mapRenderer then return end
+    local fogOfWar = self:getSystem("FogOfWar")
+    local forestState = self:_captureForestState(mapRenderer, fogOfWar, players[1].id)
+    if not forestState then return end
+    local blockedReturnTiles = {}
+    for _, components in ipairs(forestState.entities) do
+        local position = components.Position
+        if position and (components.Actor or components.Solid) then
+            blockedReturnTiles[position.x .. "," .. position.y] = true
+        end
+    end
+    local safeReturnPos = findAdjacentForestReturnTile(
+        forestState.mapData, self.churchEntrancePos, blockedReturnTiles)
+    if not safeReturnPos then
+        for _, components in ipairs(forestState.entities) do
+            self.world:spawn(copyTable(components))
+        end
+        error("Forest church entrance has no safe adjacent return tile")
+    end
 
-    -- Generate church map
+    self.playerReturnPos = safeReturnPos
+    self.forestState = forestState
+    self.lastMapData = copyMapData(forestState.mapData)
+
     local mapData = MapGenerator.generateMap("church", 30, 32)
-
-    -- Find exit tile 'E' to place player nearby
-    local spawnX, spawnY = 15, 28  -- default near bottom center
+    local spawnX, spawnY = 15, 28
     for y, row in ipairs(mapData) do
         for x = 1, #row do
             if row:sub(x, x) == "E" then
                 spawnX = x
-                spawnY = y - 1  -- one tile above exit
+                spawnY = y - 1
                 break
             end
         end
     end
 
-    -- Reload map renderer with church data
     mapRenderer:loadMap(mapData)
+    local churchPosition = {x = spawnX, y = spawnY}
+    self.world:setComponent(players[1].id, "Position", churchPosition)
+    self:_clearTransitionTransients()
+    self:_resetPositionTween(players[1].id, churchPosition)
 
-    -- Move player to church entrance
-    self.world:setComponent(players[1].id, "Position", {x = spawnX, y = spawnY})
-
-    -- Despawn all enemies
-    local actors = self.world:query({"Actor", "Position"})
-    for _, actor in ipairs(actors) do
-        if not actor.components.Player then
-            self.world:despawn(actor.id, "map_switch")
-        end
-    end
-    self.world:processDespawns()
-
-    -- Update FogOfWar
-    local fogOfWar = self:getSystem("FogOfWar")
-    if fogOfWar then
-        fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
-    end
-
+    if fogOfWar then fogOfWar:loadMap(mapRenderer.width, mapRenderer.height) end
     self.currentMapType = "church"
+    self.lastCameraX = nil
+    self.lastCameraY = nil
     print("Entered church")
 end
 
 function game:returnFromChurch()
-    if not self.playerReturnPos then return end
+    if self.currentMapType ~= "church" or not self.playerReturnPos or not self.forestState then return end
 
-    -- Generate fresh forest map (or restore saved one)
-    local mapData, enemySpawns = MapGenerator.generateMap("forest", 60, 60, {
-        treeMinDist = 2.0,
-        densityThreshold = 0.56,
-        fbmOctaves = 6,
-        fbmPersistence = 0.5,
-        fbmScale = 4.0,
-        poissonMaxAttempts = 5,
-        poissonSeed = nil,
-    })
-
-    local mapRenderer = self:getSystem("MapRenderer")
-    mapRenderer:loadMap(mapData)
-    mapRenderer.savedMapData = mapData
-
-    -- Restore player position
     local players = self.world:query({"Player", "Position"})
-    if #players > 0 then
-        self.world:setComponent(players[1].id, "Position", {
-            x = self.playerReturnPos.x,
-            y = self.playerReturnPos.y
-        })
+    if #players == 0 then return end
+    local mapRenderer = self:getSystem("MapRenderer")
+    if not mapRenderer then return end
+
+    local state = self.forestState
+    local mapData = copyMapData(state.mapData)
+    local returnPos = copyTable(self.playerReturnPos)
+    local returnRow = mapData[returnPos.y]
+    if not returnRow or (returnRow:sub(returnPos.x, returnPos.x) ~= "." and
+                         returnRow:sub(returnPos.x, returnPos.x) ~= ",") then
+        error("Saved forest return tile is no longer passable")
     end
 
-    -- Respawn enemies
-    if enemySpawns then
-        for _, spawn in ipairs(enemySpawns) do
-            self.prototypes:spawn(spawn.type, {Position = {x = spawn.x, y = spawn.y}})
-        end
+    mapRenderer:loadMap(mapData)
+    mapRenderer.savedMapData = copyMapData(mapData)
+    mapRenderer.treeVariantMap = copyTable(state.treeVariantMap)
+    mapRenderer.grassVariantMap = copyTable(state.grassVariantMap)
+    mapRenderer.bushVariantMap = copyTable(state.bushVariantMap)
+
+    for _, components in ipairs(state.entities) do
+        self.world:spawn(copyTable(components))
     end
 
-    -- Update FogOfWar
+    self.world:setComponent(players[1].id, "Position", returnPos)
+    self:_clearTransitionTransients()
+    self:_resetPositionTween(players[1].id, returnPos)
+    self.currentMapType = "forest"
+    self.lastMapData = copyMapData(mapData)
+
     local fogOfWar = self:getSystem("FogOfWar")
     if fogOfWar then
         fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
+        fogOfWar.explored = copyTable(state.explored or fogOfWar.explored)
+        fogOfWar:update(self.world, 0)
     end
 
-    self.currentMapType = "forest"
+    self.forestState = nil
     self.playerReturnPos = nil
+    self.lastCameraX = nil
+    self.lastCameraY = nil
     print("Returned to forest")
 end
+
 
 function love.draw()
     if game.world then
@@ -302,6 +471,8 @@ function love.draw()
         -- Draw trees and entities sorted by y coordinate
         local renderSystem = game:getSystem("RenderSystem")
         if mapRenderer and renderSystem then
+            -- Ground loot stays above floor tiles but below trees and actors.
+            renderSystem:drawGroundItems(game.world, offsetX, offsetY, fogOfWar)
             local trees = mapRenderer:getTreePositions(cameraX, cameraY)
             local entities = renderSystem:getEntityPositions(game.world)
             
@@ -430,6 +601,7 @@ function love.draw()
         local tileX, tileY = Coordinates.screenToTile(mx, my, game.lastCameraX, game.lastCameraY, screenW, screenH, Config.SCALE)
         love.graphics.print(string.format("Mouse: %d,%d", tileX, tileY), 10, screenH - 40)
     end
+    if game.smokeMode and game.runtimeSmoke then RuntimeSmoke.afterDraw(game) end
 end
 
 -- Draw UI (ability bar, health bar, energy bar)
@@ -562,32 +734,44 @@ function game:getSystem(systemName)
 end
 
 function initGameWorld()
-    local mapData, enemySpawns = MapGenerator.generateMap("forest", 60, 60, {
+    local mapData, enemySpawns, itemSpawns = MapGenerator.generateMap("forest", 60, 60, {
         treeMinDist = 2.24,
         densityThreshold = 0.5,
         fbmOctaves = 6,
         fbmPersistence = 0.5,
         fbmScale = 4.0,
         poissonMaxAttempts = 5,
-        poissonSeed = nil,
+        itemTypes = FOREST_ITEM_TYPES,
+        poissonSeed = game.smokeMode and 1337 or nil,
     })
 
-    -- Place church entrance on a floor tile
+    -- Choose an entrance with a safe adjacent forest tile so a return cannot trap the player.
     local entranceX, entranceY = nil, nil
     for y = 20, 40 do
         for x = 20, 40 do
-            if mapData[y]:sub(x, x) == "." then
+            if mapData[y]:sub(x, x) == "." and
+               findAdjacentForestReturnTile(mapData, {x = x, y = y}) then
                 entranceX, entranceY = x, y
                 break
             end
         end
         if entranceX then break end
     end
-    if entranceX then
-        game.churchEntrancePos = {x = entranceX, y = entranceY}
-        -- Mark entrance on map (use 'E' character)
-        mapData[entranceY] = mapData[entranceY]:sub(1, entranceX - 1) .. "E" .. mapData[entranceY]:sub(entranceX + 1)
+    if not entranceX then
+        for y = 1, #mapData do
+            for x = 1, #mapData[y] do
+                if mapData[y]:sub(x, x) == "." and
+                   findAdjacentForestReturnTile(mapData, {x = x, y = y}) then
+                    entranceX, entranceY = x, y
+                    break
+                end
+            end
+            if entranceX then break end
+        end
     end
+    if not entranceX then error("Generated forest has no safe church entrance") end
+    game.churchEntrancePos = {x = entranceX, y = entranceY}
+    mapData[entranceY] = mapData[entranceY]:sub(1, entranceX - 1) .. "E" .. mapData[entranceY]:sub(entranceX + 1)
     
     -- Find nearest floor tile to center and spawn player
     local centerX, centerY = 30, 30
@@ -617,6 +801,7 @@ function initGameWorld()
             game.prototypes:spawn(spawn.type, {Position = {x = spawn.x, y = spawn.y}})
         end
     end
+    game.initialItemSpawnCount = game:spawnGroundItems(itemSpawns)
     
     -- Add systems (by priority)
     game.world:addSystem(MapRenderer)
@@ -635,7 +820,7 @@ function initGameWorld()
     local mapRenderer = game:getSystem("MapRenderer")
     if mapRenderer then
         mapRenderer:loadMap(mapData)
-        mapRenderer.savedMapData = mapData  -- save for map switching
+        mapRenderer.savedMapData = copyMapData(mapData)
     end
 
     -- Initialize FogOfWar with map dimensions

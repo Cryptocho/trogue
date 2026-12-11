@@ -4,6 +4,37 @@
 
 local WeaponDef = require("src.data.definitions.weapon")
 
+local DEFAULT_STATS = {
+    weaponType = "melee",
+    damageType = "physical",
+    baseDamage = 2,
+    armorPenetration = 0,
+    physicalDamageBonus = 0,
+    critChance = 0,
+    hitRate = 0,
+    staggerRate = 0,
+    stunRate = 0,
+    knockbackRate = 0,
+    immobilizeRate = 0,
+    critDamageBonus = 0,
+    blockChance = 0,
+    blockPower = 0,
+    bleedChance = 0,
+    enchantDamage = 0,
+    limbDamage = 0,
+    magicDamage = 0,
+    burnChance = 0,
+    poisonChance = 0,
+    slowRate = 0,
+    chainChance = 0,
+    magicPenetration = 0,
+}
+
+local function resolveField(comp, def, field)
+    return (comp and comp[field]) or (def and def[field]) or DEFAULT_STATS[field]
+end
+
+
 local WeaponSystem = {
     priority = 5,
     name     = "WeaponSystem",
@@ -21,7 +52,7 @@ function WeaponSystem:init(world)
     end
 
     -- Fallback: unarmed / fists
-    self._fistsDef = self.definitions["fists"]
+    self._fistsDef = self.definitions["fists"] or (WeaponDef.builtin and WeaponDef.builtin.fists)
 end
 
 function WeaponSystem:update(world, dt)
@@ -31,8 +62,10 @@ end
 -- @param weaponId string
 -- @return WeaponDefinition or nil
 function WeaponSystem:getDefinition(weaponId)
-    if not weaponId then return self._fistsDef end
-    return self.definitions[weaponId] or self._fistsDef
+    local definitions = self.definitions or WeaponDef.builtin or {}
+    local fistsDef = self._fistsDef or definitions["fists"]
+    if not weaponId then return fistsDef end
+    return definitions[weaponId] or fistsDef
 end
 
 -- Resolve final weapon stats for an entity
@@ -40,48 +73,47 @@ end
 -- @param entityId number
 -- @return table resolved weapon stats (merged from definition + component)
 function WeaponSystem:getResolvedStats(entityId)
-    local comp = self.world:getComponent(entityId, "Weapon")
+    local comp = self.world and self.world.getComponent
+        and self.world:getComponent(entityId, "Weapon")
     local weaponId = comp and comp.weaponId or "fists"
     local def = self:getDefinition(weaponId)
 
-    if not def then
-        return { weaponId = weaponId, weaponType = "melee", damageType = "physical" }
-    end
-
-    -- Merge: component inline values take priority over definition defaults
+    -- A component is optional, and a custom definition may omit optional fields.
+    -- In Lua, zero is truthy, so explicit zero overrides remain intact.
     local resolved = {
         weaponId           = weaponId,
-        weaponType         = comp.weaponType         or def.weaponType,
-        damageType         = comp.damageType         or def.damageType,
+        weaponType         = resolveField(comp, def, "weaponType"),
+        damageType         = resolveField(comp, def, "damageType"),
 
         -- Fixed / inherent
-        baseDamage         = comp.baseDamage          or def.baseDamage,
-        armorPenetration   = comp.armorPenetration    or def.armorPenetration,
-        physicalDamageBonus= comp.physicalDamageBonus or def.physicalDamageBonus,
+        baseDamage         = resolveField(comp, def, "baseDamage"),
+        armorPenetration   = resolveField(comp, def, "armorPenetration"),
+        physicalDamageBonus= resolveField(comp, def, "physicalDamageBonus"),
 
         -- Variable / enchantment
-        critChance         = comp.critChance          or def.critChance,
-        hitRate            = comp.hitRate             or def.hitRate,
-        staggerRate        = comp.staggerRate         or def.staggerRate,
-        stunRate           = comp.stunRate            or def.stunRate,
-        knockbackRate      = comp.knockbackRate       or def.knockbackRate,
-        immobilizeRate     = comp.immobilizeRate      or def.immobilizeRate,
-        critDamageBonus    = comp.critDamageBonus     or def.critDamageBonus,
-        blockChance        = comp.blockChance         or def.blockChance,
-        blockPower         = comp.blockPower          or def.blockPower,
-        bleedChance        = comp.bleedChance         or def.bleedChance,
-        enchantDamage      = comp.enchantDamage       or def.enchantDamage,
-        limbDamage         = comp.limbDamage          or def.limbDamage,
-        magicDamage        = comp.magicDamage         or def.magicDamage,
-        burnChance         = comp.burnChance          or def.burnChance,
-        poisonChance       = comp.poisonChance        or def.poisonChance,
-        slowRate           = comp.slowRate            or def.slowRate,
-        chainChance        = comp.chainChance         or def.chainChance,
-        magicPenetration   = comp.magicPenetration    or def.magicPenetration,
+        critChance         = resolveField(comp, def, "critChance"),
+        hitRate            = resolveField(comp, def, "hitRate"),
+        staggerRate        = resolveField(comp, def, "staggerRate"),
+        stunRate           = resolveField(comp, def, "stunRate"),
+        knockbackRate      = resolveField(comp, def, "knockbackRate"),
+        immobilizeRate     = resolveField(comp, def, "immobilizeRate"),
+        critDamageBonus    = resolveField(comp, def, "critDamageBonus"),
+        blockChance        = resolveField(comp, def, "blockChance"),
+        blockPower         = resolveField(comp, def, "blockPower"),
+        bleedChance        = resolveField(comp, def, "bleedChance"),
+        enchantDamage      = resolveField(comp, def, "enchantDamage"),
+        limbDamage         = resolveField(comp, def, "limbDamage"),
+        magicDamage        = resolveField(comp, def, "magicDamage"),
+        burnChance         = resolveField(comp, def, "burnChance"),
+        poisonChance       = resolveField(comp, def, "poisonChance"),
+        slowRate           = resolveField(comp, def, "slowRate"),
+        chainChance        = resolveField(comp, def, "chainChance"),
+        magicPenetration   = resolveField(comp, def, "magicPenetration"),
     }
 
     return resolved
 end
+
 
 -- Convenience: get weapon definition by id
 function WeaponSystem:getDefinitionById(weaponId)

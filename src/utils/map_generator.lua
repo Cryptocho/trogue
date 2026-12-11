@@ -24,7 +24,7 @@ local Poisson = require("src.utils.poisson_disk")
 --   - enemyDensity (number): Enemy density per tile, ~enemyCount = width*height*density (default 0.008).
 --   - itemSpawnMinDist (number): Minimum distance from center for item spawn (default 2).
 --   - itemDensity (number): Item density per tile, ~itemCount = width*height*density (default 0.003).
---   - itemTypes (table): Array of item type strings (default {"weapon_shortsword", "weapon_battle_axe"}).
+--   - itemTypes (table): Array of item type strings (default includes weapons, armor, bandages, and potions).
 --
 -- @return table: 2D array of characters (e.g., "." for floor, "^" for tree).
 -- @return table: Array of enemy spawns {x, y, type}, or nil if no enemies placed.
@@ -163,7 +163,11 @@ local function generateMap(type, width, height, options)
         -- Item spawning
         local itemSpawnMinDist = (options and options.itemSpawnMinDist) or 2
         local itemDensity = (options and options.itemDensity) or 0.003
-        local itemTypes = (options and options.itemTypes) or {"weapon_shortsword", "weapon_battle_axe"}
+        local itemTypes = (options and options.itemTypes) or {
+            "weapon_shortsword", "weapon_battle_axe",
+            "equipment_leather_armor", "equipment_iron_helmet",
+            "consumable_bandage", "consumable_health_potion", "consumable_energy_potion",
+        }
 
         local itemTiles = {}
         for y = 1, height do

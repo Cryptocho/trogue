@@ -52,6 +52,46 @@ function RenderSystem:update(world, dt)
     -- Rendering happens in draw()
 end
 
+-- Ground loot is drawn after floor tiles and before y-sorted trees/actors, so
+-- trees occlude it naturally. Items outside current fog visibility stay hidden.
+function RenderSystem:drawGroundItems(world, offsetX, offsetY, fogOfWar)
+    local items = world:query({"Position", "InventoryItem"})
+    local drawn = 0
+
+    for _, result in ipairs(items) do
+        local pos = result.components.Position
+        local item = result.components.InventoryItem
+        if pos and item and (not fogOfWar or fogOfWar:isVisible(pos.x, pos.y)) then
+            local wx, wy = Coordinates.tileToWorld(pos.x, pos.y)
+            local x, y = wx + offsetX, wy + offsetY
+            local itemId = tostring(item.itemId or "")
+            local red, green, blue = 0.95, 0.76, 0.2
+            if itemId:find("bandage", 1, true) then
+                red, green, blue = 0.88, 0.86, 0.72
+            elseif itemId:find("health", 1, true) then
+                red, green, blue = 0.9, 0.2, 0.2
+            elseif itemId:find("energy", 1, true) then
+                red, green, blue = 0.25, 0.55, 1
+            end
+
+            love.graphics.setColor(0.05, 0.04, 0.03, 0.95)
+            love.graphics.rectangle("fill", x + 3, y + 3, 10, 10)
+            love.graphics.setColor(red, green, blue, 1)
+            love.graphics.rectangle("fill", x + 4, y + 4, 8, 8)
+            if itemId:find("bandage", 1, true) then
+                love.graphics.setColor(0.75, 0.12, 0.12, 1)
+                love.graphics.rectangle("fill", x + 7, y + 5, 2, 6)
+                love.graphics.rectangle("fill", x + 5, y + 7, 6, 2)
+            end
+            drawn = drawn + 1
+        end
+    end
+
+    love.graphics.setColor(1, 1, 1, 1)
+    self.lastGroundItemDrawCount = drawn
+    return drawn
+end
+
 function RenderSystem:drawEntities(world, offsetX, offsetY)
     local entities = world:query({"Position", "Renderable"})
 

@@ -102,6 +102,15 @@ local builtin = {
         rarity = Rarity.COMMON, description = "A standard iron sword",
     }),
 
+
+    consumable_bandage = createItemDef({
+        id = "consumable_bandage", name = "Bandage",
+        type = ItemType.CONSUMABLE, gridWidth = 1, gridHeight = 1,
+        rarity = Rarity.COMMON,
+        description = "A clean field dressing for wounds",
+        tags = {"consumable", "healing"},
+    }),
+
     -- Consumables
     consumable_health_potion = createItemDef({
         id = "consumable_health_potion", name = "Health Potion",

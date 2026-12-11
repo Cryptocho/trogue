@@ -16,6 +16,19 @@ local TILE_CHURCH_FLOOR = 20
 local TILE_CHURCH_WALL = 21
 local TILE_EMPTY = 30        -- void area: not rendered, solid
 
+local CHURCH_METADATA_PATH = "assets/church/tileset/metadata.json"
+
+local function readChurchMetadata()
+    local filesystem = love and love.filesystem
+    if not filesystem or type(filesystem.read) ~= "function" then return nil end
+
+    local ok, contents = pcall(filesystem.read, CHURCH_METADATA_PATH)
+    if ok and type(contents) == "string" then
+        return contents
+    end
+    return nil
+end
+
 local MapRenderer = {
     priority = 0,  -- Run before RenderSystem
     name = "MapRenderer",
@@ -52,6 +65,47 @@ local MapRenderer = {
     entrancePos = nil,  -- {x, y} for forest entrance
     exitPos = nil,      -- {x, y} for church exit
 }
+
+function MapRenderer:_loadChurchFloorQuads(churchFloorImg)
+    self.churchFloorQuads = {}
+    local jsonStr = readChurchMetadata()
+    if not jsonStr then return end
+
+    local pos = 1
+    while true do
+        local idStart, idEnd = jsonStr:find('"id"%s*:%s*"([^"]+)"', pos)
+        if not idStart then break end
+
+        -- Find corners block
+        local cornersStart, cornersEnd = jsonStr:find('"corners"%s*:%s*%{[^%}]+%}', idEnd)
+        if cornersStart then
+            local cornersBlock = jsonStr:sub(cornersStart, cornersEnd)
+            local nw = cornersBlock:find('"NW"%s*:%s*"upper"') and 1 or 0
+            local ne = cornersBlock:find('"NE"%s*:%s*"upper"') and 1 or 0
+            local sw = cornersBlock:find('"SW"%s*:%s*"upper"') and 1 or 0
+            local se = cornersBlock:find('"SE"%s*:%s*"upper"') and 1 or 0
+            local key = nw + ne * 2 + sw * 4 + se * 8
+
+            -- Find bounding_box
+            local bbStart, bbEnd, bb_x, bb_y, bb_w, bb_h = jsonStr:find(
+                '"bounding_box"%s*:%s*%{%s*"x"%s*:%s*(%d+)%s*,%s*"y"%s*:%s*(%d+)%s*,%s*"width"%s*:%s*(%d+)%s*,%s*"height"%s*:%s*(%d+)',
+                cornersEnd
+            )
+            if bbStart then
+                self.churchFloorQuads[key] = love.graphics.newQuad(
+                    tonumber(bb_x), tonumber(bb_y), tonumber(bb_w), tonumber(bb_h),
+                    churchFloorImg:getDimensions()
+                )
+                pos = bbEnd
+            else
+                pos = idEnd
+            end
+        else
+            pos = idEnd
+        end
+    end
+end
+
 
 function MapRenderer:init(world)
     self.world = world
@@ -121,45 +175,8 @@ function MapRenderer:init(world)
         churchFloorImg:setFilter("nearest", "nearest")
         self.churchFloorTilesetImage = churchFloorImg
 
-        -- Build Wang tile quads from metadata
-        -- Each tile has corners (NW, NE, SW, SE) = "lower" or "upper"
-        -- Encode as 4-bit key: bit0=NW(bit set=upper), bit1=NE, bit2=SW, bit3=SE
-        -- lower = base floor (wood plank A), upper = variant floor (wood plank B)
-        local f = io.open("src/assets/church/tileset/metadata.json", "r")
-        if f then
-            local jsonStr = f:read("*a")
-            f:close()
-            local pos = 1
-            while true do
-                local idStart, idEnd, id = jsonStr:find('"id"%s*:%s*"([^"]+)"', pos)
-                if not idStart then break end
-                
-                -- Find corners block
-                local cornersStart, cornersEnd = jsonStr:find('"corners"%s*:%s*%{[^%}]+%}', idEnd)
-                if cornersStart then
-                    local cornersBlock = jsonStr:sub(cornersStart, cornersEnd)
-                    local nw = cornersBlock:find('"NW"%s*:%s*"upper"') and 1 or 0
-                    local ne = cornersBlock:find('"NE"%s*:%s*"upper"') and 1 or 0
-                    local sw = cornersBlock:find('"SW"%s*:%s*"upper"') and 1 or 0
-                    local se = cornersBlock:find('"SE"%s*:%s*"upper"') and 1 or 0
-                    local key = nw + ne * 2 + sw * 4 + se * 8
-                    
-                    -- Find bounding_box
-                    local bbStart, bbEnd, bb_x, bb_y, bb_w, bb_h = jsonStr:find('"bounding_box"%s*:%s*%{%s*"x"%s*:%s*(%d+)%s*,%s*"y"%s*:%s*(%d+)%s*,%s*"width"%s*:%s*(%d+)%s*,%s*"height"%s*:%s*(%d+)', cornersEnd)
-                    if bbStart then
-                        self.churchFloorQuads[key] = love.graphics.newQuad(
-                            tonumber(bb_x), tonumber(bb_y), tonumber(bb_w), tonumber(bb_h),
-                            churchFloorImg:getDimensions()
-                        )
-                        pos = bbEnd
-                    else
-                        pos = idEnd
-                    end
-                else
-                    pos = idEnd
-                end
-            end
-        end
+        -- Build Wang tile quads from metadata read through LÖVE's virtual filesystem.
+        self:_loadChurchFloorQuads(churchFloorImg)
     end
 
     -- Load church object sprites
