@@ -34,6 +34,9 @@ local function createItemDef(def)
         weaponId    = def.weaponId    or nil,
         equipSlot   = def.equipSlot   or nil,
         effectId    = def.effectId    or nil,
+        effectValue = def.effectValue or nil,
+        statModifiers = def.statModifiers or nil,
+        armorWeight = def.armorWeight or nil,
         rarity      = def.rarity      or Rarity.COMMON,
         tags        = def.tags        or {},
     }
@@ -106,8 +109,9 @@ local builtin = {
     consumable_bandage = createItemDef({
         id = "consumable_bandage", name = "Bandage",
         type = ItemType.CONSUMABLE, gridWidth = 1, gridHeight = 1,
+        effectId = "bandage", effectValue = 10,
         rarity = Rarity.COMMON,
-        description = "A clean field dressing for wounds",
+        description = "Cures bleeding and restores 10 HP",
         tags = {"consumable", "healing"},
     }),
 
@@ -115,28 +119,37 @@ local builtin = {
     consumable_health_potion = createItemDef({
         id = "consumable_health_potion", name = "Health Potion",
         type = ItemType.CONSUMABLE, gridWidth = 1, gridHeight = 1,
-        effectId = "heal_minor",
-        rarity = Rarity.COMMON, description = "Restores a small amount of HP",
+        effectId = "heal_potion", effectValue = 35,
+        rarity = Rarity.COMMON, description = "Restores 35 HP",
     }),
     consumable_energy_potion = createItemDef({
         id = "consumable_energy_potion", name = "Energy Potion",
         type = ItemType.CONSUMABLE, gridWidth = 1, gridHeight = 1,
-        effectId = "heal_minor",
-        rarity = Rarity.COMMON, description = "Restores a small amount of Energy",
+        effectId = "restore_energy_minor", effectValue = 25,
+        rarity = Rarity.COMMON, description = "Restores 25 Energy",
     }),
 
     -- Equipment
     equipment_leather_armor = createItemDef({
         id = "equipment_leather_armor", name = "Leather Armor",
         type = ItemType.EQUIPMENT, gridWidth = 2, gridHeight = 2,
-        equipSlot = EquipSlot.ARMOR,
+        equipSlot = EquipSlot.ARMOR, armorWeight = "light",
+        statModifiers = {defense = 4, dodge = 3},
         rarity = Rarity.COMMON, description = "Basic leather protection",
     }),
     equipment_iron_helmet = createItemDef({
         id = "equipment_iron_helmet", name = "Iron Helmet",
         type = ItemType.EQUIPMENT, gridWidth = 2, gridHeight = 2,
-        equipSlot = EquipSlot.HELMET,
+        equipSlot = EquipSlot.HELMET, armorWeight = "heavy",
+        statModifiers = {defense = 3, blockPower = 2},
         rarity = Rarity.COMMON, description = "A sturdy iron helmet",
+    }),
+    equipment_chainmail = createItemDef({
+        id = "equipment_chainmail", name = "Chainmail",
+        type = ItemType.EQUIPMENT, gridWidth = 2, gridHeight = 2,
+        equipSlot = EquipSlot.ARMOR, armorWeight = "heavy",
+        statModifiers = {defense = 7, dodge = -2, damageReduction = 0.05},
+        rarity = Rarity.COMMON, description = "Heavy interlocking chain armor",
     }),
 }
 
@@ -155,8 +168,8 @@ local LootTable = {
         maxDrop = 1,
     },
     orc = {
-        items = {"weapon_battle_axe", "weapon_mace", "equipment_leather_armor", "consumable_health_potion"},
-        weights = {3, 3, 2, 3},
+        items = {"weapon_battle_axe", "weapon_mace", "equipment_leather_armor", "equipment_chainmail", "consumable_health_potion"},
+        weights = {3, 3, 2, 1, 3},
         minDrop = 0,
         maxDrop = 2,
     },

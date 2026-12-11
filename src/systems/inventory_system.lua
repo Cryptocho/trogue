@@ -11,6 +11,7 @@ function InventorySystem:init(world)
     self.events = world.eventBus
     self.itemDefs = ItemDef.builtin
     self.enabled = true
+    if world.ruleEngine then self.ruleEngine = world.ruleEngine end
 
     if self.events then
         self.events:on("PickupRequest", function(data)
@@ -39,6 +40,110 @@ end
 
 function InventorySystem:getItemDef(itemId)
     return self.itemDefs[itemId]
+end
+
+function InventorySystem:setRuleEngine(ruleEngine)
+    self.ruleEngine = ruleEngine
+    return self
+end
+
+local function findItemKey(inv, itemId)
+    for itemKey, item in pairs(inv.items or {}) do
+        if item.itemId == itemId then
+            return itemKey
+        end
+    end
+    return nil
+end
+
+function InventorySystem:_recalculateEquipmentStats(entityId, slot, itemDef)
+    local stats = self.world:getComponent(entityId, "Stats")
+    if not stats then return end
+
+    stats.modifiers = stats.modifiers or {}
+    local modifierKey = "equip_" .. slot
+    stats.modifiers[modifierKey] = nil
+
+    if itemDef and type(itemDef.statModifiers) == "table" then
+        local modifiers = {}
+        for stat, value in pairs(itemDef.statModifiers) do
+            if type(value) == "number" then
+                modifiers[stat] = value
+            end
+        end
+        if next(modifiers) then
+            stats.modifiers[modifierKey] = modifiers
+        end
+    end
+
+    local ruleEngine = self.ruleEngine
+    if ruleEngine and type(ruleEngine.recalculateStats) == "function" then
+        ruleEngine:recalculateStats(entityId)
+    end
+end
+
+function InventorySystem:_setMainHandWeapon(entityId, weaponId)
+    local ruleEngine = self.ruleEngine
+    if ruleEngine and type(ruleEngine.removePassiveAbilities) == "function" then
+        ruleEngine:removePassiveAbilities(entityId)
+    end
+
+    self.world:setComponent(entityId, "Weapon", {weaponId = weaponId or "fists"})
+
+    if ruleEngine and type(ruleEngine.applyPassiveAbilities) == "function" then
+        ruleEngine:applyPassiveAbilities(entityId)
+    end
+end
+
+function InventorySystem:initializePlayerLoadout(entityId)
+    local inv = self.world:getComponent(entityId, "Inventory")
+    local equip = self.world:getComponent(entityId, "Equipment")
+    if not inv or not equip then return false end
+    if inv._starterLoadoutInitialized then return true end
+
+    inv.slots = inv.slots or {}
+    inv.items = inv.items or {}
+    equip.slots = equip.slots or {}
+
+    if not equip.slots.main_hand then
+        local swordKey = findItemKey(inv, "weapon_greatsword")
+        if not swordKey then
+            local row, col = self:findFreeSlot(inv, 2, 1)
+            if not row then return false end
+            swordKey = self:placeItem(inv, "weapon_greatsword", row, col, 2, 1)
+        end
+        local sword = inv.items[swordKey]
+        if not sword then return false end
+        if sword.row and sword.row > 0 then
+            self:clearGridOnly(inv, swordKey)
+        end
+        equip.slots.main_hand = swordKey
+        self:_setMainHandWeapon(entityId, "greatsword")
+    end
+
+    local requiredItems = {
+        {itemId = "consumable_health_potion", count = 1},
+        {itemId = "consumable_bandage", count = 2},
+    }
+    for _, required in ipairs(requiredItems) do
+        local present = 0
+        for _, item in pairs(inv.items) do
+            if item.itemId == required.itemId then
+                present = present + 1
+            end
+        end
+        local itemDef = self.itemDefs[required.itemId]
+        for _ = present + 1, required.count do
+            local row, col = self:findFreeSlot(inv, itemDef.gridWidth, itemDef.gridHeight)
+            if not row then return false end
+            if not self:placeItem(inv, required.itemId, row, col, itemDef.gridWidth, itemDef.gridHeight) then
+                return false
+            end
+        end
+    end
+
+    inv._starterLoadoutInitialized = true
+    return true
 end
 
 -- Grid operations (public for InventoryUI)
@@ -247,19 +352,28 @@ end
 -- Drop from inventory
 
 function InventorySystem:_handleDrop(data)
-    if not data.entity or not data.itemKey then return end
+    if not data.entity or not data.itemKey then return false end
 
     local inv = self.world:getComponent(data.entity, "Inventory")
-    if not inv then return end
+    if not inv then return false end
 
     local item = inv.items[data.itemKey]
-    if not item then return end
+    if not item or not item.row or item.row < 1 or not item.col or item.col < 1 then
+        return false
+    end
+
+    local equip = self.world:getComponent(data.entity, "Equipment")
+    for _, equippedKey in pairs((equip and equip.slots) or {}) do
+        if equippedKey == data.itemKey then
+            return false
+        end
+    end
 
     local pos = self.world:getComponent(data.entity, "Position")
-    if not pos then return end
+    if not pos then return false end
 
     local itemId = self:removeItem(inv, data.itemKey)
-    if not itemId then return end
+    if not itemId then return false end
 
     self.world:spawn({
         Position = {x = pos.x, y = pos.y},
@@ -275,76 +389,107 @@ function InventorySystem:_handleDrop(data)
             y = pos.y,
         })
     end
+    return true
 end
 
 -- Use consumable
 
 function InventorySystem:_handleUse(data)
-    if not data.entity or not data.itemKey then return end
+    if not data.entity or not data.itemKey or not self.events then return false end
 
     local inv = self.world:getComponent(data.entity, "Inventory")
-    if not inv then return end
+    if not inv then return false end
 
     local item = inv.items[data.itemKey]
-    if not item then return end
+    if not item then return false end
 
     local itemDef = self.itemDefs[item.itemId]
-    if not itemDef then return end
-
-    if itemDef.type ~= ItemDef.ItemType.CONSUMABLE then return end
-
-    if itemDef.effectId then
-        if self.events then
-            if itemDef.effectId == "heal_minor" then
-                self.events:emit("HealRequest", {
-                    source = data.entity,
-                    target = data.entity,
-                    effectId = itemDef.effectId,
-                    baseValue = 20,
-                })
-            end
-        end
+    if not itemDef or itemDef.type ~= ItemDef.ItemType.CONSUMABLE or not itemDef.effectId then
+        return false
     end
 
-    self:removeItem(inv, data.itemKey)
+    local result = {}
+    self.events:emit("ConsumableEffectRequest", {
+        source = data.entity,
+        target = data.entity,
+        effectId = itemDef.effectId,
+        baseValue = itemDef.effectValue or 0,
+        result = result,
+    })
 
-    if self.events then
-        self.events:emit("ItemUsed", {
+    if result.success ~= true then
+        self.events:emit("InventoryUseFailed", {
             entity = data.entity,
             itemId = item.itemId,
+            reason = result.reason,
         })
+        return false
     end
+
+    local itemId = self:removeItem(inv, data.itemKey)
+    if not itemId then return false end
+
+    self.events:emit("ItemUsed", {
+        entity = data.entity,
+        itemId = itemId,
+        effectId = itemDef.effectId,
+    })
+    self.events:emit("PlayerTurnEnd", {
+        entity = data.entity,
+        action = "item_use",
+        itemId = itemId,
+    })
+    return true
 end
 
 -- Equip
 
 function InventorySystem:_handleEquip(data)
-    if not data.entity or not data.itemKey then return end
+    if not data.entity or not data.itemKey then return false end
 
     local inv = self.world:getComponent(data.entity, "Inventory")
-    if not inv then return end
+    if not inv then return false end
 
     local equip = self.world:getComponent(data.entity, "Equipment")
-    if not equip then return end
+    if not equip then return false end
+    equip.slots = equip.slots or {}
 
     local item = inv.items[data.itemKey]
-    if not item then return end
+    if not item or not item.row or item.row < 1 or not item.col or item.col < 1 then
+        return false
+    end
 
     local itemDef = self.itemDefs[item.itemId]
-    if not itemDef or not itemDef.equipSlot then return end
+    if not itemDef or not itemDef.equipSlot then return false end
 
     local slot = itemDef.equipSlot
     local oldItemKey = equip.slots[slot]
-    if oldItemKey then
-        local unequipData = {entity = data.entity, slot = slot}
-        self:_handleUnequip(unequipData)
+    if oldItemKey == data.itemKey then return false end
+
+    -- Free the incoming item's cells before returning the replaced item.
+    local oldRow, oldCol = item.row, item.col
+    self:clearGridOnly(inv, data.itemKey)
+    if oldItemKey and not self:_handleUnequip({entity = data.entity, slot = slot}) then
+        item.row = oldRow
+        item.col = oldCol
+        for r = oldRow, oldRow + itemDef.gridHeight - 1 do
+            if not inv.slots[r] then inv.slots[r] = {} end
+            for c = oldCol, oldCol + itemDef.gridWidth - 1 do
+                inv.slots[r][c] = data.itemKey
+            end
+        end
+        return false
     end
 
-    self:clearGridOnly(inv, data.itemKey)
     equip.slots[slot] = data.itemKey
+    self:_recalculateEquipmentStats(data.entity, slot, itemDef)
 
-    if itemDef.type == ItemDef.ItemType.WEAPON and itemDef.weaponId then
-        self.world:setComponent(data.entity, "Weapon", {weaponId = itemDef.weaponId})
+    if slot == "main_hand" then
+        local weaponId = "fists"
+        if itemDef.type == ItemDef.ItemType.WEAPON and itemDef.weaponId then
+            weaponId = itemDef.weaponId
+        end
+        self:_setMainHandWeapon(data.entity, weaponId)
     end
 
     if self.events then
@@ -355,21 +500,23 @@ function InventorySystem:_handleEquip(data)
             slot = slot,
         })
     end
+    return true
 end
 
 -- Unequip
 
 function InventorySystem:_handleUnequip(data)
-    if not data.entity or not data.slot then return end
+    if not data.entity or not data.slot then return false end
 
     local inv = self.world:getComponent(data.entity, "Inventory")
-    if not inv then return end
+    if not inv then return false end
 
     local equip = self.world:getComponent(data.entity, "Equipment")
-    if not equip then return end
+    if not equip then return false end
+    equip.slots = equip.slots or {}
 
     local itemKey = equip.slots[data.slot]
-    if not itemKey then return end
+    if not itemKey then return false end
 
     local item = inv.items[itemKey]
     local itemId, itemDef
@@ -378,7 +525,26 @@ function InventorySystem:_handleUnequip(data)
         itemDef = self.itemDefs[itemId]
     end
 
+    local w, h = 1, 1
+    if itemDef then
+        w = itemDef.gridWidth
+        h = itemDef.gridHeight
+    end
+    local row, col
+    local pos
+    if item then
+        row, col = self:findFreeSlot(inv, w, h)
+        if not row then
+            pos = self.world:getComponent(data.entity, "Position")
+            if not pos then return false end
+        end
+    end
+
+    if data.slot == "main_hand" then
+        self:_setMainHandWeapon(data.entity, "fists")
+    end
     equip.slots[data.slot] = nil
+    self:_recalculateEquipmentStats(data.entity, data.slot, nil)
 
     if not item then
         if self.events then
@@ -387,26 +553,16 @@ function InventorySystem:_handleUnequip(data)
                 slot = data.slot,
             })
         end
-        return
+        return true
     end
 
-    local w, h = 1, 1
-    if itemDef then
-        w = itemDef.gridWidth
-        h = itemDef.gridHeight
-    end
-
-    local row, col = self:findFreeSlot(inv, w, h)
     if not row then
         inv.items[itemKey] = nil
-        local pos = self.world:getComponent(data.entity, "Position")
-        if pos then
-            self.world:spawn({
-                Position = {x = pos.x, y = pos.y},
-                InventoryItem = {itemId = itemId},
-                Renderable = {tileIndex = 9},
-            })
-        end
+        self.world:spawn({
+            Position = {x = pos.x, y = pos.y},
+            InventoryItem = {itemId = itemId},
+            Renderable = {tileIndex = 9},
+        })
         if self.events then
             self.events:emit("ItemUnequipped", {
                 entity = data.entity,
@@ -415,11 +571,11 @@ function InventorySystem:_handleUnequip(data)
                 dropped = true,
             })
         end
-        return
+        return true
     end
 
-    inv.items[itemKey].row = row
-    inv.items[itemKey].col = col
+    item.row = row
+    item.col = col
     for r = row, row + h - 1 do
         if not inv.slots[r] then
             inv.slots[r] = {}
@@ -429,8 +585,6 @@ function InventorySystem:_handleUnequip(data)
         end
     end
 
-    self.world:setComponent(data.entity, "Weapon", {weaponId = "fists"})
-
     if self.events then
         self.events:emit("ItemUnequipped", {
             entity = data.entity,
@@ -439,6 +593,7 @@ function InventorySystem:_handleUnequip(data)
             slot = data.slot,
         })
     end
+    return true
 end
 
 function InventorySystem:_fail(reason)

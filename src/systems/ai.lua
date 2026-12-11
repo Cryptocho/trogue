@@ -29,6 +29,22 @@ end
 function AISystem:setRuleEngine(ruleEngine)
     self.ruleEngine = ruleEngine
 end
+function AISystem:_skipStunnedActor(entityId)
+    local buffs = self.world:getComponent(entityId, "Buffs")
+    local activeBuffs = buffs and buffs.activeBuffs
+    if not activeBuffs or not activeBuffs.stunned then
+        return false
+    end
+    if not self.ruleEngine or not self.ruleEngine.checkActionControl then
+        return true
+    end
+
+    local allowed = self.ruleEngine:checkActionControl(
+        entityId, "wait", {isPlayerTurn = false}
+    )
+    return not allowed
+end
+
 
 function AISystem:update(world, dt)
     if not self.waitingForPlayerTurn then
@@ -58,6 +74,9 @@ function AISystem:update(world, dt)
             goto continue
         end
 
+        if self:_skipStunnedActor(entity) then
+            goto continue
+        end
         local canSee = self:_canSeePlayer(pos.x, pos.y, playerPos.x, playerPos.y)
         local dist = Coordinates.chebyshevDistance(pos.x, pos.y, playerPos.x, playerPos.y)
 

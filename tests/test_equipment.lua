@@ -1,0 +1,278 @@
+local ECS = require("src.core.ecs")
+local EventBus = require("src.core.events")
+local RuleEngineModule = require("src.core.rule_engine")
+local PrototypeManager = require("src.utils.prototype")
+local InventorySystem = require("src.systems.inventory_system")
+local ItemDef = require("src.data.definitions.item")
+local WeaponDef = require("src.data.definitions.weapon")
+
+local function assertEqual(actual, expected, message)
+    if actual ~= expected then
+        error((message or "values differ") .. ": expected " .. tostring(expected) .. ", got " .. tostring(actual), 2)
+    end
+end
+
+local function assertNear(actual, expected, message)
+    if math.abs(actual - expected) > 0.000001 then
+        error((message or "values differ") .. ": expected " .. tostring(expected) .. ", got " .. tostring(actual), 2)
+    end
+end
+
+local function copyMethods(source)
+    local copy = {}
+    for key, value in pairs(source) do
+        copy[key] = value
+    end
+    return copy
+end
+
+local function createStats(hp, energy)
+    return {
+        base = {strength = 10, agility = 5, sensing = 5, spirit = 5, magic = 5, tenacity = 0},
+        current = {hp = hp or 100, energy = energy or 50},
+        max = {hp = 100, energy = 50},
+        computed = {
+            physicalDamageBonus = 0,
+            blockChance = 0,
+            blockPower = 0,
+            dodge = 0,
+            hitRate = 0,
+            handsPower = 0,
+            critChance = 0.05,
+            critMultiplier = 1.5,
+            fieldOfView = 8,
+            defense = 0,
+            damageReduction = 0,
+            armorPenetration = 0,
+            controlResistance = 0,
+        },
+        modifiers = {},
+    }
+end
+
+local function createFixture()
+    local events = EventBus.createEventBus()
+    local world = ECS.createWorld()
+    world.eventBus = events
+    local ruleEngine = RuleEngineModule.createRuleEngine(world, events)
+    local inventorySystem = copyMethods(InventorySystem)
+    inventorySystem:init(world)
+    inventorySystem:setRuleEngine(ruleEngine)
+    return world, events, ruleEngine, inventorySystem
+end
+
+local function spawnPlayer(world, components)
+    components = components or {}
+    components.Player = components.Player or {}
+    components.Position = components.Position or {x = 4, y = 4}
+    components.Weapon = components.Weapon or {weaponId = "fists"}
+    components.Stats = components.Stats or createStats()
+    components.Buffs = components.Buffs or {activeBuffs = {}}
+    components.Inventory = components.Inventory or {
+        gridCols = 10, gridRows = 8, slots = {}, items = {}, nextKey = 1,
+    }
+    components.Equipment = components.Equipment or {
+        slots = {main_hand = nil, off_hand = nil, armor = nil, helmet = nil},
+    }
+    return world:spawn(components)
+end
+
+local function countItems(inv)
+    local count = 0
+    for _ in pairs(inv.items) do count = count + 1 end
+    return count
+end
+
+local function addItem(inventorySystem, inv, itemId, row, col)
+    local def = ItemDef.builtin[itemId]
+    local key = inventorySystem:placeItem(inv, itemId, row, col, def.gridWidth, def.gridHeight)
+    assert(key, "failed to place test item " .. itemId)
+    return key
+end
+
+return function(register)
+    register("player starter loadout, fixed hotbar, sword unequip and fists", function()
+        local world, events, _, inventorySystem = createFixture()
+        local prototypes = PrototypeManager.createPrototypeManager(world)
+        prototypes:load("src.data.prototypes.entities")
+        local playerId = prototypes:spawn("player", {Position = {x = 4, y = 4}})
+        local inv = world:getComponent(playerId, "Inventory")
+        local equip = world:getComponent(playerId, "Equipment")
+        local ability = world:getComponent(playerId, "Ability")
+
+        assertEqual(inventorySystem:initializePlayerLoadout(playerId), true)
+        assertEqual(inventorySystem:initializePlayerLoadout(playerId), true)
+        assertEqual(countItems(inv), 4, "loadout initialization must not duplicate starter items")
+        assertEqual(inv.items[1].itemId, "weapon_greatsword")
+        assertEqual(inv.items[1].row, 0, "equipped sword uses the equipment-only grid position")
+        assertEqual(inv.items[1].col, 0)
+        assertEqual(equip.slots.main_hand, 1)
+        assertEqual(world:getComponent(playerId, "Weapon").weaponId, "greatsword")
+        assertEqual(inv.gridCols, 10)
+        assertEqual(inv.gridRows, 8)
+
+        local potionCount, bandageCount = 0, 0
+        for _, item in pairs(inv.items) do
+            if item.itemId == "consumable_health_potion" then potionCount = potionCount + 1 end
+            if item.itemId == "consumable_bandage" then bandageCount = bandageCount + 1 end
+        end
+        assertEqual(potionCount, 1)
+        assertEqual(bandageCount, 2)
+
+        assertEqual(#ability.hotbar, 5)
+        assertEqual(ability.hotbar[1], "basic_attack")
+        assertEqual(ability.hotbar[2], "gs_step_slash")
+        assertEqual(ability.hotbar[3], "gs_heavy_cleave")
+        assertEqual(ability.hotbar[4], "gs_stance")
+        assertEqual(ability.hotbar[5], "gs_wolf_leap")
+        assertEqual(ability.abilities.basic_attack, true)
+        assertEqual(ability.abilities.gs_step_slash, true)
+        assertEqual(ability.abilities.gs_heavy_cleave, nil, "later fixed slots stay locked")
+        assertEqual(ability.abilities.gs_stance, nil)
+        assertEqual(ability.abilities.gs_wolf_leap, nil)
+        assertEqual(ability.skillPoints, 0)
+
+        local tags = {}
+        for _, tag in ipairs(WeaponDef.builtin.greatsword.tags) do tags[tag] = true end
+        assertEqual(tags["two-handed"], true)
+        assertEqual(tags.sword, true)
+
+        events:emit("InventoryUnequipItem", {entity = playerId, slot = "main_hand"})
+        assertEqual(equip.slots.main_hand, nil)
+        assertEqual(world:getComponent(playerId, "Weapon").weaponId, "fists")
+        assert(inv.items[1].row > 0, "unequipped sword returns to the backpack")
+        events:emit("InventoryEquipItem", {entity = playerId, itemKey = 1})
+        assertEqual(equip.slots.main_hand, 1)
+        assertEqual(world:getComponent(playerId, "Weapon").weaponId, "greatsword")
+        assertEqual(countItems(inv), 4, "sword swap must not duplicate the item")
+
+        events:emit("InventoryDropItem", {entity = playerId, itemKey = 1})
+        assertEqual(equip.slots.main_hand, 1, "an equipped item cannot be dropped without unequipping")
+        assertEqual(countItems(inv), 4)
+        local blankPlayerId = spawnPlayer(world)
+        assertEqual(inventorySystem:initializePlayerLoadout(blankPlayerId), true)
+        assertEqual(inventorySystem:initializePlayerLoadout(blankPlayerId), true)
+        local blankInv = world:getComponent(blankPlayerId, "Inventory")
+        assertEqual(countItems(blankInv), 4)
+        assertEqual(world:getComponent(blankPlayerId, "Equipment").slots.main_hand, 1)
+        assertEqual(blankInv.items[1].itemId, "weapon_greatsword")
+        assertEqual(blankInv.items[1].row, 0)
+        assertEqual(world:getComponent(blankPlayerId, "Weapon").weaponId, "greatsword")
+    end)
+
+    register("armor and helmet replace symmetrically without modifier drift", function()
+        local world, events, ruleEngine, inventorySystem = createFixture()
+        local playerId = spawnPlayer(world)
+        local inv = world:getComponent(playerId, "Inventory")
+        local stats = world:getComponent(playerId, "Stats")
+
+        ruleEngine:recalculateStats(playerId)
+        local baseDefense = stats.computed.defense
+        local baseDodge = stats.computed.dodge
+        local baseBlockPower = stats.computed.blockPower
+        local baseReduction = stats.computed.damageReduction
+        events:emit("InventoryEquipItem", {entity = playerId, itemKey = 9999})
+        assertEqual(world:getComponent(playerId, "Equipment").slots.armor, nil)
+        assertEqual(stats.computed.defense, baseDefense, "rejected equipment leaves stats unchanged")
+
+        local leather = addItem(inventorySystem, inv, "equipment_leather_armor", 1, 1)
+        local chainmail = addItem(inventorySystem, inv, "equipment_chainmail", 1, 4)
+        local helmet = addItem(inventorySystem, inv, "equipment_iron_helmet", 5, 1)
+
+        assertEqual(ItemDef.builtin.equipment_leather_armor.armorWeight, "light")
+        assertEqual(ItemDef.builtin.equipment_iron_helmet.armorWeight, "heavy")
+        assertEqual(ItemDef.builtin.equipment_chainmail.armorWeight, "heavy")
+        assertEqual(ItemDef.builtin.equipment_chainmail.gridWidth, 2)
+        assertEqual(ItemDef.builtin.equipment_chainmail.gridHeight, 2)
+
+        events:emit("InventoryEquipItem", {entity = playerId, itemKey = leather})
+        assertEqual(world:getComponent(playerId, "Equipment").slots.armor, leather)
+        assertEqual(stats.modifiers.equip_armor.defense, 4)
+        assertEqual(stats.modifiers.equip_armor.dodge, 3)
+        assertEqual(stats.computed.defense, baseDefense + 4)
+        assertEqual(stats.computed.dodge, baseDodge + 3)
+
+        events:emit("InventoryEquipItem", {entity = playerId, itemKey = chainmail})
+        assertEqual(world:getComponent(playerId, "Equipment").slots.armor, chainmail)
+        assertEqual(stats.modifiers.equip_armor.defense, 7)
+        assertEqual(stats.modifiers.equip_armor.dodge, -2)
+        assertNear(stats.modifiers.equip_armor.damageReduction, 0.05)
+        assertEqual(stats.computed.defense, baseDefense + 7)
+        assertEqual(stats.computed.dodge, baseDodge - 2)
+        assertNear(stats.computed.damageReduction, baseReduction + 0.05)
+        assert(inv.items[leather].row > 0, "replaced armor returns to the grid")
+        assertEqual(inv.items[chainmail].row, 0)
+        assertEqual(countItems(inv), 3, "replacement preserves one entry per item")
+
+        events:emit("InventoryEquipItem", {entity = playerId, itemKey = helmet})
+        assertEqual(world:getComponent(playerId, "Equipment").slots.helmet, helmet)
+        assertEqual(stats.modifiers.equip_helmet.defense, 3)
+        assertEqual(stats.modifiers.equip_helmet.blockPower, 2)
+        assertEqual(stats.computed.defense, baseDefense + 10)
+        assertEqual(stats.computed.blockPower, baseBlockPower + 2)
+        events:emit("InventoryUnequipItem", {entity = playerId, slot = "helmet"})
+        assertEqual(stats.modifiers.equip_helmet, nil)
+        assertEqual(stats.computed.defense, baseDefense + 7)
+        assertEqual(stats.computed.blockPower, baseBlockPower)
+
+        for _ = 1, 30 do
+            events:emit("InventoryUnequipItem", {entity = playerId, slot = "armor"})
+            assertEqual(stats.modifiers.equip_armor, nil)
+            assertEqual(stats.computed.defense, baseDefense)
+            assertEqual(stats.computed.dodge, baseDodge)
+            assertNear(stats.computed.damageReduction, baseReduction)
+            events:emit("InventoryEquipItem", {entity = playerId, itemKey = chainmail})
+            assertEqual(stats.modifiers.equip_armor.defense, 7)
+            assertEqual(stats.computed.defense, baseDefense + 7)
+            assertEqual(stats.computed.dodge, baseDodge - 2)
+            assertNear(stats.computed.damageReduction, baseReduction + 0.05)
+            assertEqual(countItems(inv), 3, "repeated swaps must not duplicate equipment")
+        end
+    end)
+
+    register("consumables resolve through RuleEngine and consume one turn only on success", function()
+        local world, events, _, inventorySystem = createFixture()
+        local playerId = spawnPlayer(world, {
+            Stats = createStats(50, 10),
+            Buffs = {
+                activeBuffs = {bleeding = {remainingTurns = 3}},
+            },
+        })
+        local inv = world:getComponent(playerId, "Inventory")
+        local stats = world:getComponent(playerId, "Stats")
+        local buffs = world:getComponent(playerId, "Buffs")
+        local turns = 0
+        events:on("PlayerTurnEnd", function() turns = turns + 1 end)
+
+        local potion = addItem(inventorySystem, inv, "consumable_health_potion", 1, 1)
+        local energyPotion = addItem(inventorySystem, inv, "consumable_energy_potion", 1, 2)
+        local bandage = addItem(inventorySystem, inv, "consumable_bandage", 1, 3)
+
+        events:emit("InventoryUseItem", {entity = playerId, itemKey = potion})
+        assertEqual(stats.current.hp, 85, "health potion restores 35 HP")
+        assertEqual(inv.items[potion], nil)
+        assertEqual(turns, 1)
+
+        events:emit("InventoryUseItem", {entity = playerId, itemKey = energyPotion})
+        assertEqual(stats.current.energy, 35, "energy potion restores 25 Energy")
+        assertEqual(inv.items[energyPotion], nil)
+        assertEqual(turns, 2)
+
+        events:emit("InventoryUseItem", {entity = playerId, itemKey = bandage})
+        assertEqual(stats.current.hp, 95, "bandage restores 10 HP")
+        assertEqual(buffs.activeBuffs.bleeding, nil, "bandage cures bleeding")
+        assertEqual(inv.items[bandage], nil)
+        assertEqual(turns, 3)
+
+        local rejectedPotion = addItem(inventorySystem, inv, "consumable_health_potion", 1, 1)
+        stats.current.hp = stats.max.hp
+        events:emit("InventoryUseItem", {entity = playerId, itemKey = rejectedPotion})
+        assertEqual(stats.current.hp, 100)
+        assert(inv.items[rejectedPotion], "an ineffective potion is not consumed")
+        assertEqual(turns, 3, "a rejected use consumes no turn")
+
+        events:emit("InventoryUseItem", {entity = playerId, itemKey = 9999})
+        assertEqual(turns, 3, "an invalid item action consumes no turn")
+        assert(inv.items[rejectedPotion], "invalid requests do not consume items")
+    end)
+end

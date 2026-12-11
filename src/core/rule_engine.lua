@@ -612,7 +612,9 @@ function _ruleEngineResolveAbilityTargets(self, ability, context)
     local targetList = {}
     for targetId in pairs(targets) do targetList[#targetList + 1] = targetId end
     table.sort(targetList)
-    if #targetList == 0 then return nil, "No valid targets" end
+    if #targetList == 0 and not ability.allowEmptyTargets and not context.allowEmptyTargets then
+        return nil, "No valid targets"
+    end
     return targetList
 end
 
@@ -673,7 +675,7 @@ function _ruleEngineApplyAbility(self, sourceId, ability, targetX, targetY, cont
         end
     end
     context.outcomes = outcomes
-    return #context.targets > 0, outcomes
+    return (#context.targets > 0 or ability.allowEmptyTargets == true or context.allowEmptyTargets == true), outcomes
 end
 
 function _ruleEngineApplyEffect(self, effectId, sourceId, targetId, options)

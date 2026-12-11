@@ -11,6 +11,7 @@ local MovementSystem = {
 function MovementSystem:init(world)
     self.world = world
     self.events = world.eventBus
+    self.ruleEngine = nil
 
     if self.events then
         self.events:on("MoveAttempt", function(data)
@@ -43,25 +44,69 @@ function MovementSystem:update(world, dt)
     -- Movement handled by event callbacks
 end
 
+function MovementSystem:setRuleEngine(ruleEngine)
+    self.ruleEngine = ruleEngine
+end
+
 function MovementSystem:onMoveAttempt(data)
     local entity = data.entity
     local dx = data.dx or 0
     local dy = data.dy or 0
-
-    -- Get current position
-    local pos = self.world.components.Position[entity]
-    if not pos then
-        return
-    end
+    local pos = self.world:getComponent(entity, "Position")
+    if not pos then return end
 
     local newX = pos.x + dx
     local newY = pos.y + dy
+    local targetEntity = self:getEntityAt(newX, newY)
 
-    -- 对角线移动时检查切角
+    -- A hostile actor bump becomes a basic attack, not a collision or movement.
+    if data.isPlayer and targetEntity
+        and self.world:hasComponent(targetEntity, "Actor")
+        and not self.world:hasComponent(targetEntity, "Player") then
+        local inputSystem = self.world:getSystem("InputSystem")
+        if inputSystem then inputSystem:stopAutoMove() end
+        if self.events then
+            self.events:emit("AbilityUse", {
+                entity = entity,
+                abilityId = "basic_attack",
+                targetX = newX,
+                targetY = newY,
+                actionToken = data.actionToken,
+            })
+        end
+        return
+    end
+
+    if not data.controlResolved and self.ruleEngine and self.ruleEngine.checkActionControl then
+        local allowed, _, result = self.ruleEngine:checkActionControl(entity, "move", {
+            isPlayerTurn = data.isPlayer == true,
+            actionToken = data.actionToken,
+            canMoveTo = function(x, y)
+                if self:isBlocked(x, y) or self:checkCollision(entity, x, y) then
+                    return false
+                end
+                local occupant = self:getEntityAt(x, y)
+                return not occupant or occupant == entity
+            end,
+        })
+        if result and result.outcome == "stumble"
+            and result.stumbleX and result.stumbleY then
+            newX = result.stumbleX
+            newY = result.stumbleY
+            dx = newX - pos.x
+            dy = newY - pos.y
+        elseif not allowed then
+            if data.isPlayer and result and result.consumesTurn and self.events then
+                self.events:emit("PlayerTurnEnd", {})
+            end
+            return
+        end
+    end
+
+    -- Diagonal movement cannot cut through two blocked orthogonal tiles.
     if dx ~= 0 and dy ~= 0 then
         local canMove = Coordinates.canDiagonalMove(pos.x, pos.y, dx, dy, function(tx, ty)
-            local blocked = self:isBlocked(tx, ty)
-            return blocked
+            return self:isBlocked(tx, ty)
         end)
         if not canMove then
             if self.events then
@@ -77,11 +122,8 @@ function MovementSystem:onMoveAttempt(data)
         end
     end
 
-    -- Check for collision with Solid entities at target position
     local collision = self:checkCollision(entity, newX, newY)
-
     if collision then
-        -- Emit collision event
         if self.events then
             self.events:emit("CollisionDetected", {
                 entity = entity,
@@ -90,38 +132,29 @@ function MovementSystem:onMoveAttempt(data)
                 y = newY,
                 isPlayer = data.isPlayer
             })
-
         end
         return
     end
 
-    -- Check if another entity (non-solid) is at target position
-    local targetEntity = self:getEntityAt(newX, newY)
-    if targetEntity and targetEntity ~= entity then
-        -- Non-solid entity blocking - emit collision
+    local blockingEntity = self:getEntityAt(newX, newY)
+    if blockingEntity and blockingEntity ~= entity then
         if self.events then
             self.events:emit("CollisionDetected", {
                 entity = entity,
-                target = targetEntity,
+                target = blockingEntity,
                 x = newX,
                 y = newY,
                 isPlayer = data.isPlayer
             })
-
         end
         return
     end
 
-    -- Move is clear - update logic position via setComponent to sync spatialHash
     local oldX, oldY = pos.x, pos.y
     self.world:setComponent(entity, "Position", {x = newX, y = newY})
-
-    -- Start visual tween so entity slides instead of teleporting
     if self.tweenSystem then
         self.tweenSystem:startTween(entity, oldX, oldY)
     end
-
-    -- Emit success event
     if self.events then
         self.events:emit("MoveSucceeded", {
             entity = entity,

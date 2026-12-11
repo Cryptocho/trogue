@@ -4,6 +4,9 @@
 local modules = {
     "tests.test_preflight",
     "tests.test_combat",
+    "tests.test_greatsword",
+    "tests.test_equipment",
+    "tests.test_controls",
 }
 
 local registered = {}
