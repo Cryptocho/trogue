@@ -1,671 +1,342 @@
+-- Native 2560×1440 HUD. All coordinates, including the focus marks and
+-- contextual panels, are in screen pixels after the world transform is popped.
+local Layout = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
-local Viewport = require("src.ui.viewport")
-local GameHUD = {}
+local Names = require("src.ui.names")
+local Ability = require("src.data.definitions.ability")
+local Items = require("src.data.definitions.item")
+local P, text = Skin.PAL, Skin.text
 
-local HOTBAR_IDS = {
-    "basic_attack",
-    "gs_step_slash",
-    "gs_heavy_cleave",
-    "gs_stance",
-    "gs_wolf_leap",
+local GameHUD = {
+    BUFF_ICONS = Names.BUFF_ICONS,
+    HOTBAR_IDS = {"basic_attack", "gs_step_slash", "gs_heavy_cleave", "gs_stance", "gs_wolf_leap"},
+    SKILLS = {},
 }
-
-local SKILLS = {
-    basic_attack = {label = "斩击", icon = "skill_basic_attack.png"},
-    gs_step_slash = {label = "前踏", icon = "skill_step_slash.png"},
-    gs_heavy_cleave = {label = "重斩", icon = "skill_heavy_cleave.png"},
-    gs_stance = {label = "架势", icon = "skill_gs_stance.png"},
-    gs_wolf_leap = {label = "狼跃", icon = "skill_wolf_leap.png"},
-}
-
-local BUFF_LABELS = {
-    bleeding = "流血",
-    stunned = "眩晕",
-    confused = "困惑",
-    shield = "护盾",
-    burning = "燃烧",
-    strength = "强健",
-    passive_strength_buff = "力量",
-    gs_stance_buff = "大剑架势",
-    gs_stance_heavy_buff = "重装架势",
-    gs_stance_light_buff = "轻装架势",
-    gs_brutal_training_buff = "残酷训练",
-}
-
-local BUFF_COLORS = {
-    bleeding = {0.72, 0.25, 0.24, 1},
-    stunned = {0.82, 0.64, 0.27, 1},
-    confused = {0.68, 0.39, 0.78, 1},
-    shield = {0.38, 0.63, 0.78, 1},
-    burning = {0.85, 0.38, 0.22, 1},
-}
-
--- Status art exists only for these buff ids; every other buff keeps the
--- text-only chip it always had.
-local BUFF_ICONS = {
-    bleeding = "status_bleed.png",
-    stunned = "status_stun.png",
-    confused = "status_confused.png",
-    gs_stance_buff = "status_stance.png",
-    gs_stance_heavy_buff = "status_stance.png",
-    gs_stance_light_buff = "status_stance.png",
-}
-
-local ICONS = {}
-local function graphicsApi()
-    local loveApi = rawget(_G, "love")
-    if type(loveApi) ~= "table" or type(loveApi.graphics) ~= "table" then
-        return nil
-    end
-    return loveApi.graphics
+for id, icon in pairs(Names.SKILL_ICONS) do
+    GameHUD.SKILLS[id] = {label = Names.SKILL[id], icon = icon}
 end
 
-local function getComponent(world, entityId, componentName, entity)
-    if type(entity) == "table" and type(entity.components) == "table" then
-        local component = entity.components[componentName]
-        if component ~= nil then return component end
-    end
-    if world and type(world.getComponent) == "function" and entityId ~= nil then
-        local ok, component = pcall(world.getComponent, world, entityId, componentName)
-        if ok then return component end
-    end
-    return nil
+local function fill(g, x, y, w, h, color, alpha)
+    if w <= 0 or h <= 0 then return end
+    g.setColor(color[1], color[2], color[3], alpha or 1)
+    g.rectangle("fill", x, y, w, h)
 end
 
-local function safeQuery(world, components)
-    if not world or type(world.query) ~= "function" then return {} end
-    local ok, result = pcall(world.query, world, components)
-    if ok and type(result) == "table" then return result end
-    return {}
+local function fraction(current, maximum)
+    return math.max(0, math.min(1, (current or 0) / math.max(maximum or 1, 1)))
 end
 
-local function getPlayerId(game, world)
-    if type(game) == "table" and type(game.getPlayerId) == "function" then
-        local ok, playerId = pcall(game.getPlayerId, game)
-        if ok and playerId ~= nil then return playerId end
-    end
-    local players = safeQuery(world, {"Player"})
-    return players[1] and (players[1].id or players[1].entityId) or nil
-end
-
-local function finiteNumber(value, fallback)
-    if type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge then
-        return value
-    end
-    return fallback or 0
-end
-
-local function clamp(value, low, high)
-    return math.max(low, math.min(high, value))
-end
-
-local function setColor(graphics, color, alpha)
-    if type(color) == "table" then
-        graphics.setColor(color[1] or 1, color[2] or 1, color[3] or 1, (color[4] or 1) * (alpha or 1))
-    else
-        graphics.setColor(1, 1, 1, alpha or 1)
+local function bar(g, box, current, maximum, color, background, label)
+    local x, y, w, h = box.x, box.y, box.w, box.h
+    local amount = math.floor((w - 4) * fraction(current, maximum) + 0.5)
+    fill(g, x, y, w, h, P.outline)
+    fill(g, x + 2, y + 2, w - 4, h - 4, background)
+    fill(g, x + 2, y + 2, amount, h - 4, color)
+    fill(g, x + 2, y + 2, amount, 2, P.text, 0.36)
+    fill(g, x + 2, y + h - 5, amount, 3, P.outline, 0.32)
+    if label then
+        text(g, string.format("%s  %d / %d", label, current or 0, maximum or 0),
+            x, y + 5, w, 21, P.text, "center", true)
     end
 end
 
-local function getIcon(graphics, filename)
-    if not filename then return nil end
-    local cached = ICONS[filename]
-    if cached == false then return nil end
-    if cached then return cached end
-    if type(graphics.newImage) ~= "function" then
-        ICONS[filename] = false
-        return nil
-    end
-    local ok, image = pcall(graphics.newImage, "assets/icons/" .. filename)
-    if not ok or not image then
-        ICONS[filename] = false
-        return nil
-    end
-    if type(image.setFilter) == "function" then pcall(image.setFilter, image, "nearest", "nearest") end
-    ICONS[filename] = image
-    return image
-end
-
-local function font(graphics, size)
-    local result = Skin.getFont(size)
-    if result then return result end
-    if type(graphics.getFont) == "function" then return graphics.getFont() end
-    return nil
-end
-
-local function printCentered(graphics, text, x, y, width)
-    if type(graphics.printf) == "function" then
-        graphics.printf(tostring(text or ""), x, y, width, "center")
-    elseif type(graphics.print) == "function" then
-        graphics.print(tostring(text or ""), x, y)
-    end
-end
-
-local function getScale(width, height)
-    return Viewport.uiScale(width, height)
-end
-
--- A hotbar slot has to hold the frame's real rails plus the icon. Sizing it
--- from the frame insets keeps the nine-slice from collapsing to a border with
--- no interior, and lets the 64 px skill art land on a whole pixel scale.
-local ICON_ART = 64
-local function computeHotbarSlotSize(width, scale, gap)
-    local insets = Skin.getFrameInsets("gear_frame")
-    if not insets then return math.max(24, math.floor(34 * scale + 0.5)) end
-    local artScale = Skin.frameArtScale(scale)
-    local rails = (insets.left + insets.right + 2) * artScale
-    local budget = (width * 0.72 - (#HOTBAR_IDS - 1) * gap) / #HOTBAR_IDS
-    local iconScale = 1
-    while rails + ICON_ART * iconScale > budget and iconScale > 0.125 do
-        iconScale = iconScale / 2
-    end
-    return math.max(24, math.floor(rails + ICON_ART * iconScale))
-end
-
-local function getLayoutBounds(width, height)
-    if type(width) ~= "number" or type(height) ~= "number"
-        or width ~= width or height ~= height or width <= 0 or height <= 0
-        or width == math.huge or height == math.huge then
-        return nil
-    end
-    local scale = getScale(width, height)
-    local barH = math.max(14, math.floor(18 * scale + 0.5))
-    local barW = math.max(72, math.floor(130 * scale + 0.5))
-    local gap = math.max(4, math.floor(8 * scale + 0.5))
-    local barsX = (width - (barW * 2 + gap)) / 2
-    local barY = height - barH - 3 * scale
-    local energyX = barsX + barW + gap
-    local badgeW = math.max(64, math.floor(92 * scale + 0.5))
-    local badgeH = math.max(22, math.floor(26 * scale + 0.5))
-    local badgeX = math.min(width - badgeW - 4 * scale, energyX + barW + gap)
-    local badgeY = barY + (barH - badgeH) / 2
-    local hotbarGap = math.max(3, math.floor(6 * scale + 0.5))
-    local hotbarSlotSize = computeHotbarSlotSize(width, scale, hotbarGap)
-    local hotbarWidth = #HOTBAR_IDS * hotbarSlotSize + (#HOTBAR_IDS - 1) * hotbarGap
-    local hotbarY = barY - hotbarSlotSize - hotbarGap
-    local buffY = hotbarY - math.max(13, math.floor(16 * scale + 0.5)) - 2 * scale
-    local geometryScale = math.max(1, scale)
-    local bossWidth = math.min(width - 16 * geometryScale,
-        math.max(180 * geometryScale, math.floor(370 * geometryScale)))
-    local bossHeight = math.max(52 * geometryScale, math.floor(64 * geometryScale))
-    local runEndMargin = 8 * geometryScale
-    return {
-        scale = scale,
-        bar = {x = barsX, y = barY, width = barW, height = barH, gap = gap},
-        energyBar = {x = energyX, y = barY, width = barW, height = barH},
-        badge = {x = badgeX, y = badgeY, width = badgeW, height = badgeH},
-        hotbar = {x = (width - hotbarWidth) / 2, y = hotbarY,
-            width = hotbarWidth, height = hotbarSlotSize, slotSize = hotbarSlotSize, gap = hotbarGap},
-        buffY = buffY,
-        boss = {x = (width - bossWidth) / 2, y = 7 * geometryScale,
-            width = bossWidth, height = bossHeight, scale = geometryScale},
-        runEnd = {
-            x = 0, y = 0,
-            width = math.min(width - runEndMargin * 2,
-                math.max(260 * geometryScale, math.floor(430 * geometryScale))),
-            height = math.min(height - runEndMargin * 2,
-                math.max(150 * geometryScale, math.floor(236 * geometryScale))),
-            scale = geometryScale,
-        },
-    }
-end
-
--- The status_bar art is a thin bar whose own interior channel is only a few
--- art pixels tall, so the fill and its label are drawn over the frame rect
--- with a small inset, exactly as before; only the nine-slice insets changed.
-local function drawBar(graphics, x, y, width, height, current, maximum, fill, scale)
-    local inset = math.max(1, math.floor(3 * scale + 0.5))
-    Skin.drawFrame("status_bar", x, y, width, height, scale)
-    local ratio = maximum > 0 and clamp(current / maximum, 0, 1) or 0
-    graphics.setColor(0.06, 0.07, 0.07, 0.88)
-    graphics.rectangle("fill", x + inset, y + inset, math.max(0, width - inset * 2), math.max(0, height - inset * 2))
-    graphics.setColor(fill[1], fill[2], fill[3], 0.9)
-    graphics.rectangle("fill", x + inset, y + inset, math.max(0, (width - inset * 2) * ratio), math.max(0, height - inset * 2))
-    graphics.setColor(1, 0.96, 0.87, 1)
-    local fontSize = math.max(8, math.floor(math.min(height * 0.45, 12 * scale + 0.5)))
-    graphics.setFont(font(graphics, fontSize))
-    printCentered(graphics, string.format("%s %d/%d", fill[4], math.floor(current + 0.5), math.floor(maximum + 0.5)),
-        x + 2 * scale, y + math.max(0, (height - fontSize) / 2), width - 4 * scale)
-end
-
-local function buffDisplayName(buffId, buff)
-    if BUFF_LABELS[buffId] then return BUFF_LABELS[buffId] end
-    if type(buff) == "table" and type(buff.definition) == "table" then
-        local id = buff.definition.id
-        if BUFF_LABELS[id] then return BUFF_LABELS[id] end
-    end
-    return "状态"
-end
-
-local function sortedBuffs(buffs)
-    local result = {}
-    if type(buffs) ~= "table" then return result end
-    for buffId, buff in pairs(buffs) do
-        if type(buff) == "table" and (buff.duration == nil or finiteNumber(buff.duration, 0) > 0) then
-            result[#result + 1] = {id = tostring(buffId), data = buff}
+local function drawLog(g, feedback)
+    if not feedback or not feedback.getLog then return end
+    local records = {}
+    for _, entry in ipairs(feedback:getLog()) do
+        local last = records[#records]
+        if last and entry.text and last.text == entry.text and entry.time == last.time then
+            last.count = (last.count or 1) + 1
+        else
+            records[#records + 1] = {text = entry.text or entry.message, color = entry.color, time = entry.time}
         end
     end
-    table.sort(result, function(a, b) return a.id < b.id end)
-    return result
-end
-
--- Largest power-of-two fraction of the art size that still fits, so a 32 px or
--- 64 px icon is drawn at an exact decimation instead of a blurry resample.
-local function iconScaleFor(artSize, available)
-    local scale = 1
-    while artSize * scale > available and scale > 0.125 do
-        scale = scale / 2
+    local box = Layout.LOG
+    local count = math.min(Layout.LOG_LINES, #records)
+    if count == 0 then return end
+    local height = count * Layout.LOG_LINE_H + 16
+    local top = box.y + box.h - height
+    Skin.drawSoftPlate(box.x, top, box.w, height, 0.78)
+    local font = Skin.getFont(21)
+    for i = 1, count do
+        local record = records[#records - count + i]
+        local c = record.color or P.text
+        local suffix = record.count and (" ×" .. record.count) or ""
+        local value = Skin.fit(font, (record.text or "") .. suffix, box.w - 40)
+        -- Older lines recede into the margin rather than competing with the hit.
+        local ink = {c[1] * 0.84 + 0.08, c[2] * 0.84 + 0.08, c[3] * 0.84 + 0.08,
+            0.99 - (count - i) * 0.06}
+        text(g, value, box.x + 20, top + 14 + (i - 1) * Layout.LOG_LINE_H,
+            box.w - 40, 21, ink, "left", true)
     end
-    return scale
 end
 
-local function drawBuffRow(graphics, buffs, centerX, y, scale, width)
-    local active = sortedBuffs(buffs)
-    if #active == 0 then return end
-    local fontSize = math.max(7, math.floor(9 * scale + 0.5))
-    graphics.setFont(font(graphics, fontSize))
-    local chipH = math.max(14, math.floor(17 * scale + 0.5))
-    local gap = math.max(3, math.floor(4 * scale + 0.5))
-    local artScale = Skin.frameArtScale(scale)
-    local barInsets = Skin.getFrameInsets("status_bar") or {left = 8, right = 8, top = 10, bottom = 7}
-    local rails = (barInsets.left + barInsets.right) * artScale
-    local innerH = math.max(4, chipH - (barInsets.top + barInsets.bottom) * artScale)
-    local chipWidths = {}
-    local shown = math.min(#active, 5)
-    local totalWidth = 0
-    for i = 1, shown do
-        local entry = active[i]
-        local turns = entry.data.duration
-        local label = buffDisplayName(entry.id, entry.data)
-        local text = label .. (turns ~= nil and (" " .. tostring(math.max(0, math.floor(finiteNumber(turns, 0))))) or "")
-        local icon = getIcon(graphics, BUFF_ICONS[entry.id])
-        local iconBox = 0
-        if icon then
-            local ok, iw = pcall(icon.getDimensions, icon)
-            local artSize = ok and type(iw) == "number" and iw or 32
-            iconBox = math.floor(artSize * iconScaleFor(artSize, innerH)) + math.max(2, math.floor(2 * scale))
+local function drawObjective(g, game)
+    local box = Layout.OBJECTIVE
+    local church = game.currentMapType == "church"
+    local goal = church and "走向出口，返回森林" or (game.bossDefeated and "蓝狼已伏，继续探索" or
+        (game.visibleBoss and "击败狂怒蓝狼" or "追踪林中的狂怒蓝狼"))
+    Skin.drawSoftPlate(box.x, box.y, 336, box.h, 0.64)
+    text(g, church and "教堂" or "森林", box.x + 18, box.y + 12, 100, 20, P.brassHi, "left", true)
+    text(g, goal, box.x + 18, box.y + 44, box.w - 36, 24, P.text, "left", true)
+end
+
+local function drawStatusList(g, active, x, y, w)
+    for i, entry in ipairs(active) do
+        local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
+        local sx, sy = x + col * (w / 2), y + row * 41
+        if entry.icon then Skin.icon("overhead/" .. entry.icon, sx, sy, 2) end
+        local suffix = entry.permanent and "常驻" or entry.duration .. " 回合"
+        text(g, entry.name, sx + 42, sy + 5, 112, 21, P.text)
+        text(g, suffix, sx + 140, sy + 6, w / 2 - 158, 20, P.brassHi, "right")
+    end
+end
+
+local function drawBoss(g, world, id)
+    local stats = world:getComponent(id, "Stats") or {}
+    local current, maximum = stats.current or {}, stats.max or {}
+    local box = Layout.BOSS
+    local x, y, w = box.x, box.y, box.w
+    Skin.drawSoftPlate(x, y, w, box.h, 1)
+    Skin.drawArt("boss", x + 10, y + 6)
+    text(g, Names.actor("mad_blue_wolf"), x + 86, y + 10, 170, 28, P.text, "left", true)
+    text(g, string.format("%d / %d", current.hp or 0, maximum.hp or 1), x + w - 192,
+        y + 12, 168, 24, P.text, "right", true)
+    local active = Names.statuses(world:getComponent(id, "Buffs"))
+    for i = 1, math.min(#active, 4) do
+        local entry, sx = active[i], x + 234 + (i - 1) * 92
+        if entry.icon then Skin.icon("overhead/" .. entry.icon, sx, y + 8, 2) end
+        text(g, entry.duration, sx + 35, y + 13, 54, 20, P.brassHi)
+    end
+    if #active > 4 then text(g, "+" .. (#active - 4), x + 606, y + 13, 58, 20, P.brassHi) end
+    bar(g, {x = x + 86, y = y + 48, w = w - 108, h = 16}, current.hp, maximum.hp,
+        P.hp, P.hpBg)
+end
+
+local function drawInspect(g, game, playerId)
+    local entity = game.hoveredEntity
+    local id = entity and entity.id
+    if id == playerId then return end
+    local world, box = game.world, Layout.INSPECT
+    if not id then
+        local tile = game.hoveredTile
+        local map = tile and world.getSystem and world:getSystem("MapRenderer")
+        local gate = map and (map.isChurchMap and map.exitPos or map.entrancePos)
+        if gate and tile.x == gate.x and tile.y == gate.y then
+            Skin.drawPanel(box.x, box.y, box.w, 112)
+            text(g, map.isChurchMap and "教堂出口" or "教堂入口", box.x + 24, box.y + 19,
+                box.w - 48, 26, P.brassHi)
+            text(g, map.isChurchMap and "走到灯下，返回森林。" or "走到灯下，进入教堂。",
+                box.x + 24, box.y + 62, box.w - 48, 21, P.text)
         end
-        local textWidth = (graphics.getFont and graphics.getFont():getWidth(text) or 44 * scale)
-        local itemWidth = math.max(38 * scale, math.min(120 * scale,
-            rails + textWidth + iconBox + 10 * scale))
-        chipWidths[i] = {width = itemWidth, text = text, entry = entry, icon = icon, iconBox = iconBox}
-        totalWidth = totalWidth + itemWidth
-    end
-    if #active > shown then
-        local text = "+" .. tostring(#active - shown)
-        local moreWidth = math.max(28 * scale, (graphics.getFont and graphics.getFont():getWidth(text) or 22 * scale) + 12 * scale)
-        chipWidths[#chipWidths + 1] = {width = moreWidth, text = text, more = true}
-        totalWidth = totalWidth + moreWidth
-    end
-    totalWidth = math.min(totalWidth + math.max(0, #chipWidths - 1) * gap, width - 8 * scale)
-    local x = clamp(centerX - totalWidth / 2, 4 * scale, math.max(4 * scale, width - totalWidth - 4 * scale))
-    for _, chip in ipairs(chipWidths) do
-        local chipWidth = math.min(chip.width, width - 8 * scale)
-        local color = chip.more and {0.4, 0.4, 0.38, 1} or (BUFF_COLORS[chip.entry.id] or {0.48, 0.48, 0.40, 1})
-        Skin.drawFrame("status_bar", x, y, chipWidth, chipH, scale)
-        local ix, iy, iw, ih = Skin.getFrameInterior("status_bar", x, y, chipWidth, chipH, scale)
-        graphics.setColor(color[1], color[2], color[3], 0.58)
-        graphics.rectangle("fill", ix, iy, math.max(0, iw), math.max(0, ih))
-        local textX = ix
-        if chip.icon then
-            local box = chip.iconBox - math.max(2, math.floor(2 * scale))
-            local ok, artW, artH = pcall(chip.icon.getDimensions, chip.icon)
-            if ok and type(artW) == "number" and type(artH) == "number" and artW > 0 then
-                local iconScale = iconScaleFor(artW, ih)
-                graphics.setColor(1, 1, 1, 1)
-                graphics.draw(chip.icon, ix + math.max(1, math.floor(scale)),
-                    iy + (ih - artH * iconScale) / 2, 0, iconScale, iconScale)
-                textX = ix + chip.iconBox
-            end
-        end
-        graphics.setColor(1, 0.96, 0.86, 1)
-        printCentered(graphics, chip.text, textX,
-            iy + math.max(0, (ih - fontSize) / 2), math.max(1, ix + iw - textX))
-        x = x + chipWidth + gap
-    end
-end
-
-local function drawCombatLog(graphics, feedback, width, bottom, scale)
-    local entries = {}
-    if type(feedback) == "table" and type(feedback.getLog) == "function" then
-        local ok, result = pcall(feedback.getLog, feedback)
-        if ok and type(result) == "table" then entries = result end
-    end
-    local lineH = math.max(11, math.floor(14 * scale + 0.5))
-    local padding = math.max(6, math.floor(8 * scale + 0.5))
-    local artScale = Skin.frameArtScale(scale)
-    local insets = Skin.getFrameInsets("main_frame") or {left = 21, right = 20, top = 21, bottom = 22}
-    local rails = (insets.top + insets.bottom) * artScale
-    local geometryScale = math.max(1, scale)
-    local bossBottom = 7 * geometryScale
-        + math.max(52 * geometryScale, math.floor(64 * geometryScale))
-    local available = math.max(lineH + rails + padding * 2, bottom - bossBottom - 2 * scale)
-    local maxLines = math.max(1, math.floor((available - rails - padding * 2) / lineH))
-    local count = math.min(7, #entries, maxLines)
-    local panelH = count > 0 and (count * lineH + padding * 2 + rails)
-        or math.floor(40 * scale + 0.5) + rails
-    local panelW = math.max(150 * scale, math.min(math.floor(270 * scale), math.floor(width * 0.46)))
-    local margin = 4 * scale
-    panelW = math.min(panelW, width - margin * 2)
-    local x = margin
-    local y = math.max(margin, bottom - panelH)
-    graphics.setColor(0.025, 0.03, 0.032, 0.74)
-    graphics.rectangle("fill", x + 3 * scale, y + 3 * scale, math.max(0, panelW - 6 * scale), math.max(0, panelH - 6 * scale))
-    Skin.drawFrame("main_frame", x, y, panelW, panelH, scale)
-    local ix, iy, iw, ih = Skin.getFrameInterior("main_frame", x, y, panelW, panelH, scale)
-    local first = math.max(1, #entries - count + 1)
-    if count == 0 then
-        graphics.setFont(font(graphics, math.max(10, math.floor(12 * scale + 0.5))))
-        graphics.setColor(0.93, 0.91, 0.84, 0.96)
-        graphics.print("暂无战报", ix, iy)
         return
     end
-    local fontSize = math.max(10, math.floor(12 * scale + 0.5))
-    graphics.setFont(font(graphics, fontSize))
-    if type(graphics.setScissor) == "function" then
-        graphics.setScissor(ix, iy, iw, ih)
+    local item = world:getComponent(id, "InventoryItem")
+    local x, y, w = box.x + 24, box.y + 22, box.w - 48
+    if item then
+        local def = Items.builtin[item.itemId]
+        if not def then return end
+        Skin.drawPanel(box.x, box.y, box.w, 160)
+        Skin.icon("item_" .. item.itemId .. ".png", x, y + 14, 2)
+        text(g, Names.item(item.itemId), x + 84, y, 300, 26, P.text)
+        text(g, Names.RARITY[def.rarity] or "物品", x, y + 4, w, 21, P.brassHi, "right")
+        text(g, Names.itemInfo(def), x + 84, y + 43, w - 84, 21, P.text)
+        text(g, "走到物品所在格，按 P 拾取", x + 84, y + 86, w - 84, 20, P.textDim)
+        return
     end
-    for index = first, #entries do
-        local entry = entries[index]
-        local message = type(entry) == "table" and (entry.text or entry.message) or entry
-        if message ~= nil then
-            local row = index - first
-            local color = type(entry) == "table" and entry.color or nil
-            local textY = iy + row * lineH
-            graphics.setColor(0.015, 0.015, 0.012, 0.92)
-            graphics.print(tostring(message), ix + scale, textY + scale)
-            if type(color) == "table" then
-                graphics.setColor(color[1] or 1, color[2] or 1, color[3] or 1, math.max(0.9, color[4] or 1))
-            else
-                graphics.setColor(0.94, 0.92, 0.85, 1)
+    local actor = world:getComponent(id, "Actor")
+    if not actor or not world:getComponent(id, "Stats") then return end
+    local active = Names.statuses(world:getComponent(id, "Buffs"))
+    local stats = Names.combatStats(world, id, game.weaponSystem)
+    local boss = actor.isBoss or (game.visibleBoss and game.visibleBoss.id == id)
+    Skin.drawPanel(box.x, box.y, box.w, 136 + math.ceil(#active / 2) * 41)
+    text(g, Names.actor(actor.prototypeId), x, y, 228, 26, P.text)
+    text(g, boss and "首领" or "生命  " .. stats.hp, x + 220, y + 3, w - 220, 22, P.brassHi, "right")
+    fill(g, x, y + 44, w, 2, P.brass, 0.72)
+    -- Enemy attacks may use a fixed effect instead of Strike. State weapon
+    -- power explicitly rather than promising that every hit deals this much.
+    local power = tostring(stats.weaponBase) ..
+        (stats.weaponBonus ~= 0 and string.format(" %+d", stats.weaponBonus) or "")
+    text(g, string.format("武器威力  %s　　防御  %d　　闪避  %d", power, stats.defense, stats.dodge),
+        x, y + 64, w, 22, P.text)
+    drawStatusList(g, active, x, y + 98, w)
+end
+
+local function drawStatusArea(g, active, mx, my)
+    local box = Layout.STATUS
+    if #active == 0 then
+        text(g, "空格　等待一回合", box.x + 20, box.y + 17, box.w - 40, 21, P.text)
+        text(g, "P　　  拾取脚下物品", box.x + 20, box.y + 53, box.w - 40, 20, P.textDim)
+        return
+    end
+    local total = math.min(#active, Layout.STATUS_MAX)
+    local hover
+    for i = 1, total do
+        local rect, entry = Layout.statusSlot(i), active[i]
+        local x, y = rect.x - 4, rect.y - 4
+        Skin.drawCell(x, y, Layout.CELL)
+        if not Skin.icon(entry.icon, rect.x, rect.y) then
+            text(g, entry.name, x, y + 24, Layout.CELL, 20, P.text, "center")
+        end
+        text(g, entry.duration, x, Layout.HOTBAR_LABEL.y, Layout.CELL, 20, P.brassHi, "center")
+        if mx >= x and mx < x + Layout.CELL and my >= box.y and my < box.y + box.h then
+            Skin.drawFocusRing(x, y, Layout.CELL, "hover")
+            hover = entry
+        end
+    end
+    local extra = #active - total
+    if extra > 0 then
+        local rect = Layout.statusSlot(total + 1)
+        text(g, "+" .. extra, rect.x, rect.y + 18, rect.w, 24, P.brassHi, "center")
+    end
+    if not Layout.inside(box, mx, my) then return end
+    local hint = Layout.SKILL_HINT
+    local h = 102 + math.ceil(#active / 2) * 41
+    local x, y = hint.x, hint.y + hint.h - h
+    Skin.drawPanel(x, y, hint.w, h)
+    text(g, hover and hover.name or "当前状态", x + 22, y + 18, 160, 24, P.brassHi)
+    if hover and hover.stacks > 1 then
+        text(g, hover.stacks .. " 层", x + 20, y + 20, hint.w - 40, 20, P.brassHi, "right")
+    end
+    text(g, hover and Names.BUFF_DESC[hover.id] or "剩余回合与常驻效果", x + 22, y + 52, hint.w - 44, 20, P.text)
+    drawStatusList(g, active, x + 22, y + 85, hint.w - 44)
+end
+
+local function drawSkillHint(g, id, index, unlocked, cooldown)
+    local b = Layout.SKILL_HINT
+    local def = Ability.builtin[id]
+    if not def then return end
+    local cost = def.cost and def.cost.energy or 0
+    local note = not unlocked and "尚未解锁 · 按 K 查看" or
+        (cooldown > 0 and ("还需 " .. cooldown .. " 回合") or ("快捷键 " .. index))
+    Skin.drawPanel(b.x, b.y, b.w, b.h)
+    text(g, Names.SKILL[id], b.x + 26, b.y + 22, 230, 26, P.text)
+    text(g, note, b.x + 236, b.y + 26, b.w - 262, 20, P.brassHi, "right")
+    text(g, string.format("精力 %d　冷却 %d 回合", cost, def.cooldown or 0),
+        b.x + 26, b.y + 69, b.w - 52, 21, P.info)
+    for n, line in ipairs(Names.SKILL_DESC[id]) do
+        text(g, line, b.x + 26, b.y + 111 + (n - 1) * 32, b.w - 52, 21, P.text)
+    end
+end
+
+local function drawHotbar(g, game, ability, playerId, mx, my)
+    local selected = game.inputSystem and game.inputSystem:getPendingAbility() or game.selectedAbility
+    for index = 1, 5 do
+        local id = (ability.hotbar or GameHUD.HOTBAR_IDS)[index]
+        local skill = GameHUD.SKILLS[id]
+        local slot = Layout.hotbarSlot(index)
+        local unlocked = ability.abilities and ability.abilities[id] == true
+        local info = unlocked and game.ruleEngine and game.ruleEngine:getAbilityInfo(playerId, id) or nil
+        local cd = (info and info.currentCooldown) or (ability.cooldowns and ability.cooldowns[id]) or 0
+        local hovered = Layout.inside(slot, mx, my)
+        local active = id and selected == id
+        Skin.drawCell(slot.x, slot.y, slot.w)
+        if skill then
+            Skin.icon(skill.icon, slot.x + 4, slot.y + 4, 2, unlocked and 1 or 0.43)
+            if not unlocked then
+                fill(g, slot.x + 38, slot.y + 38, 30, 30, P.outline, 0.85)
+                Skin.drawArt("lock", slot.x + 36, slot.y + 36)
+            elseif cd > 0 then
+                local duration = math.max(1, (Ability.builtin[id] or {}).cooldown or 1)
+                fill(g, slot.x + 4, slot.y + 4, 64, 64, P.outline, 0.56)
+                fill(g, slot.x + 6, slot.y + 62, math.floor(60 * fraction(cd, duration)), 4, P.brassHi)
+                text(g, tostring(cd), slot.x, slot.y + 21, slot.w, 28, P.text, "center", true)
+            elseif info and not info.canUse then
+                fill(g, slot.x + 4, slot.y + 4, 64, 64, P.danger, 0.15)
             end
-            graphics.print(tostring(message), ix, textY)
+            if active or hovered then Skin.drawFocusRing(slot.x, slot.y, slot.w, active and "cursor" or "hover") end
+            if hovered then drawSkillHint(g, id, index, unlocked, cd) end
         end
-    end
-    if type(graphics.setScissor) == "function" then graphics.setScissor() end
-end
-
-local function drawAbilitySlots(graphics, ability, game, playerId, world, width, y, scale, slotSize)
-    slotSize = slotSize or math.max(24, math.floor(34 * scale + 0.5))
-    local gap = math.max(3, math.floor(6 * scale + 0.5))
-    local total = #HOTBAR_IDS * slotSize + (#HOTBAR_IDS - 1) * gap
-    local x = (width - total) / 2
-    local selected = type(game) == "table" and (game.selectedAbility or game.selectedHotbarSlot) or nil
-    local slotFont = math.max(7, math.floor(9 * scale + 0.5))
-    for index = 1, #HOTBAR_IDS do
-        local abilityId = type(ability) == "table" and type(ability.hotbar) == "table" and ability.hotbar[index] or nil
-        abilityId = abilityId or HOTBAR_IDS[index]
-        local unlocked = type(ability) == "table" and type(ability.abilities) == "table" and ability.abilities[abilityId] == true
-        local info
-        if unlocked and type(game) == "table" and game.ruleEngine and type(game.ruleEngine.getAbilityInfo) == "function" then
-            local ok, result = pcall(game.ruleEngine.getAbilityInfo, game.ruleEngine, playerId, abilityId)
-            if ok and type(result) == "table" then info = result end
-        end
-        local cd = finiteNumber((info and info.currentCooldown) or (ability and ability.cooldowns and ability.cooldowns[abilityId]), 0)
-        local sx = x + (index - 1) * (slotSize + gap)
-        local isSelected = selected == index or selected == abilityId
-        local frameName = isSelected and "button_a" or "gear_frame"
-        Skin.drawFrame(frameName, sx, y, slotSize, slotSize, scale)
-        local ix, iy, iw, ih = Skin.getFrameInterior(frameName, sx, y, slotSize, slotSize, scale)
-        if not unlocked then
-            graphics.setColor(0.18, 0.18, 0.17, 0.72)
-            graphics.rectangle("fill", ix, iy, math.max(0, iw), math.max(0, ih))
-        end
-        local skill = SKILLS[abilityId] or {label = "技能"}
-        local icon = getIcon(graphics, skill.icon)
-        if icon and type(graphics.draw) == "function" then
-            local okDim, artW, artH = pcall(icon.getDimensions, icon)
-            if okDim and type(artW) == "number" and type(artH) == "number" and artW > 0 and artH > 0 then
-                local available = math.max(8, math.min(iw, ih))
-                local iconScale = iconScaleFor(math.max(artW, artH), available)
-                graphics.setColor(1, 1, 1, unlocked and 0.94 or 0.28)
-                graphics.draw(icon, ix + (iw - artW * iconScale) / 2,
-                    iy + (ih - artH * iconScale) / 2, 0, iconScale, iconScale)
-            end
-        else
-            graphics.setFont(font(graphics, slotFont))
-            graphics.setColor(unlocked and 0.9 or 0.45, unlocked and 0.85 or 0.45, unlocked and 0.7 or 0.45, 1)
-            printCentered(graphics, unlocked and skill.label or "锁", sx, y + (slotSize - slotFont) / 2, slotSize)
-        end
-        if cd > 0 then
-            graphics.setColor(0.02, 0.02, 0.02, 0.62)
-            graphics.rectangle("fill", ix, iy, math.max(0, iw), math.max(0, ih))
-            graphics.setFont(font(graphics, math.max(8, math.floor(11 * scale + 0.5))))
-            graphics.setColor(1, 0.94, 0.77, 1)
-            printCentered(graphics, tostring(math.floor(cd)), ix, iy + ih / 2 - 5 * scale, iw)
-        elseif not unlocked then
-            graphics.setFont(font(graphics, slotFont))
-            graphics.setColor(0.78, 0.76, 0.70, 0.88)
-            printCentered(graphics, "锁", ix, iy + ih - slotFont, iw)
-        elseif info and info.canUse == false then
-            graphics.setColor(0.18, 0.08, 0.07, 0.28)
-            graphics.rectangle("fill", ix, iy, math.max(0, iw), math.max(0, ih))
-        end
-        local numberBox = math.max(10 * scale, 10)
-        graphics.setFont(font(graphics, math.max(7, math.floor(8 * scale + 0.5))))
-        graphics.setColor(0.07, 0.07, 0.06, 0.88)
-        graphics.rectangle("fill", sx + scale, y + scale, numberBox, numberBox)
-        graphics.setColor(0.94, 0.89, 0.75, 1)
-        printCentered(graphics, tostring(index), sx + scale, y + scale, numberBox)
+        text(g, tostring(index), slot.x, Layout.HOTBAR_LABEL.y, slot.w, 20,
+            (active or hovered) and P.focus or P.textDim, "center")
     end
 end
 
-local function drawPlayerBars(graphics, world, playerId, game, width, height, layout)
-    local scale = layout.scale
-    local stats = getComponent(world, playerId, "Stats") or {}
-    local player = getComponent(world, playerId, "Player") or {}
-    local ability = getComponent(world, playerId, "Ability") or {}
-    local current = stats.current or {}
-    local maximum = stats.max or {}
-    local bar = layout.bar
-    local energyBar = layout.energyBar
-    local badge = layout.badge
-    local hotbar = layout.hotbar
-    local hp = finiteNumber(current.hp, 0)
-    local maxHp = finiteNumber(maximum.hp, 1)
-    local energy = finiteNumber(current.energy, 0)
-    local maxEnergy = finiteNumber(maximum.energy, 1)
-    graphics.setFont(font(graphics, math.max(7, math.floor(9 * scale + 0.5))))
-    drawBar(graphics, bar.x, bar.y, bar.width, bar.height, hp, maxHp, {0.57, 0.18, 0.17, "生命"}, scale)
-    drawBar(graphics, energyBar.x, energyBar.y, energyBar.width, energyBar.height,
-        energy, maxEnergy, {0.21, 0.39, 0.54, "精力"}, scale)
-
-    local level = math.max(1, math.floor(finiteNumber(player.level, 1)))
-    local attributePoints = math.max(0, math.floor(finiteNumber(player.attributePoints, 0)))
-    local skillPoints = math.max(0, math.floor(finiteNumber(player.skillPoints, finiteNumber(ability.skillPoints, 0))))
-    local points = attributePoints + skillPoints
-    Skin.drawFrame("button_a", badge.x, badge.y, badge.width, badge.height, scale)
-    local bix, biy, biw, bih = Skin.getFrameInterior("button_a", badge.x, badge.y,
-        badge.width, badge.height, scale)
-    local badgeFont = math.max(7, math.floor(9 * scale + 0.5))
-    graphics.setFont(font(graphics, badgeFont))
-    graphics.setColor(0.94, 0.77, 0.39, 1)
-    local label = "[K] Lv." .. tostring(level)
-    if points > 0 then label = label .. " +" .. tostring(points) .. "点" end
-    printCentered(graphics, label, bix, biy + math.max(0, (bih - badgeFont) / 2), biw)
-
-    drawAbilitySlots(graphics, ability, game, playerId, world, width, hotbar.y, scale, hotbar.slotSize)
-    local buffs = getComponent(world, playerId, "Buffs")
-    drawBuffRow(graphics, buffs and buffs.activeBuffs, width / 2, layout.buffY, scale, width)
-    return layout.buffY
+local function drawConsole(g, game, id, mx, my)
+    local box = Layout.CONSOLE
+    Skin.drawPanel(box.x, box.y, box.w, box.h)
+    local stats = game.world:getComponent(id, "Stats") or {}
+    local player = game.world:getComponent(id, "Player") or {}
+    local ability = game.world:getComponent(id, "Ability") or {}
+    local current, maximum = stats.current or {}, stats.max or {}
+    local turns = game.turnSystem and game.turnSystem.turnCount or game.turnCount or 1
+    local points = (player.attributePoints or 0) + (player.skillPoints or 0)
+    local badge = Layout.BADGE
+    text(g, "Lv." .. (player.level or 1), badge.x + 4, badge.y + 8, 82, 24, P.text)
+    text(g, "[K] 角色", badge.x, badge.y + 10, badge.w, 20, points > 0 and P.focus or P.textDim, "right")
+    text(g, "回合 " .. turns, badge.x + 4, badge.y + 48, badge.w, 20, P.textDim)
+    if points > 0 then
+        text(g, "+" .. points .. " 点", badge.x, badge.y + 48, badge.w, 20, P.focus, "right")
+    end
+    bar(g, Layout.HP_BAR, current.hp, maximum.hp, P.hp, P.hpBg, "生命")
+    bar(g, Layout.MP_BAR, current.energy, maximum.energy, P.mp, P.mpBg, "精力")
+    drawHotbar(g, game, ability, id, mx, my)
+    drawStatusArea(g, Names.statuses(game.world:getComponent(id, "Buffs")), mx, my)
+    local bag = Layout.BAG_HINT
+    Skin.drawArt("satchel", bag.x + 34, bag.y - 6)
+    text(g, "[I] 背包", bag.x, bag.y + 56, bag.w, 20, P.textDim, "center")
+    for _, x in ipairs({758, 1070, 1488, 1824}) do
+        fill(g, x, box.y + 20, 2, box.h - 40, P.brass, 0.6)
+    end
 end
 
-local function getTurnCount(game)
-    if type(game) == "table" and game.turnSystem and type(game.turnSystem.getTurnCount) == "function" then
-        local ok, result = pcall(game.turnSystem.getTurnCount, game.turnSystem)
-        if ok then return finiteNumber(result, 0) end
+local function drawRunEnd(g, game)
+    -- EntityDied can finish a run after the update that publishes runSummary.
+    -- Read the frozen snapshot on the first presented frame as well.
+    local b = Layout.END_CARD
+    local s = (game.runLifecycle and game.runLifecycle:getTerminalSnapshot()) or game.runSummary or {}
+    local won = game.gameState == "victory"
+    fill(g, 0, 0, Layout.W, Layout.H, P.void, 0.72)
+    Skin.drawPanel(b.x, b.y, b.w, b.h)
+    Skin.drawArt(game.gameState, b.x + 8, b.y + 8)
+    fill(g, b.x + 8, b.y + 240, b.w - 16, 2, P.brass)
+    text(g, won and "狂怒蓝狼已倒下" or "你倒在了林间", b.x, b.y + 268, b.w, 40,
+        won and P.brassHi or P.text, "center")
+    local rows = {{"存活回合", s.turnsSurvived or game.turnCount or 0},
+        {"达到等级", s.levelReached or game.levelReached or 1},
+        {"击败敌人", s.enemiesSlain or game.enemiesKilled or 0}}
+    for i, row in ipairs(rows) do
+        local x = b.x + 76 + (i - 1) * 232
+        text(g, row[1], x, b.y + 346, 232, 21, P.textDim, "center")
+        text(g, row[2], x, b.y + 380, 232, 28, P.text, "center")
     end
-    return finiteNumber(type(game) == "table" and game.turnCount, 0)
+    fill(g, b.x + 60, b.y + 435, b.w - 120, 2, P.bevel)
+    text(g, won and "[Enter] 继续探索　　　 [R] 重新开始" or "按 [R] 重新开始",
+        b.x, b.y + 460, b.w, 23, P.brassHi, "center")
 end
 
-local function drawRunEnd(graphics, game, world, playerId, width, height, scale, layout)
-    local state = type(game) == "table" and game.gameState or nil
-    if state ~= "gameover" and state ~= "victory" then return false end
-    local panelBounds = layout.runEnd
-    local geometryScale = panelBounds.scale
-    local fontScale = math.min(2, math.max(1, scale))
-    graphics.setColor(0.015, 0.02, 0.025, 0.78)
-    graphics.rectangle("fill", 0, 0, width, height)
-    local panelW, panelH = panelBounds.width, panelBounds.height
-    local x = (width - panelW) / 2
-    local y = (height - panelH) / 2
-    Skin.drawFrame("main_frame", x, y, panelW, panelH, geometryScale)
-    local ix, iy, iw, ih = Skin.getFrameInterior("main_frame", x, y, panelW, panelH, geometryScale)
-    local bannerH = math.max(44 * geometryScale, math.floor(60 * geometryScale))
-    local bannerX, bannerY = ix, iy
-    local bannerW = iw
-    Skin.drawFrame("end_banner", bannerX, bannerY, bannerW, bannerH, geometryScale)
-    local bix, biy, biw, bih = Skin.getFrameInterior("end_banner", bannerX, bannerY, bannerW, bannerH, geometryScale)
-    local titleFontSize = math.max(12, math.floor(18 * fontScale + 0.5))
-    graphics.setFont(font(graphics, titleFontSize))
-    graphics.setColor(state == "victory" and 0.94 or 0.84, state == "victory" and 0.78 or 0.76, state == "victory" and 0.42 or 0.72, 1)
-    printCentered(graphics, state == "victory" and "狂狼已败！" or "本次冒险结束",
-        bix, biy + math.max(0, (bih - titleFontSize) / 2), biw)
-
-    local player = getComponent(world, playerId, "Player") or {}
-    local level = math.max(1, math.floor(finiteNumber(player.level, finiteNumber(type(game) == "table" and game.levelReached, 1))))
-    local kills = math.max(0, math.floor(finiteNumber(type(game) == "table" and game.enemiesKilled, 0)))
-    local survived = math.max(0, math.floor(getTurnCount(game)))
-    local lineFontSize = math.max(9, math.floor(11 * fontScale + 0.5))
-    graphics.setFont(font(graphics, lineFontSize))
-    graphics.setColor(0.86, 0.84, 0.78, 1)
-    local summaryY = bannerY + bannerH + 20 * geometryScale
-    local rowGap = math.max(18 * geometryScale, math.floor(26 * geometryScale + 0.5))
-    printCentered(graphics, "存活回合　" .. tostring(survived), ix, summaryY, iw)
-    printCentered(graphics, "达到等级　Lv." .. tostring(level), ix, summaryY + rowGap, iw)
-    printCentered(graphics, "击败敌人　" .. tostring(kills), ix, summaryY + rowGap * 2, iw)
-    local actionY = iy + ih - math.max(20 * geometryScale, math.floor(30 * geometryScale))
-    graphics.setFont(font(graphics, math.max(8, math.floor(10 * fontScale + 0.5))))
-    if state == "victory" then
-        graphics.setColor(0.84, 0.82, 0.73, 1)
-        printCentered(graphics, "[Enter] 继续探索　 ·　 [R] 开始新旅程", ix, actionY, iw)
-    else
-        graphics.setColor(0.84, 0.82, 0.73, 1)
-        printCentered(graphics, "按 [R] 重新开始", ix, actionY, iw)
+local function draw(game)
+    local g = love and love.graphics
+    if not g or not game or not game.world then return false end
+    -- The player can already be despawned when the death frame is presented.
+    if game.gameState == "victory" or game.gameState == "gameover" then
+        drawRunEnd(g, game)
+        return true
     end
+    local players = game.world:query({"Player", "Position"})
+    local id = players[1] and (players[1].id or players[1].entityId)
+    if not id then return false end
+    local mx, my = -1, -1
+    local modal = game.inventoryVisible or (game.characterModal and game.characterModal:isOpen())
+    if not modal and love.mouse and love.mouse.getPosition then mx, my = love.mouse.getPosition() end
+    drawObjective(g, game)
+    drawLog(g, game.combatFeedback)
+    if game.visibleBoss then drawBoss(g, game.world, game.visibleBoss.id) end
+    if not modal then drawInspect(g, game, id) end
+    drawConsole(g, game, id, mx, my)
     return true
 end
 
-local drawBossBar
-local function draw(game)
-    local graphics = graphicsApi()
-    if not graphics or type(graphics.setColor) ~= "function" then return false end
-    local width = graphics.getWidth and graphics.getWidth() or 640
-    local height = graphics.getHeight and graphics.getHeight() or 480
-    local layout = getLayoutBounds(width, height)
-    if not layout then return false end
-    local scale = layout.scale
-    local world = type(game) == "table" and game.world or nil
-    local playerId = getPlayerId(game, world)
-    if type(graphics.push) == "function" then pcall(graphics.push, "all") end
-    local ok = pcall(function()
-        if playerId ~= nil then
-            local buffY = drawPlayerBars(graphics, world, playerId, game, width, height, layout)
-            local feedback = type(game) == "table" and (game.combatFeedback or game.feedback) or nil
-            local bottom = buffY - math.max(4, math.floor(6 * scale))
-            drawCombatLog(graphics, feedback, width, bottom, scale)
-        end
-        if game and game.visibleBoss then
-            local boss = game.visibleBoss
-            drawBossBar(world, boss, type(boss) == "table" and boss.name or nil)
-        end
-        drawRunEnd(graphics, game, world, playerId, width, height, scale, layout)
-    end)
-    if type(graphics.pop) == "function" then pcall(graphics.pop) end
-    return ok
-end
-
-
-drawBossBar = function(world, bossEntity, bossName)
-    local graphics = graphicsApi()
-    if not graphics or type(graphics.setColor) ~= "function" then return false end
-    local boss = type(bossEntity) == "table" and bossEntity or nil
-    local bossId = boss and (boss.id or boss.entityId) or bossEntity
-    local actor = getComponent(world, bossId, "Actor", boss)
-    local isBoss = (boss and boss.isBoss) or (actor and actor.isBoss)
-    if not isBoss then return false end
-    local stats = getComponent(world, bossId, "Stats", boss) or {}
-    local buffs = getComponent(world, bossId, "Buffs", boss)
-    local currentHp = finiteNumber(stats.current and stats.current.hp, 0)
-    local maxHp = finiteNumber(stats.max and stats.max.hp, 1)
-    local width = graphics.getWidth and graphics.getWidth() or 640
-    local height = graphics.getHeight and graphics.getHeight() or 480
-    local layout = getLayoutBounds(width, height)
-    if not layout then return false end
-    local scale = layout.scale
-    local bounds = layout.boss
-    local geometryScale = bounds.scale
-    local panelW, panelH = bounds.width, bounds.height
-    local x, y = bounds.x, bounds.y
-    if type(graphics.push) == "function" then pcall(graphics.push, "all") end
-    local ok = pcall(function()
-        Skin.drawFrame("end_banner", x, y, panelW, panelH, geometryScale)
-        local ix, iy, iw, ih = Skin.getFrameInterior("end_banner", x, y, panelW, panelH, geometryScale)
-        local name = bossName or (boss and (boss.name or boss.Name)) or "狂暴蓝狼"
-        if type(name) ~= "string" then name = "狂暴蓝狼" end
-        if name == "mad_blue_wolf" or name == "Mad Blue Wolf" or name == "The Mad Blue Wolf" then
-            name = "狂暴蓝狼"
-        end
-        local nameFont = math.max(8, math.floor(12 * math.min(2, scale) + 0.5))
-        graphics.setFont(font(graphics, nameFont))
-        graphics.setColor(0.88, 0.82, 0.73, 1)
-        graphics.print(name .. "　" .. math.floor(currentHp + 0.5) .. "/" .. math.floor(maxHp + 0.5), ix, iy)
-
-        -- Boss statuses share the name row, right aligned, with their art.
-        local active = sortedBuffs(buffs and buffs.activeBuffs)
-        local statusFont = math.max(7, math.floor(8 * math.min(2, scale) + 0.5))
-        local rowH = math.max(nameFont, statusFont)
-        local cursorX = ix + iw
-        for index = math.min(4, #active), 1, -1 do
-            local entry = active[index]
-            if entry.id == "bleeding" or entry.id == "stunned" or entry.id == "confused" then
-                local label = buffDisplayName(entry.id, entry.data)
-                graphics.setFont(font(graphics, statusFont))
-                local textWidth = (graphics.getFont and graphics.getFont():getWidth(label) or 24 * scale)
-                local icon = getIcon(graphics, BUFF_ICONS[entry.id])
-                local iconBox = 0
-                if icon then
-                    local okDim, artW = pcall(icon.getDimensions, icon)
-                    local artSize = okDim and type(artW) == "number" and artW or 32
-                    iconBox = math.floor(artSize * iconScaleFor(artSize, rowH)) + 2
-                end
-                cursorX = cursorX - (textWidth + iconBox)
-                graphics.setColor(0.83, 0.54, 0.49, 1)
-                graphics.print(label, cursorX + iconBox,
-                    iy + math.max(0, (rowH - statusFont) / 2))
-                if icon then
-                    local okDim, artW, artH = pcall(icon.getDimensions, icon)
-                    if okDim and type(artW) == "number" and type(artH) == "number" and artW > 0 then
-                        local iconScale = iconScaleFor(artW, rowH)
-                        graphics.setColor(1, 1, 1, 1)
-                        graphics.draw(icon, cursorX, iy + (rowH - artH * iconScale) / 2,
-                            0, iconScale, iconScale)
-                    end
-                end
-                cursorX = cursorX - math.max(4, math.floor(6 * geometryScale))
-            end
-        end
-
-        local barY = iy + rowH + math.max(2, math.floor(3 * geometryScale))
-        local barH = math.max(5, math.min(math.floor(12 * geometryScale), iy + ih - barY))
-        graphics.setColor(0.09, 0.07, 0.07, 0.9)
-        graphics.rectangle("fill", ix, barY, iw, barH)
-        graphics.setColor(0.52, 0.14, 0.17, 0.96)
-        graphics.rectangle("fill", ix, barY, iw * (maxHp > 0 and clamp(currentHp / maxHp, 0, 1) or 0), barH)
-    end)
-    if type(graphics.pop) == "function" then pcall(graphics.pop) end
-    return ok
-end
-
-local function createGameHUD()
-    return {
-        draw = function(_, game) return draw(game) end,
-        drawBossBar = function(_, world, boss, name) return drawBossBar(world, boss, name) end,
-    }
-end
-
-GameHUD.create = createGameHUD
 GameHUD.draw = draw
-GameHUD.drawBossBar = drawBossBar
-GameHUD.getLayoutBounds = getLayoutBounds
+function GameHUD.create()
+    return {draw = function(_, game) return draw(game) end}
+end
+
+function GameHUD.getLayoutBounds()
+    return {scale = Layout.UI_ART, console = Layout.CONSOLE, status = Layout.STATUS,
+        vitals = Layout.VITALS, hotbar = Layout.HOTBAR, badge = Layout.BADGE, boss = Layout.BOSS,
+        objective = Layout.OBJECTIVE, log = Layout.LOG, inspect = Layout.INSPECT,
+        dock = Layout.DOCK, runEnd = Layout.END_CARD}
+end
+
 return GameHUD

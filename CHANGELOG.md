@@ -4,6 +4,34 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 原生 2K 全屏与战术界面重制
+
+- 影响的文件: `src/conf.lua`, `src/config.lua`, `src/core/coordinates.lua`, `src/main.lua`, `src/systems/input.lua`, `src/systems/map_renderer.lua`, `src/ui/viewport.lua`, `tests/test_controls.lua`, `AGENTS.md`, `SPEC.md`, `CHANGELOG.md`
+- 界面与显示: `src/data/definitions/item.lua`, `src/data/prototypes/entities.lua`, `src/runtime_smoke.lua`, `src/runtime_smoke_art.lua`, `src/runtime_smoke_extended.lua`, `src/systems/combat_feedback.lua`, `src/systems/inventory_ui.lua`, `src/systems/render.lua`, `src/ui/character_modal.lua`, `src/ui/game_hud.lua`, `src/ui/skin.lua`, `src/ui/layout_2k.lua`, `src/ui/names.lua`
+- 测试与实机采图: `tests/run_isolated_smoke.sh`, `tests/run_tests.lua`, `tests/test_combat_feedback.lua`, `tests/test_hud_art.lua`, `tests/test_inventory_view.lua`, `tests/test_sprite_render.lua`, `tests/test_viewport_ui.lua`, `tests/test_icon_registry.lua`, `tests/test_layout_2k.lua`
+- 游戏与自动验证共用 2560×1440 独占全屏，移除旧窗口、自动缩放和多尺寸测试路径。私有显示守卫按独立认证文件确认本次 Xvfb，避免误认其他会话。
+- 世界每格 80 px，移动、预览和点击使用同一相机。屏幕层绘制清晰中文和错层伤害，遮挡角色的前景树透明，树下保留草地。
+- 底部行动条集中生命、精力、技能与状态；战报收在左侧，右侧按需显示检视、角色和背包。首领只保留一根血条，结算不残留战斗浮字。
+- 六项大剑技能一页显示。修复背包拿起物品后取消丢失，保留半透明品级和独立焦点。
+- 狼跃落点和前踏斩踏步后的攻击范围使用与预览一致的判定；关闭的检视区不再拦截场景点击。`src/core/rule_engine.lua` 的技能位移允许落在非阻挡掉落物所在格，保持物品原位。
+
+### M4 原画、独立图标与像素材质
+
+- 影响的文件: `src/assets/sprites/drop_armor.png`, `src/assets/sprites/drop_bandage.png`, `src/assets/sprites/drop_potion.png`, `src/assets/sprites/drop_weapon.png`, `src/assets/sprites/goblin.png`, `src/assets/sprites/mad_blue_wolf.png`, `src/assets/sprites/orc.png`, `src/assets/sprites/player_greatsword.png`, `src/assets/sprites/rat.png`, `src/assets/sprites/passage.png`
+- 技能与状态: `src/assets/icons/skill_basic_attack.png`, `src/assets/icons/skill_brutal_training.png`, `src/assets/icons/skill_gs_stance.png`, `src/assets/icons/skill_heavy_cleave.png`, `src/assets/icons/skill_step_slash.png`, `src/assets/icons/skill_wolf_leap.png`, `src/assets/icons/status_bleed.png`, `src/assets/icons/status_confused.png`, `src/assets/icons/status_stance.png`, `src/assets/icons/status_stun.png`, `src/assets/icons/status_brutal_training.png`, `src/assets/icons/status_burning.png`, `src/assets/icons/status_passive_strength.png`, `src/assets/icons/status_shield.png`, `src/assets/icons/status_stance_heavy.png`, `src/assets/icons/status_stance_light.png`, `src/assets/icons/status_strength.png`
+- 装备与消耗品: `src/assets/icons/item_consumable_bandage.png`, `src/assets/icons/item_consumable_energy_potion.png`, `src/assets/icons/item_consumable_health_potion.png`, `src/assets/icons/item_equipment_chainmail.png`, `src/assets/icons/item_equipment_iron_helmet.png`, `src/assets/icons/item_equipment_leather_armor.png`, `src/assets/icons/item_weapon_battle_axe.png`, `src/assets/icons/item_weapon_dagger.png`, `src/assets/icons/item_weapon_fire_wand.png`, `src/assets/icons/item_weapon_greatsword.png`, `src/assets/icons/item_weapon_iron_sword.png`, `src/assets/icons/item_weapon_longbow.png`, `src/assets/icons/item_weapon_longsword.png`, `src/assets/icons/item_weapon_mace.png`, `src/assets/icons/item_weapon_shortsword.png`, `src/assets/icons/item_weapon_spear.png`
+- 地面及头顶小图: `src/assets/icons/ground/item_consumable_bandage.png`, `src/assets/icons/ground/item_consumable_energy_potion.png`, `src/assets/icons/ground/item_consumable_health_potion.png`, `src/assets/icons/ground/item_equipment_chainmail.png`, `src/assets/icons/ground/item_equipment_iron_helmet.png`, `src/assets/icons/ground/item_equipment_leather_armor.png`, `src/assets/icons/ground/item_weapon_battle_axe.png`, `src/assets/icons/ground/item_weapon_dagger.png`, `src/assets/icons/ground/item_weapon_fire_wand.png`, `src/assets/icons/ground/item_weapon_greatsword.png`, `src/assets/icons/ground/item_weapon_iron_sword.png`, `src/assets/icons/ground/item_weapon_longbow.png`, `src/assets/icons/ground/item_weapon_longsword.png`, `src/assets/icons/ground/item_weapon_mace.png`, `src/assets/icons/ground/item_weapon_shortsword.png`, `src/assets/icons/ground/item_weapon_spear.png`, `src/assets/icons/overhead/status_bleed.png`, `src/assets/icons/overhead/status_brutal_training.png`, `src/assets/icons/overhead/status_burning.png`, `src/assets/icons/overhead/status_confused.png`, `src/assets/icons/overhead/status_passive_strength.png`, `src/assets/icons/overhead/status_shield.png`, `src/assets/icons/overhead/status_stance.png`, `src/assets/icons/overhead/status_stance_heavy.png`, `src/assets/icons/overhead/status_stance_light.png`, `src/assets/icons/overhead/status_strength.png`, `src/assets/icons/overhead/status_stun.png`
+- 面板、槽位与题图: `src/assets/ui/cell.png`, `src/assets/ui/empty_armor.png`, `src/assets/ui/empty_helmet.png`, `src/assets/ui/empty_main_hand.png`, `src/assets/ui/empty_off_hand.png`, `src/assets/ui/engraving.png`, `src/assets/ui/gameover.png`, `src/assets/ui/insignia_helmet.png`, `src/assets/ui/insignia_satchel.png`, `src/assets/ui/insignia_wolf.png`, `src/assets/ui/lock.png`, `src/assets/ui/panel_9slice.png`, `src/assets/ui/plate_soft.png`, `src/assets/ui/socket.png`, `src/assets/ui/tex_slate.png`, `src/assets/ui/tex_void.png`, `src/assets/ui/victory.png`
+- 移除旧框及生成脚本: `src/assets/ui/button_a.png`, `src/assets/ui/button_b.png`, `src/assets/ui/button_c.png`, `src/assets/ui/button_d.png`, `src/assets/ui/character_frame.png`, `src/assets/ui/end_banner.png`, `src/assets/ui/gear_frame.png`, `src/assets/ui/inventory/generate_art.py`, `src/assets/ui/inventory/ghost_armor.png`, `src/assets/ui/inventory/ghost_helmet.png`, `src/assets/ui/inventory/ghost_main_hand.png`, `src/assets/ui/inventory/ghost_off_hand.png`, `src/assets/ui/inventory/inv_l_cell.png`, `src/assets/ui/inventory/inv_l_corner.png`, `src/assets/ui/inventory/inv_l_edge.png`, `src/assets/ui/inventory/inv_l_fill.png`, `src/assets/ui/inventory/inv_l_socket.png`, `src/assets/ui/inventory/inv_s_cell.png`, `src/assets/ui/inventory/inv_s_corner.png`, `src/assets/ui/inventory/inv_s_edge.png`, `src/assets/ui/inventory/inv_s_fill.png`, `src/assets/ui/inventory/inv_s_socket.png`, `src/assets/ui/main_frame.png`, `src/assets/ui/medieval_frame_atlas.png`, `src/assets/ui/status_bar.png`
+- 使用 PixelLab 与 `generate_image` 重制角色、掉落、图标、界面纹理和结局题图；面板按固定细边拼接，技能槽四边闭合。
+
+### 交付规则、战斗回归与历史图标清理
+
+- 影响的文件: `AGENTS.md`, `SPEC.md`, `src/core/rule_engine.lua`, `tests/test_combat.lua`, `src/assets/defend.png`, `src/assets/fireball.png`, `src/assets/heal.png`, `src/assets/hit.png`
+- 交付前提交已完成的改动，并验证 Git 工作区和暂存区干净。
+- 纳入此前漏交的控制效果结算，避免在效果派发和处理器重复掷骰；保留显式允许空目标的能力，新增确定性回归。
+- 删除四张无运行时或打包引用的旧能力图标，保留仍在使用的图集、世界贴图和回退素材。
+
 ### M4 森林角色与战斗界面可读性精修
 
 - 影响的文件: `src/ui/game_hud.lua`, `src/ui/character_modal.lua`, `src/ui/skin.lua`, `src/systems/combat_feedback.lua`, `src/runtime_smoke_art.lua`, `src/runtime_smoke_extended.lua`, `tests/run_tests.lua`, `tests/test_combat_feedback.lua`, `tests/test_hud_art.lua`, `tests/test_inventory_view.lua`, `tests/test_viewport_ui.lua`

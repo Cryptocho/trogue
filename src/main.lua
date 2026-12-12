@@ -26,14 +26,13 @@ local RunLifecycle = require("src.core.run_lifecycle")
 local GameHUD = require("src.ui.game_hud")
 local CharacterModal = require("src.ui.character_modal")
 
-
-local TILE_BUSH = 10
-
 -- Load configuration
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
 local Viewport = require("src.ui.viewport")
 local RuntimeSmoke = require("src.runtime_smoke")
+local Layout2K = require("src.ui.layout_2k")
+local Skin = require("src.ui.skin")
 
 local FOREST_ITEM_TYPES = {
     "weapon_shortsword",
@@ -97,37 +96,27 @@ local function hasCommandLineFlag(flag, args)
     end
     return contains(args) or contains(arg)
 end
--- Resize normal launches to a useful window without changing the display mode.
--- The smoke startup option uses this exact path; ordinary --smoke stays 640x480.
-local function applyStartupWindowSize()
-    local window = love and love.window
-    if not window or type(window.setMode) ~= "function"
-        or type(window.getDesktopDimensions) ~= "function" then
-        return false
+local function validateNativeDisplayMode()
+    local width, height, flags = love.window.getMode()
+    local drawableWidth, drawableHeight = love.graphics.getDimensions()
+    if width == Viewport.WIDTH and height == Viewport.HEIGHT
+        and flags.fullscreen and flags.fullscreentype == "exclusive" and not flags.resizable
+        and drawableWidth == Viewport.WIDTH and drawableHeight == Viewport.HEIGHT then
+        return true
     end
+    io.stderr:write(string.format(
+        "启动失败：仅支持 %d×%d 独占全屏；当前窗口=%dx%d，全屏=%s，类型=%s，绘图区域=%dx%d。\n",
+        Viewport.WIDTH, Viewport.HEIGHT, width, height, tostring(flags.fullscreen),
+        tostring(flags.fullscreentype), drawableWidth, drawableHeight
+    ))
+    love.event.quit(1)
+    return false
+end
 
-    local display = type(window.getDisplayIndex) == "function"
-        and window.getDisplayIndex() or 1
-    local ok, desktopWidth, desktopHeight = pcall(window.getDesktopDimensions, display)
-    if not ok then return false end
-
-    local width, height = Viewport.startupSize(desktopWidth, desktopHeight)
-    local modeOK, result = pcall(window.setMode, width, height, {
-        resizable = true,
-        minwidth = 320,
-        minheight = 240,
-    })
-    if not modeOK or result == false then return false end
-
-    if type(desktopWidth) == "number" and type(desktopHeight) == "number"
-        and type(window.setPosition) == "function" then
-        pcall(window.setPosition,
-            math.floor((desktopWidth - width) / 2),
-            math.floor((desktopHeight - height) / 2),
-            display
-        )
-    end
-    return true
+local function isWorldPointerBlocked(x, y)
+    -- Inspect, objective and log are passive readouts, not input surfaces.
+    -- In particular, moving off a target dismisses inspect in the same draw.
+    return Layout2K.inside(Layout2K.CONSOLE, x, y)
 end
 
 local function createSystemInstance(systemDefinition)
@@ -142,6 +131,7 @@ local RUN_STATE_FIELDS = {
     "bossSighted", "currentMapType", "churchEntrancePos", "playerReturnPos",
     "lastMapData", "lastEnemySpawns", "forestState", "initialItemSpawnCount",
     "lastCameraX", "lastCameraY", "lastWorldScale", "lastWorldWidth", "lastWorldHeight", "playerId",
+    "hoveredTile", "hoveredEntity",
 }
 
 local game = {
@@ -159,6 +149,8 @@ local game = {
     runLifecycle = nil,
     selectedAbility = nil,
     inventoryVisible = false,
+    hoveredTile = nil,
+    hoveredEntity = nil,
     gameState = "playing",
     runId = 0,
     enemiesKilled = 0,
@@ -183,7 +175,6 @@ local game = {
     lastWorldScale = nil,
     lastWorldWidth = nil,
     lastWorldHeight = nil,
-    startupWindowSmokeMode = false,
 }
 
 function game:spawnGroundItems(itemSpawns)
@@ -214,8 +205,19 @@ function game:_resetPositionTween(entityId, position)
     tween.clock = 0
 end
 
-function game:_clearTransitionTransients()
+function game:cancelWorldInput()
+    if self.inputSystem then
+        self.inputSystem:cancelAim()
+        self.inputSystem:stopAutoMove()
+        self.inputSystem:flushKeyBuffer()
+    end
     self.selectedAbility = nil
+    self.hoveredTile = nil
+    self.hoveredEntity = nil
+end
+
+function game:_clearTransitionTransients()
+    self:cancelWorldInput()
     self.inventoryVisible = false
     self._down_p = false
     self._down_tab = false
@@ -227,24 +229,10 @@ function game:_clearTransitionTransients()
     self.lastWorldHeight = nil
     if self.inputSystem then
         local input = self.inputSystem
-        if input.cancelAim then input:cancelAim() end
-        if input.stopAutoMove then input:stopAutoMove() end
-        if input.flushKeyBuffer then input:flushKeyBuffer() end
         input.pendingClickTarget = nil
-        input.keyBuffer = {}
-        input.keyBufferTimer = 0
-        input.aimMode = false
-        input.pendingAbilityId = nil
-        input.pendingActionToken = nil
         input._playerTurnEndRequested = false
         input.showInventoryUI = false
-        input.autoMoveActive = false
-        input.autoMovePath = nil
-        input.autoMoveTarget = nil
-        input.autoMoveIndex = 1
-        input.autoMovePlayerId = nil
-        input._pendingAutoMove = nil
-        if input.clearRenderedCamera then input:clearRenderedCamera() end
+        input:clearRenderedCamera()
     end
     if self.characterModal then self.characterModal:reset() end
     InventoryUI:resetCursor()
@@ -356,11 +344,7 @@ end
 
 function love.load(args)
     game.smokeMode = hasCommandLineFlag("--smoke", args)
-    game.startupWindowSmokeMode = game.smokeMode
-        and hasCommandLineFlag("--smoke-startup-window", args)
-    if not game.smokeMode or game.startupWindowSmokeMode then
-        applyStartupWindowSize()
-    end
+    if not validateNativeDisplayMode() then return end
     love.graphics.setDefaultFilter("nearest", "nearest")
 
     game.gameHUD = GameHUD.create()
@@ -397,10 +381,11 @@ end
 
 function game:setInventoryVisible(visible)
     visible = visible == true
-    if visible and (not isGameplayAllowed() or
-        (self.characterModal and self.characterModal:isOpen())) then
-        return false
+    if visible and not isGameplayAllowed() then return false end
+    if visible and self.characterModal and self.characterModal:isOpen() then
+        self.characterModal:close()
     end
+    if visible then self:cancelWorldInput() end
     self.inventoryVisible = visible
     if self.inputSystem then self.inputSystem.showInventoryUI = visible end
     if not visible then InventoryUI:resetCursor() end
@@ -410,12 +395,7 @@ end
 function game:openCharacterModal()
     if not isGameplayAllowed() or not self.characterModal then return false end
     if self.inventoryVisible then self:setInventoryVisible(false) end
-    if self.inputSystem then
-        if self.inputSystem.cancelAim then self.inputSystem:cancelAim() end
-        if self.inputSystem.stopAutoMove then self.inputSystem:stopAutoMove() end
-        if self.inputSystem.flushKeyBuffer then self.inputSystem:flushKeyBuffer() end
-    end
-    self.selectedAbility = nil
+    self:cancelWorldInput()
     return self.characterModal:open()
 end
 
@@ -519,6 +499,11 @@ function love.update(dt)
             game.characterModal:reset()
         end
     end
+    if game.combatFeedback then game.combatFeedback:update(dt) end
+    if game.smokeMode and game.runtimeSmoke then RuntimeSmoke.afterUpdate(game) end
+
+    -- A late action can end the run in this update. Publish its existing
+    -- lifecycle snapshot before the very first terminal frame.
     if game.runLifecycle and game.gameState ~= "playing" then
         local summary = game.runLifecycle:getTerminalSnapshot()
         if summary then
@@ -529,9 +514,6 @@ function love.update(dt)
             game.bossDefeated = summary.bossDefeated
         end
     end
-
-    if game.combatFeedback then game.combatFeedback:update(dt) end
-    if game.smokeMode and game.runtimeSmoke then RuntimeSmoke.afterUpdate(game) end
 end
 
 function game:loadChurchMap()
@@ -582,7 +564,10 @@ function game:loadChurchMap()
     self:_clearTransitionTransients()
     self:_resetPositionTween(players[1].id, churchPosition)
 
-    if fogOfWar then fogOfWar:loadMap(mapRenderer.width, mapRenderer.height) end
+    if fogOfWar then
+        fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
+        fogOfWar:update(self.world, 0)
+    end
     self.currentMapType = "church"
     self.lastCameraX = nil
     self.lastCameraY = nil
@@ -646,37 +631,35 @@ function love.draw()
         if #players > 0 then
             local pos = players[1].components.Position
             local tween = players[1].components.PositionTween
-            -- Use tweened visual position if currently moving, else logic position
-            if tween and tween.active then
-                cameraX = tween.visualX
-                cameraY = tween.visualY
-            else
-                cameraX = pos.x
-                cameraY = pos.y
-            end
+            cameraX, cameraY = Viewport.cameraPosition(pos, tween)
         else
             -- Player dead or not found, keep last rendered position.
             cameraX = game.lastCameraX or (mapRenderer and math.max(1, mapRenderer.width / 2) or 0)
             cameraY = game.lastCameraY or 0
         end
         
-        -- Clear screen with black
-        love.graphics.clear(0, 0, 0, 1)
-        
-        local screenWidth = love.graphics.getWidth()
-        local screenHeight = love.graphics.getHeight()
-        local worldScale = Viewport.worldScale(screenWidth, screenHeight)
-
-        -- Center the logical world transform using the same scale used to draw it.
-        local offsetX = screenWidth / 2 / worldScale - cameraX * Config.TILE_SIZE - Config.TILE_SIZE / 2
-        local offsetY = screenHeight / 2 / worldScale - cameraY * Config.TILE_SIZE - Config.TILE_SIZE / 2
+        -- Unexplored tiles leave the native backdrop untouched.
+        local screenWidth, screenHeight = Viewport.WIDTH, Viewport.HEIGHT
+        love.graphics.clear(0.025, 0.035, 0.06, 1)
+        Skin.drawTexture("texVoid", 0, 0, screenWidth, screenHeight, 1)
+        local worldScale = Viewport.worldScale()
+        local offsetX, offsetY = Coordinates.cameraOffsets(
+            cameraX, cameraY, screenWidth, screenHeight, worldScale
+        )
+        local mouseX, mouseY = love.mouse.getPosition()
+        local pointerBlocked = not isGameplayAllowed() or game.inventoryVisible
+            or (game.characterModal and game.characterModal:isOpen())
+            or isWorldPointerBlocked(mouseX, mouseY)
 
         love.graphics.push()
         love.graphics.scale(worldScale)
         -- Draw map tiles
         local fogOfWar = game:getSystem("FogOfWar")
+        local function visible(tileX, tileY)
+            return not fogOfWar or fogOfWar:isVisible(tileX, tileY)
+        end
         if mapRenderer then
-            mapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar, worldScale)
+            mapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
         end
         
         -- Draw trees and entities sorted by y coordinate
@@ -684,13 +667,28 @@ function love.draw()
         if mapRenderer and renderSystem then
             -- Ground loot stays above floor tiles but below trees and actors.
             renderSystem:drawGroundItems(game.world, offsetX, offsetY, fogOfWar)
-            local trees = mapRenderer:getTreePositions(cameraX, cameraY, worldScale)
+            local trees = mapRenderer:getTreePositions(cameraX, cameraY, offsetX, offsetY)
             local entities = renderSystem:getEntityPositions(game.world)
             
-            -- Get mouse screen position for hover transparency
-            local mx, my = love.mouse.getPosition()
-            mx = mx / worldScale
-            my = my / worldScale
+            local mx = mouseX / worldScale
+            local my = mouseY / worldScale
+
+            -- Only visible sprites can fade foreground foliage. Loot draws
+            -- under every tree; actors draw over trees on their own row.
+            local protected = {}
+            local function protect(tx, ty, width, height, actorRow)
+                local x, y = RenderSystem.getSpriteDrawPosition(tx, ty, width, height)
+                protected[#protected + 1] = {
+                    x = x + offsetX, y = y + offsetY, row = actorRow,
+                    w = width or Config.TILE_SIZE, h = height or Config.TILE_SIZE,
+                }
+            end
+            local passage = mapRenderer.entrancePos or mapRenderer.exitPos
+            if passage and visible(passage.x, passage.y) then protect(passage.x, passage.y) end
+            for _, item in ipairs(game.world:query({"Position", "InventoryItem"})) do
+                local pos = item.components.Position
+                if visible(pos.x, pos.y) then protect(pos.x, pos.y) end
+            end
             
             -- Group by y: trees[y] and ents[y]
             local treesByY = {}
@@ -704,6 +702,10 @@ function love.draw()
             end
             for _, entity in ipairs(entities) do
                 local y = entity.logicY
+                if entity.isPlayer or visible(entity.logicX, y) then
+                    protect(entity.renderX, entity.renderY, entity.inkWidth or entity.drawWidth,
+                        entity.inkHeight or entity.drawHeight, y)
+                end
                 if not entsByY[y] then entsByY[y] = {}; allY[y] = true end
                 table.insert(entsByY[y], entity)
             end
@@ -722,49 +724,26 @@ function love.draw()
                         -- Skip trees in unexplored areas
                         local treeFogAlpha = fogOfWar and fogOfWar:getFogAlpha(tree.x, tree.y) or 0
                         if treeFogAlpha < 1.0 then
-                            -- Check if player is behind this tree
-                            local alpha = 1.0
-                            for _, entity in ipairs(entities) do
-                                if entity.isPlayer then
-                                    local treeScreenX = tree.drawX
-                                    local treeScreenY = tree.drawY
-                                    local playerWx, playerWy = Coordinates.tileToWorld(entity.renderX, entity.renderY)
-                                    local playerScreenX = playerWx + offsetX
-                                    local playerScreenY = playerWy + offsetY
-                                    
-                                    local tv
-                                    if tree.tileType == TILE_BUSH then
-                                        tv = mapRenderer.bushVariants[tree.variant] or mapRenderer.bushVariants[1]
-                                    else
-                                        tv = mapRenderer.treeVariants[tree.variant] or mapRenderer.treeVariants[1]
+                            local alpha = 1 - treeFogAlpha
+                            local right, bottom = tree.drawX + tree.w, tree.drawY + tree.h
+                            for _, box in ipairs(protected) do
+                                if (not box.row or box.row < y)
+                                    and box.x < right and box.x + box.w > tree.drawX
+                                    and box.y < bottom and box.y + box.h > tree.drawY then
+                                    -- Extra clearance for the face, not just a
+                                    -- clipped foot, a ground item or a hover.
+                                    if box.row and tree.drawY < box.y + box.h / 2
+                                        and tree.drawX < box.x + box.w * 0.75
+                                        and right > box.x + box.w * 0.25 then
+                                        alpha = math.min(alpha, 0.16)
+                                        break
                                     end
-                                    if playerScreenX + Config.TILE_SIZE > treeScreenX and
-                                       playerScreenX < treeScreenX + tv.regionW and
-                                       playerScreenY + Config.TILE_SIZE > treeScreenY and
-                                       playerScreenY < treeScreenY + tv.regionH then
-                                            if entity.logicY < y then
-                                                alpha = 0.3
-                                                break
-                                            end
-                                    end
+                                    alpha = math.min(alpha, 0.3)
                                 end
                             end
-                            
-                            -- Mouse hover transparency (check entire tree draw area)
-                            local tvh
-                            if tree.tileType == TILE_BUSH then
-                                tvh = mapRenderer.bushVariants[tree.variant] or mapRenderer.bushVariants[1]
-                            else
-                                tvh = mapRenderer.treeVariants[tree.variant] or mapRenderer.treeVariants[1]
-                            end
-                            if mx >= tree.drawX and mx <= tree.drawX + tvh.regionW and
-                               my >= tree.drawY and my <= tree.drawY + tvh.regionH then
-                                alpha = 0.3
-                            end
-
-                            -- Apply fog dimming for explored but not visible
-                            if treeFogAlpha > 0 then
-                                alpha = math.min(alpha, 1 - treeFogAlpha)
+                            if not pointerBlocked and mx >= tree.drawX and mx < right
+                                and my >= tree.drawY and my < bottom then
+                                alpha = math.min(alpha, 0.3)
                             end
                             
                             mapRenderer:drawSingleTree(tree, alpha)
@@ -782,13 +761,11 @@ function love.draw()
             end
         end
         
-        if renderSystem then
-            renderSystem:drawHealthBars(game.world, offsetX, offsetY, fogOfWar)
+        if renderSystem and not pointerBlocked then
             renderSystem:drawAimPreview(
                 offsetX, offsetY, cameraX, cameraY, worldScale, screenWidth, screenHeight
             )
         end
-        if game.combatFeedback then game.combatFeedback:drawWorld(offsetX, offsetY) end
         
         -- Pop transform and record the exact presented world transform for input.
         love.graphics.pop()
@@ -799,9 +776,25 @@ function love.draw()
         game.lastWorldHeight = screenHeight
         if game.inputSystem and game.inputSystem.setRenderedCamera then
             game.inputSystem:setRenderedCamera(
-                cameraX, cameraY, worldScale, screenWidth, screenHeight
+                cameraX, cameraY, worldScale, screenWidth, screenHeight, offsetX, offsetY
             )
         end
+
+        game.hoveredTile = nil
+        game.hoveredEntity = nil
+        if game.inputSystem and not pointerBlocked then
+            local hoveredTile, hoveredEntityId =
+                game.inputSystem:getHoveredTarget(mouseX, mouseY, fogOfWar)
+            game.hoveredTile = hoveredTile
+            if hoveredEntityId ~= nil then game.hoveredEntity = {id = hoveredEntityId} end
+        end
+
+        local function project(worldX, worldY)
+            return Coordinates.projectWorldPoint(
+                worldX, worldY, offsetX, offsetY, worldScale
+            )
+        end
+        if isGameplayAllowed() then game.combatFeedback:drawScreen(project, visible) end
 
         -- Draw UI
         game:drawUI()
@@ -887,12 +880,8 @@ function love.keypressed(key, scancode, isrepeat)
         return
     end
     if game.inputSystem then
-        local slot = tonumber(key)
-        if slot then
-            local abilityId = game.inputSystem:getHotbarAbility(slot)
-            if abilityId then game.selectedAbility = abilityId end
-        end
         game.inputSystem:handleKey(key, scancode, isrepeat)
+        game.selectedAbility = game.inputSystem:getPendingAbility()
     end
 end
 
@@ -911,15 +900,16 @@ function love.wheelmoved(x, y)
 end
 
 function love.mousepressed(x, y, button)
+    if not isGameplayAllowed() then return end
     if game.characterModal and game.characterModal:isOpen() then
         game.characterModal:handleMouse(x, y, button, game, game.progression)
         return
     end
-    if not isGameplayAllowed() then return end
     if game.inventoryVisible then
         InventoryUI:handleMouse(x, y, button, game.world)
         return
     end
+    if isWorldPointerBlocked(x, y) then return end
     if game.inputSystem then
         if button == 1 then
             if game.inputSystem:isInAimMode() then
@@ -930,6 +920,7 @@ function love.mousepressed(x, y, button)
         elseif button == 2 and game.inputSystem:isInAimMode() then
             game.inputSystem:cancelAim()
         end
+        game.selectedAbility = game.inputSystem:getPendingAbility()
     end
 end
 
@@ -1051,9 +1042,11 @@ function initGameWorld(runId)
 
     -- Each run owns fresh system tables. These modules contain per-world state
     -- and event listeners, so adding their singleton tables would leak across R.
+    -- At equal priority, resolve buffered movement before sampling the visible
+    -- field. Otherwise the first frame of a step paints the previous outer row.
     for _, definition in ipairs({
-        MapRenderer, FogOfWar, TurnSystem, InventorySystemModule, TweenSystem,
-        MovementSystem, CombatSystem, WeaponSystem, InputSystem, AISystem, RenderSystem,
+        MapRenderer, TurnSystem, InventorySystemModule, TweenSystem,
+        MovementSystem, CombatSystem, WeaponSystem, InputSystem, FogOfWar, AISystem, RenderSystem,
     }) do
         game.world:addSystem(createSystemInstance(definition))
     end
@@ -1107,3 +1100,5 @@ function initGameWorld(runId)
         })
     end
 end
+
+return game

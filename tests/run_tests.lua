@@ -16,6 +16,8 @@ local modules = {
     "tests.test_viewport_ui",
     "tests.test_inventory_view",
     "tests.test_hud_art",
+    "tests.test_layout_2k",
+    "tests.test_icon_registry",
 }
 
 local registered = {}

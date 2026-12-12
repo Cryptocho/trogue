@@ -103,56 +103,97 @@ return function(register)
         assert(feedback:getLog()[2].text == "撞墙受到 5 点伤害")
     end)
 
-    register("combat feedback snapshots world positions before despawn", function()
+    register("a real expiration emits a single end record and never shows a negative passive duration", function()
+        local _, bus, feedback, player = createFixture()
+        local event = {entity = player, buffId = "shield", reason = "expired"}
+        bus:emit("BuffRemoved", event)
+        bus:emit("BuffExpired", event)
+        assert(#feedback:getLog() == 1 and #feedback.labels == 1)
+        bus:emit("BuffAdded", {entity = player, buffId = "gs_brutal_training_buff", duration = -1, permanent = true})
+        assert(feedback:getLog()[2].text == "获得残酷训练（常驻）")
+    end)
+
+    register("adjacent floating CJK labels avoid each other, the actor and any duplicate boss bar", function()
         local world, bus, feedback, player, enemy = createFixture()
-        bus:emit("DamageDealt", {
-            source = player,
-            target = enemy,
-            actualDamage = 9,
-            isDot = false,
-        })
+        local skin = require("src.ui.skin")
+        local actors = {enemy, world:spawn({Actor = {isBoss = true}, Position = {x = 4, y = 3}})}
+        for _, id in ipairs(actors) do
+            world:setComponent(id, "Stats", {current = {hp = 8}, max = {hp = 15}})
+            world:setComponent(id, "Renderable", {inkHeight = 16, inkWidth = 12})
+        end
+        bus:emit("DamageDealt", {source = player, target = actors[1], actualDamage = 24, wasCrit = true})
+        bus:emit("DamageDealt", {source = player, target = actors[2], actualDamage = 11, wasBlocked = true})
+        local oldLove, bars = rawget(_G, "love"), 0
+        _G.love = {graphics = {
+            push = function() end, pop = function() end, setColor = function() end,
+            setFont = function() end, draw = function() end, print = function() end,
+            rectangle = function(_, _, _, w, h) if w == 68 and h == 10 then bars = bars + 1 end end,
+            newFont = function(_, size)
+                return {getWidth = function() return 114 end, getHeight = function() return size end}
+            end,
+        }}
+        skin.resetCachesForTests()
+        local ok, err = pcall(feedback.drawScreen, feedback,
+            function(x, y) return 1000 + x * 5, 500 + y * 5 end, function() return true end)
+        _G.love = oldLove
+        skin.resetCachesForTests()
+        assert(ok, err)
+        local a, b = feedback.labels[1], feedback.labels[2]
+        assert(a.drawn and b.drawn and a.drawY < 660 and b.drawY < 660)
+        assert(math.abs(a.drawX - b.drawX) >= 114 or math.abs(a.drawY - b.drawY) >= 34)
+        assert(bars == 1, "hurt boss has no second world health bar")
+    end)
+
+    register("floating labels draw in screen space at a native font size", function()
+        local world, bus, feedback, player, enemy = createFixture()
+        bus:emit("DamageDealt", {source = player, target = enemy, actualDamage = 9, isDot = false})
         bus:emit("EntityDied", {entity = enemy, killer = player})
-        assert(feedback.labels[2].text == "击杀")
         world:removeComponent(enemy, "Position")
         world:despawn(enemy, "death")
 
-        local calls = {}
+        local calls, sizes = {}, {}
         local oldLove = rawget(_G, "love")
         local graphics = {
             push = function() end,
             pop = function() end,
             setColor = function() end,
             setFont = function() end,
+            ellipse = function() end,
+            rectangle = function() end,
+            draw = function() end,
             newFont = function(_, size)
-                return {getWidth = function(_, text) return #text * size / 2 end}
+                sizes[#sizes + 1] = size
+                return {getWidth = function(_, text) return #text * size / 2 end,
+                    getHeight = function() return size end}
             end,
+            newImage = function() error("the screen pass must not load images for text") end,
             print = function(text, x, y) calls[#calls + 1] = {text = text, x = x, y = y} end,
         }
         _G.love = {graphics = graphics}
+        local project = function(worldX, worldY) return 1280 + worldX * 5, 720 + worldY * 5 end
+        local visible = function() return true end
+        feedback:drawScreen(project, visible)
+        -- the legacy world-space entry point must stay a no-op
+        local before = #calls
         feedback:drawWorld(5, 7)
+        assert(#calls == before, "drawWorld must not draw anything")
         _G.love = oldLove
 
         local damageDraw
         for _, call in ipairs(calls) do
-            if call.text == "-9" and call.y == 31 then damageDraw = call; break end
+            if call.text == "-9" then damageDraw = call; break end
         end
-        assert(damageDraw ~= nil, "captured floating label must still draw after target despawns")
-        assert(damageDraw.y == 31, "expected captured tile y plus offset and baseline")
+        assert(damageDraw ~= nil, "captured floating label must still draw after the target despawns")
+        assert(damageDraw.x > 1000, "label must be positioned in screen pixels")
+        -- tile (3,3) projects to y = 720 + (3-1)*16*5 = 880; the label sits above it
+        assert(damageDraw.y < 880, "label must sit above the actor's tile")
+        for _, size in ipairs(sizes) do
+            assert(size >= 20, "floating text must use a native font size, got " .. tostring(size))
+        end
 
         feedback:update(0.45)
         assert(#feedback.labels == 2)
-        assert(feedback.labels[1].elapsed == 0.45)
-        assert(CombatFeedback.LABEL_DRIFT == 18)
-        calls = {}
-        _G.love = {graphics = graphics}
-        feedback:drawWorld(5, 7)
-        _G.love = oldLove
-        local driftedDraw
-        for _, call in ipairs(calls) do
-            if call.text == "-9" and call.y == 22 then driftedDraw = call; break end
-        end
-        assert(driftedDraw ~= nil, "label rises 18 world pixels during its 0.9 second lifetime")
-        feedback:update(0.45)
+        feedback:update(0.6)
         assert(#feedback.labels == 0)
     end)
 
@@ -178,7 +219,7 @@ return function(register)
         assert(containsText(logs, "等级提升至 Lv.2"))
         assert(containsText(logs, "拾取：绷带"))
         assert(containsText(logs, "远处传来狼嚎，似乎在东北方……"))
-        assert(containsText(logs, "发现首领：狂怒蓝狼（The Mad Blue Wolf）"))
+        assert(containsText(logs, "发现首领：狂怒蓝狼"))
         assert(containsText(logs, "狂怒蓝狼已被击败！"))
 
         local hintCount = 0
@@ -212,6 +253,7 @@ return function(register)
             gs_brutal_training_buff = "残酷训练",
         }
         for id, name in pairs(announced) do
+            feedback:update(CombatFeedback.LABEL_DURATION + 0.1)
             local labelCount = #feedback.labels
             local logCount = #feedback:getLog()
             bus:emit("BuffAdded", {entity = enemy, buffId = id, duration = 3})
@@ -240,5 +282,64 @@ return function(register)
         local unknown = feedback:getLog()[#feedback:getLog()]
         assert(unknown.text == "获得状态（2回合）", "unknown status stays generic: " .. unknown.text)
         assert(unknown.text:find("future_unknown_buff", 1, true) == nil)
+    end)
+
+    register("status bursts do not displace the last hit on a neighbouring actor", function()
+        local _, bus, feedback, player, enemy = createFixture()
+        bus:emit("DamageDealt", {source = player, target = enemy, actualDamage = 12})
+        for _ = 1, 12 do
+            bus:emit("BuffAdded", {entity = player, buffId = "bleeding", duration = 3})
+        end
+        assert(#feedback.labels == CombatFeedback.LABEL_MAX_LANES)
+        assert(feedback.labels[1].text == "-12" and feedback.labels[1].entity == enemy)
+    end)
+
+    register("floating labels stack in deterministic lanes and release them", function()
+        local _, bus, feedback, player, enemy = createFixture()
+        bus:emit("BuffAdded", {entity = enemy, buffId = "bleeding", duration = 3})
+        bus:emit("BuffAdded", {entity = enemy, buffId = "stunned", duration = 2})
+        bus:emit("BuffAdded", {entity = enemy, buffId = "confused", duration = 1})
+        assert(#feedback.labels == 3, "three labels are alive on one actor")
+        assert(feedback.labels[1].lane == 0 and feedback.labels[2].lane == 1
+            and feedback.labels[3].lane == 2, "labels take the lowest free lanes")
+
+        local offsets = {}
+        for index, label in ipairs(feedback.labels) do
+            offsets[index] = CombatFeedback.labelOffsetY(label)
+        end
+        for index = 2, #offsets do
+            assert(offsets[index - 1] - offsets[index] >= CombatFeedback.LABEL_FONT_SIZE,
+                "adjacent lanes stay at least one font height apart")
+        end
+
+        -- A drifting lane 0 label never crosses the lane above it.
+        feedback.labels[1].elapsed = feedback.labels[1].duration - 0.01
+        local drifted = CombatFeedback.labelOffsetY(feedback.labels[1])
+        local fresh = CombatFeedback.labelOffsetY(feedback.labels[2])
+        assert(drifted - fresh >= CombatFeedback.LABEL_FONT_SIZE,
+            "a drifting lower lane never reaches the lane above it")
+
+        -- An adjacent actor shares the lane pool, so its text cannot collide.
+        bus:emit("BuffAdded", {entity = player, buffId = "shield", duration = 4})
+        local neighbour = feedback.labels[#feedback.labels]
+        assert(neighbour.lane == 3, "an adjacent actor takes the next free lane")
+
+        -- Expiry releases lanes for reuse.
+        feedback:update(CombatFeedback.LABEL_DURATION + 0.1)
+        assert(#feedback.labels == 0, "labels expire after their bounded lifetime")
+        bus:emit("BuffAdded", {entity = enemy, buffId = "bleeding", duration = 3})
+        assert(feedback.labels[1].lane == 0, "a released lane is reused")
+
+        -- A burst stays bounded and retires the oldest entry.
+        for _ = 1, 12 do
+            bus:emit("BuffAdded", {entity = enemy, buffId = "bleeding", duration = 3})
+        end
+        assert(#feedback.labels <= CombatFeedback.LABEL_MAX_LANES,
+            "the label stack stays bounded")
+        local lanes = {}
+        for _, label in ipairs(feedback.labels) do
+            assert(lanes[label.lane] == nil, "no two live labels share a lane")
+            lanes[label.lane] = true
+        end
     end)
 end

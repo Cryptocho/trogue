@@ -1,62 +1,71 @@
+-- Trogue M4 skin: thin slate panels, complete slot wells, soft text plates.
+--
+-- Material language ("ink and slate"): one UI art pixel = 2 screen pixels.
+-- A panel edge is exactly 4 art pixels (8 screen px) and is drawn as a full
+-- nine-slice, so no edge can ever open a gap. Corners are mitred, not decorated:
+-- no rivets or studs. Engraving and texture are separate, unscaled assets.
 local Skin = {}
 
--- Insets match the generated PixelLab element metadata; keep this module independent
--- from any particular HUD or inventory layout.
--- Insets are the real frame regions measured from each PNG: the corner patch
--- must contain the whole corner cap and the centre patch must be pure
--- interior, otherwise tiling the centre patch repeats rail and brass pixels
--- as fake posts and sub-frames. Every frame PNG is cropped to its opaque
--- frame region, because the generated art carried a detached strip above a
--- transparent gap (gear_frame, status_bar) and transparent margins that made
--- the visible frame float inside its rectangle.
-local ASSETS = {
-    main_frame = {
-        path = "assets/ui/main_frame.png",
-        left = 21, right = 20, top = 21, bottom = 22,
-    },
-    end_banner = {
-        path = "assets/ui/end_banner.png",
-        left = 19, right = 18, top = 19, bottom = 14,
-    },
-    status_bar = {
-        path = "assets/ui/status_bar.png",
-        left = 8, right = 8, top = 10, bottom = 7,
-    },
-    gear_frame = {
-        path = "assets/ui/gear_frame.png",
-        left = 15, right = 14, top = 14, bottom = 1,
-    },
-    character_frame = {
-        path = "assets/ui/character_frame.png",
-        left = 10, right = 10, top = 10, bottom = 10,
-    },
-    button_a = {
-        path = "assets/ui/button_a.png",
-        left = 9, right = 11, top = 12, bottom = 2,
-    },
-    button_b = {
-        path = "assets/ui/button_b.png",
-        left = 12, right = 11, top = 14, bottom = 3,
-    },
-    button_c = {
-        path = "assets/ui/button_c.png",
-        left = 11, right = 11, top = 12, bottom = 2,
-    },
-    button_d = {
-        path = "assets/ui/button_d.png",
-        left = 11, right = 11, top = 12, bottom = 2,
-    },
+Skin.UI_ART = 2
+
+Skin.PAL = {
+    void = {10, 12, 17},
+    voidHi = {15, 18, 25},
+    outline = {8, 9, 11},
+    brass = {122, 101, 65},
+    brassHi = {217, 181, 106},
+    focus = {232, 198, 106},
+    gap = {16, 20, 24},
+    bevel = {42, 49, 56},
+    body = {21, 26, 31},
+    title = {28, 34, 40},
+    rim = {57, 66, 75},
+    well = {14, 18, 22},
+    text = {230, 223, 207},
+    textDim = {154, 163, 168},
+    hp = {168, 50, 46},
+    hpBg = {42, 21, 22},
+    mp = {47, 110, 168},
+    mpBg = {19, 33, 44},
+    danger = {224, 86, 74},
+    good = {111, 191, 115},
+    info = {127, 178, 217},
+    plate = {12, 15, 19},
 }
 
+-- Hex palette above, normalized once for LÖVE 11's 0–1 colour API.
+for _, c in pairs(Skin.PAL) do
+    for i = 1, 3 do c[i] = c[i] / 255 end
+end
+
 local FONT_PATH = "assets/fonts/NotoSansCJKsc-Regular.otf"
+
+-- name -> {path, insets} ; insets are art pixels of the nine-slice rails
+local ASSETS = {
+    panel = {path = "assets/ui/panel_9slice.png", left = 4, right = 4, top = 4, bottom = 4},
+    plate = {path = "assets/ui/plate_soft.png", left = 8, right = 8, top = 8, bottom = 8},
+    cell = {path = "assets/ui/cell.png", left = 3, right = 3, top = 3, bottom = 3},
+    socket = {path = "assets/ui/socket.png"},
+    texSlate = {path = "assets/ui/tex_slate.png", tile = true},
+    texVoid = {path = "assets/ui/tex_void.png", tile = true},
+    victory = {path = "assets/ui/victory.png"},
+    gameover = {path = "assets/ui/gameover.png"},
+    engraving = {path = "assets/ui/engraving.png"},
+    boss = {path = "assets/ui/insignia_wolf.png"},
+    satchel = {path = "assets/ui/insignia_satchel.png"},
+    lock = {path = "assets/ui/lock.png"},
+    empty_main_hand = {path = "assets/ui/empty_main_hand.png"},
+    empty_off_hand = {path = "assets/ui/empty_off_hand.png"},
+    empty_armor = {path = "assets/ui/empty_armor.png"},
+    empty_helmet = {path = "assets/ui/empty_helmet.png"},
+}
+
 local imageCache = {}
 local fontCache = {}
 
 local function finite(value)
     return type(value) == "number"
-        and value == value
-        and value ~= math.huge
-        and value ~= -math.huge
+        and value == value and value ~= math.huge and value ~= -math.huge
 end
 
 local function graphicsApi()
@@ -67,599 +76,352 @@ local function graphicsApi()
     return runtimeLove.graphics
 end
 
-local function loadAsset(graphics, name, spec)
-    local cached = imageCache[name]
-    if cached == false then
-        return nil
-    elseif cached then
-        return cached
-    end
-
-    if type(graphics.newImage) ~= "function" or type(graphics.newQuad) ~= "function" then
-        imageCache[name] = false
-        return nil
-    end
-
-    local ok, image = pcall(graphics.newImage, spec.path)
-    if not ok or image == nil or type(image.getDimensions) ~= "function" then
-        imageCache[name] = false
-        return nil
-    end
-
-    local dimensionsOk, imageWidth, imageHeight = pcall(image.getDimensions, image)
-    if not dimensionsOk or not finite(imageWidth) or not finite(imageHeight)
-        or imageWidth <= 0 or imageHeight <= 0
-        or spec.left <= 0 or spec.right <= 0 or spec.top <= 0 or spec.bottom <= 0
-        or spec.left + spec.right >= imageWidth
-        or spec.top + spec.bottom >= imageHeight then
-        imageCache[name] = false
-        return nil
-    end
-
-    local sourceX = {0, spec.left, imageWidth - spec.right}
-    local sourceY = {0, spec.top, imageHeight - spec.bottom}
-    local sourceWidth = {spec.left, imageWidth - spec.left - spec.right, spec.right}
-    local sourceHeight = {spec.top, imageHeight - spec.top - spec.bottom, spec.bottom}
-    local quads = {}
-
-    for row = 1, 3 do
-        quads[row] = {}
-        for column = 1, 3 do
-            local quadOk, quad = pcall(
-                graphics.newQuad,
-                sourceX[column], sourceY[row],
-                sourceWidth[column], sourceHeight[row],
-                imageWidth, imageHeight
-            )
-            if not quadOk or quad == nil then
-                imageCache[name] = false
-                return nil
-            end
-            quads[row][column] = quad
-        end
-    end
-
-    if type(image.setFilter) == "function" then
-        pcall(image.setFilter, image, "nearest", "nearest")
-    end
-
-    cached = {
-        image = image,
-        quads = quads,
-        sourceX = sourceX,
-        sourceY = sourceY,
-        sourceWidth = sourceWidth,
-        sourceHeight = sourceHeight,
-        imageWidth = imageWidth,
-        imageHeight = imageHeight,
-        left = spec.left,
-        right = spec.right,
-        top = spec.top,
-        bottom = spec.bottom,
-    }
-    imageCache[name] = cached
-    return cached
-end
-
--- Inventory art is generated by src/assets/ui/inventory/generate_art.py. Two
--- profiles exist so the panel can pick an integer art pixel scale at every
--- window size: "l" is drawn at 1x, 2x or 3x, "s" only at 1x for windows too
--- small for the large profile. Width and height are the native art size and
--- are verified on load, so a wrong file falls back instead of distorting.
-local INVENTORY_ASSETS = {
-    s_edge = {path = "assets/ui/inventory/inv_s_edge.png", width = 6, height = 6},
-    s_corner = {path = "assets/ui/inventory/inv_s_corner.png", width = 6, height = 6},
-    s_fill = {path = "assets/ui/inventory/inv_s_fill.png", width = 8, height = 8},
-    s_cell = {path = "assets/ui/inventory/inv_s_cell.png", width = 20, height = 20},
-    s_socket = {path = "assets/ui/inventory/inv_s_socket.png", width = 24, height = 24},
-    l_edge = {path = "assets/ui/inventory/inv_l_edge.png", width = 8, height = 8},
-    l_corner = {path = "assets/ui/inventory/inv_l_corner.png", width = 8, height = 8},
-    l_fill = {path = "assets/ui/inventory/inv_l_fill.png", width = 8, height = 8},
-    l_cell = {path = "assets/ui/inventory/inv_l_cell.png", width = 30, height = 30},
-    l_socket = {path = "assets/ui/inventory/inv_l_socket.png", width = 32, height = 32},
-    ghost_main_hand = {path = "assets/ui/inventory/ghost_main_hand.png", width = 16, height = 16},
-    ghost_off_hand = {path = "assets/ui/inventory/ghost_off_hand.png", width = 16, height = 16},
-    ghost_armor = {path = "assets/ui/inventory/ghost_armor.png", width = 16, height = 16},
-    ghost_helmet = {path = "assets/ui/inventory/ghost_helmet.png", width = 16, height = 16},
-}
-
-local inventoryImageCache = {}
-
-local function loadInventoryImage(graphics, name)
-    local spec = INVENTORY_ASSETS[name]
+local function loadImage(graphics, name)
+    local spec = ASSETS[name]
     if not spec then return nil end
-    local cached = inventoryImageCache[name]
+    local cached = imageCache[name]
     if cached == false then return nil end
     if cached then return cached end
     if type(graphics.newImage) ~= "function" then
-        inventoryImageCache[name] = false
+        imageCache[name] = false
         return nil
     end
-
     local ok, image = pcall(graphics.newImage, spec.path)
-    if not ok or image == nil or type(image.getDimensions) ~= "function" then
-        inventoryImageCache[name] = false
-        return nil
-    end
-    local dimensionsOk, imageWidth, imageHeight = pcall(image.getDimensions, image)
-    local validSize = dimensionsOk and finite(imageWidth) and finite(imageHeight)
-        and imageWidth > 0 and imageHeight > 0
-        and imageWidth == spec.width and imageHeight == spec.height
-    if not validSize then
-        inventoryImageCache[name] = false
+    if not ok or image == nil then
+        imageCache[name] = false
         return nil
     end
     if type(image.setFilter) == "function" then
         pcall(image.setFilter, image, "nearest", "nearest")
     end
-    cached = {image = image, width = imageWidth, height = imageHeight}
-    inventoryImageCache[name] = cached
-    return cached
-end
-
-local function pushState(graphics)
-    local ok = pcall(graphics.push, "all")
-    if not ok then
-        ok = pcall(graphics.push)
+    if spec.tile and type(image.setWrap) == "function" then
+        pcall(image.setWrap, image, "repeat", "repeat")
     end
-    return ok
+    local entry = {image = image, spec = spec}
+    if spec.left then
+        local dimsOk, w, h = pcall(image.getDimensions, image)
+        if not dimsOk or not finite(w) or not finite(h) then
+            imageCache[name] = false
+            return nil
+        end
+        entry.width, entry.height = w, h
+        entry.quads = {}
+        local sx = {0, spec.left, w - spec.right}
+        local sy = {0, spec.top, h - spec.bottom}
+        local sw = {spec.left, w - spec.left - spec.right, spec.right}
+        local sh = {spec.top, h - spec.top - spec.bottom, spec.bottom}
+        for row = 1, 3 do
+            entry.quads[row] = {}
+            for column = 1, 3 do
+                local quadOk, quad = pcall(graphics.newQuad, sx[column], sy[row],
+                    sw[column], sh[row], w, h)
+                if not quadOk or quad == nil then
+                    imageCache[name] = false
+                    return nil
+                end
+                entry.quads[row][column] = quad
+            end
+        end
+    end
+    imageCache[name] = entry
+    return entry
 end
 
 local function withGraphicsState(graphics, callback)
-    if type(graphics.push) ~= "function" or type(graphics.pop) ~= "function" then
-        return false
-    end
-    if not pushState(graphics) then
-        return false
-    end
-
-    local drawOk = pcall(callback)
-    local restoreOk = pcall(graphics.pop)
-    return drawOk and restoreOk
+    graphics.push("all")
+    local ok, err = pcall(callback)
+    graphics.pop()
+    if not ok then error(err, 0) end
+    return true
 end
 
-local function drawLegacyPatch(graphics, asset, column, row, x, y, width, height, scale)
-    local sourceWidth = asset.sourceWidth[column]
-    local sourceHeight = asset.sourceHeight[row]
-    local tileWidth, tileHeight = sourceWidth * scale, sourceHeight * scale
-    if width <= 0 or height <= 0 or tileWidth <= 0 or tileHeight <= 0 then return end
-
-    if type(graphics.setScissor) == "function" then
-        graphics.setScissor(x, y, width, height)
-    end
-    local py = y
-    while py < y + height - 0.000001 do
-        local px = x
-        while px < x + width - 0.000001 do
-            local visibleWidth = math.min(tileWidth, x + width - px)
-            local visibleHeight = math.min(tileHeight, y + height - py)
-            local quad = asset.quads[row][column]
-            if visibleWidth < tileWidth - 0.000001
-                or visibleHeight < tileHeight - 0.000001 then
-                local quadOk, clippedQuad = pcall(
-                    graphics.newQuad,
-                    asset.sourceX[column], asset.sourceY[row],
-                    visibleWidth / scale, visibleHeight / scale,
-                    asset.imageWidth, asset.imageHeight
-                )
-                if quadOk and clippedQuad then quad = clippedQuad end
-            end
-            graphics.draw(asset.image, quad, px, py, 0, scale, scale)
-            px = px + tileWidth
-        end
-        py = py + tileHeight
-    end
+-- All of the middle rails are straight and constant along the repeat axis.
+-- Scale those flat spans only; corners keep the exact native 2x pixel grid.
+-- Avoid thousands of per-frame body quads and never replace a caller's clip.
+local function drawPatch(graphics, asset, column, row, x, y, width, height)
+    local s = asset.spec
+    local qw = column == 2 and asset.width - s.left - s.right or (column == 1 and s.left or s.right)
+    local qh = row == 2 and asset.height - s.top - s.bottom or (row == 1 and s.top or s.bottom)
+    graphics.draw(asset.image, asset.quads[row][column], x, y, 0, width / qw, height / qh)
 end
 
-local function drawNineSlice(graphics, asset, x, y, width, height, requestedScale)
-    local fitX = width / (asset.left + asset.right)
-    local fitY = height / (asset.top + asset.bottom)
-    local scale = math.min(requestedScale, fitX, fitY)
-    if scale <= 0 then return end
-
-    local left = asset.left * scale
-    local right = asset.right * scale
-    local top = asset.top * scale
-    local bottom = asset.bottom * scale
-    local destinationX = {x, x + left, x + width - right}
-    local destinationY = {y, y + top, y + height - bottom}
-    local destinationWidth = {left, width - left - right, right}
-    local destinationHeight = {top, height - top - bottom, bottom}
-
-    graphics.setColor(1, 1, 1, 1)
+local function drawNineSlice(graphics, asset, x, y, width, height, scale)
+    local spec = asset.spec
+    local left, right = spec.left * scale, spec.right * scale
+    local top, bottom = spec.top * scale, spec.bottom * scale
+    if width <= left + right or height <= top + bottom then return false end
+    local dx = {x, x + left, x + width - right}
+    local dy = {y, y + top, y + height - bottom}
+    local dw = {left, width - left - right, right}
+    local dh = {top, height - top - bottom, bottom}
     for row = 1, 3 do
         for column = 1, 3 do
-            drawLegacyPatch(
-                graphics, asset, column, row,
-                destinationX[column], destinationY[row],
-                destinationWidth[column], destinationHeight[row], scale
-            )
+            drawPatch(graphics, asset, column, row, dx[column], dy[row], dw[column], dh[row])
         end
     end
+    return true
 end
 
-local function setRepeatWrap(image)
-    if type(image.setWrap) ~= "function" then return false end
-    local ok = pcall(image.setWrap, image, "repeat", "repeat")
+-- ---------------------------------------------------------------- panels
+local PANEL_RAIL = 4 * Skin.UI_ART   -- 8 screen px
+
+function Skin.getPanelInterior(x, y, w, h)
+    if not finite(x) or not finite(y) or not finite(w) or not finite(h) then
+        return x, y, w, h
+    end
+    if w <= PANEL_RAIL * 2 or h <= PANEL_RAIL * 2 then return x, y, w, h end
+    return x + PANEL_RAIL, y + PANEL_RAIL, w - PANEL_RAIL * 2, h - PANEL_RAIL * 2
+end
+
+local function drawPanelFallback(graphics, x, y, w, h)
+    local pal = Skin.PAL
+    graphics.setColor(pal.outline[1], pal.outline[2], pal.outline[3], 1)
+    graphics.rectangle("fill", x, y, w, h)
+    graphics.setColor(pal.brass[1], pal.brass[2], pal.brass[3], 1)
+    graphics.rectangle("fill", x + 2, y + 2, w - 4, h - 4)
+    graphics.setColor(pal.gap[1], pal.gap[2], pal.gap[3], 1)
+    graphics.rectangle("fill", x + 4, y + 4, w - 8, h - 8)
+    graphics.setColor(pal.bevel[1], pal.bevel[2], pal.bevel[3], 1)
+    graphics.rectangle("fill", x + 6, y + 6, w - 12, h - 12)
+    graphics.setColor(pal.body[1], pal.body[2], pal.body[3], 1)
+    graphics.rectangle("fill", x + 8, y + 8, w - 16, h - 16)
+end
+
+function Skin.drawPanel(x, y, w, h)
+    if not finite(x) or not finite(y) or not finite(w) or not finite(h)
+        or w <= 0 or h <= 0 then
+        return false
+    end
+    local graphics = graphicsApi()
+    if not graphics then return false end
+    local ok = withGraphicsState(graphics, function()
+        local asset = loadImage(graphics, "panel")
+        graphics.setColor(1, 1, 1, 1)
+        if asset and drawNineSlice(graphics, asset, x, y, w, h, Skin.UI_ART) then
+            -- body texture, kept very quiet so the panel never reads as decorated
+            local ix, iy, iw, ih = Skin.getPanelInterior(x, y, w, h)
+            Skin.drawTexture("texSlate", ix, iy, iw, ih, 1)
+            return
+        end
+        drawPanelFallback(graphics, x, y, w, h)
+    end)
     return ok
 end
 
-local function drawRepeated(graphics, asset, x, y, width, height, scale)
-    if width <= 0 or height <= 0 or scale <= 0
-        or type(graphics.newQuad) ~= "function" or not setRepeatWrap(asset.image) then
-        return false
-    end
-    local quadWidth, quadHeight = width / scale, height / scale
-    local quadOk, quad = pcall(
-        graphics.newQuad, 0, 0, quadWidth, quadHeight,
-        asset.width, asset.height
-    )
-    if not quadOk or not quad then return false end
-    graphics.setColor(1, 1, 1, 1)
-    graphics.draw(asset.image, quad, x, y, 0, scale, scale)
-    return true
-end
-
-local function drawEdge(graphics, edge, x, y, width, height, scale, rotation)
-    if width <= 0 or height <= 0 or scale <= 0
-        or type(graphics.newQuad) ~= "function" or not setRepeatWrap(edge.image) then
-        return false
-    end
-    local quadWidth, quadHeight
-    if rotation == 0 or rotation == math.pi then
-        quadWidth, quadHeight = width / scale, height / scale
-    else
-        quadWidth, quadHeight = height / scale, width / scale
-    end
-    local quadOk, quad = pcall(
-        graphics.newQuad, 0, 0, quadWidth, quadHeight,
-        edge.width, edge.height
-    )
-    if not quadOk or not quad then return false end
-    if type(graphics.setScissor) == "function" then
-        graphics.setScissor(x, y, width, height)
-    end
-    graphics.setColor(1, 1, 1, 1)
-    if rotation == 0 then
-        graphics.draw(edge.image, quad, x, y, 0, scale, scale)
-    else
-        graphics.draw(
-            edge.image, quad, x + width / 2, y + height / 2,
-            rotation, scale, scale, quadWidth / 2, quadHeight / 2
-        )
-    end
-    return true
-end
-
-local function drawImageFit(graphics, asset, x, y, width, height, alpha)
-    if not asset or width <= 0 or height <= 0 then return false end
-    local scale = math.min(width / asset.width, height / asset.height)
-    if scale <= 0 then return false end
-    local drawWidth, drawHeight = asset.width * scale, asset.height * scale
-    graphics.setColor(1, 1, 1, alpha or 1)
-    graphics.draw(
-        asset.image,
-        x + (width - drawWidth) / 2,
-        y + (height - drawHeight) / 2,
-        0, scale, scale
-    )
-    return true
-end
-
-local function drawFallback(graphics, x, y, width, height)
-    if type(graphics.rectangle) ~= "function" or type(graphics.setColor) ~= "function" then
-        return false
-    end
-    return withGraphicsState(graphics, function()
-        graphics.setColor(0.055, 0.06, 0.055, 0.76)
-        graphics.rectangle("fill", x, y, width, height)
-        if width >= 2 and height >= 2 then
-            graphics.setColor(0.43, 0.40, 0.33, 0.82)
-            graphics.rectangle("line", x + 0.5, y + 0.5, width - 1, height - 1)
-        end
-    end)
-end
-
--- Art scale actually used for a frame: whole numbers above 1x so a fractional
--- Viewport.uiScale cannot give every ornament uneven pixel widths.
-function Skin.frameArtScale(scale)
-    scale = finite(scale) and scale > 0 and scale or 1
-    if scale >= 1 then
-        return math.floor(scale + 0.5)
-    end
-    return scale
-end
-
--- Art-pixel insets of a frame asset, or nil when the name is unknown.
-function Skin.getFrameInsets(name)
-    local spec = type(name) == "string" and ASSETS[name] or nil
-    if not spec then return nil end
-    return {left = spec.left, right = spec.right, top = spec.top, bottom = spec.bottom}
-end
-
--- Screen-space interior of a frame drawn at the given caller scale. Callers
--- must align their fills and text with this, not with the caller's own scale,
--- because the art scale is snapped.
-function Skin.getFrameInterior(name, x, y, width, height, scale)
-    local spec = Skin.getFrameInsets(name)
-    if not spec then return x, y, width, height end
-    local artScale = Skin.frameArtScale(scale)
-    local left, right = spec.left * artScale, spec.right * artScale
-    local top, bottom = spec.top * artScale, spec.bottom * artScale
-    if width <= left + right or height <= top + bottom then
-        return x, y, width, height
-    end
-    return x + left, y + top, width - left - right, height - top - bottom
-end
-
--- PixelLab's original frames remain available to every existing callsite. The
--- previous nine-slice stretched each edge and center patch by independent
--- destination/source ratios and ignored caller scale, which enlarged and
--- distorted their metal ornaments at QHD. Keep art at one uniform pixel scale
--- and repeat patches instead; the last tile is cropped to the rectangle.
---
--- The caller's rectangle is untouched, but the art scale is snapped to a whole
--- number whenever the caller asks for at least 1x. Viewport.uiScale is
--- fractional on real window sizes (2.55 on a 2176x1224 startup window), and a
--- fractional nearest-neighbour scale gives every ornament uneven pixel widths.
-function Skin.drawFrame(name, x, y, width, height, scale)
-    if not finite(x) or not finite(y) or not finite(width) or not finite(height)
-        or width <= 0 or height <= 0 then
-        return false
-    end
-
-    local graphics = graphicsApi()
-    if not graphics then return false end
-    scale = Skin.frameArtScale(scale)
-
-    local spec = type(name) == "string" and ASSETS[name] or nil
-    if spec and type(graphics.setColor) == "function" and type(graphics.draw) == "function" then
-        local loadOk, asset = pcall(loadAsset, graphics, name, spec)
-        if loadOk and asset then
-            local drawOk = withGraphicsState(graphics, function()
-                drawNineSlice(graphics, asset, x, y, width, height, scale)
-            end)
-            if drawOk then return true end
+-- ---------------------------------------------------------------- wells
+local function drawWell(graphics, name, x, y, size)
+    local asset = loadImage(graphics, name)
+    if asset then
+        local dimsOk, w, h = pcall(asset.image.getDimensions, asset.image)
+        if dimsOk and finite(w) and finite(h) and w > 0 and h > 0 and size == w * Skin.UI_ART then
+            local scale = size / w
+            graphics.setColor(1, 1, 1, 1)
+            graphics.draw(asset.image, x, y, 0, scale, scale)
+            return true
         end
     end
-
-    drawFallback(graphics, x, y, width, height)
+    local pal = Skin.PAL
+    local step = 2
+    graphics.setColor(pal.outline[1], pal.outline[2], pal.outline[3], 1)
+    graphics.rectangle("fill", x, y, size, size)
+    graphics.setColor(pal.rim[1], pal.rim[2], pal.rim[3], 1)
+    graphics.rectangle("fill", x + step, y + step, size - step * 2, size - step * 2)
+    graphics.setColor(pal.well[1], pal.well[2], pal.well[3], 1)
+    graphics.rectangle("fill", x + step * 2, y + step * 2, size - step * 4, size - step * 4)
     return false
 end
 
-local function drawInventoryFallback(graphics, x, y, width, height, inset)
-    graphics.setColor(0.035, 0.043, 0.044, 0.94)
-    graphics.rectangle("fill", x, y, width, height)
-    inset = finite(inset) and inset > 0 and math.min(inset, width / 2, height / 2) or 0
-    if inset > 0 then
-        graphics.setColor(0.224, 0.227, 0.208, 1)
-        graphics.rectangle("fill", x, y, width, inset)
-        graphics.rectangle("fill", x, y + height - inset, width, inset)
-        graphics.rectangle("fill", x, y + inset, inset, math.max(0, height - inset * 2))
-        graphics.rectangle("fill", x + width - inset, y + inset,
-            inset, math.max(0, height - inset * 2))
-        graphics.setColor(0.333, 0.337, 0.290, 1)
-        graphics.rectangle("fill", x + inset, y + inset,
-            math.max(0, width - inset * 2), math.max(1, math.floor(inset / 3)))
-    end
-    if width >= 2 and height >= 2 then
-        graphics.setColor(0.36, 0.35, 0.30, 0.88)
-        graphics.rectangle("line", x + 0.5, y + 0.5, width - 1, height - 1)
-    end
+function Skin.drawCell(x, y, width, height)
+    height = height or width
+    if not finite(x) or not finite(y) or not finite(width) or not finite(height)
+        or width <= 0 or height <= 0 then return false end
+    local graphics = graphicsApi()
+    if not graphics then return false end
+    return withGraphicsState(graphics, function()
+        if width == 72 and height == 72 then
+            drawWell(graphics, "cell", x, y, width)
+            return
+        end
+        local cell = loadImage(graphics, "cell")
+        graphics.setColor(1, 1, 1, 1)
+        if cell and drawNineSlice(graphics, cell, x, y, width, height, Skin.UI_ART) then return end
+        drawPanelFallback(graphics, x, y, width, height)
+    end)
 end
 
-local function drawCorner(graphics, asset, x, y, scale, rotation)
+function Skin.drawSocket(x, y, size)
+    if not finite(x) or not finite(y) or not finite(size) or size <= 0 then return false end
+    local graphics = graphicsApi()
+    if not graphics then return false end
+    return withGraphicsState(graphics, function() drawWell(graphics, "socket", x, y, size) end)
+end
+
+-- ---------------------------------------------------------------- plates
+function Skin.drawSoftPlate(x, y, w, h, alpha)
+    if not finite(x) or not finite(y) or not finite(w) or not finite(h)
+        or w <= 0 or h <= 0 then
+        return false
+    end
+    alpha = finite(alpha) and math.max(0, math.min(1, alpha)) or 1
+    local graphics = graphicsApi()
+    if not graphics then return false end
+    return withGraphicsState(graphics, function()
+        local asset = loadImage(graphics, "plate")
+        if asset then
+            graphics.setColor(1, 1, 1, alpha)
+            if drawNineSlice(graphics, asset, x, y, w, h, Skin.UI_ART) then return end
+        end
+        local pal = Skin.PAL
+        graphics.setColor(pal.plate[1], pal.plate[2], pal.plate[3], 0.72 * alpha)
+        graphics.rectangle("fill", x, y, w, h)
+    end)
+end
+
+-- ---------------------------------------------------------------- textures
+function Skin.drawTexture(name, x, y, w, h, alpha)
+    if not finite(x) or not finite(y) or not finite(w) or not finite(h)
+        or w <= 0 or h <= 0 then
+        return false
+    end
+    local graphics = graphicsApi()
+    if not graphics then return false end
+    local asset = loadImage(graphics, name)
     if not asset then return false end
-    local size = asset.width * scale
+    local dimsOk, iw, ih = pcall(asset.image.getDimensions, asset.image)
+    if not dimsOk or not finite(iw) or not finite(ih) or iw <= 0 or ih <= 0 then return false end
+    return withGraphicsState(graphics, function()
+        local quadOk, quad = pcall(graphics.newQuad, 0, 0, w / Skin.UI_ART, h / Skin.UI_ART, iw, ih)
+        if not quadOk or quad == nil then return end
+        graphics.setColor(1, 1, 1, finite(alpha) and alpha or 1)
+        graphics.draw(asset.image, quad, x, y, 0, Skin.UI_ART, Skin.UI_ART)
+    end)
+end
+
+-- Fixed-size illustrations. Never scale an engraving to fit another panel.
+function Skin.drawArt(name, x, y)
+    local graphics = graphicsApi()
+    if not graphics then return false end
+    local asset = loadImage(graphics, name)
+    if not asset then return false end
     graphics.setColor(1, 1, 1, 1)
-    graphics.draw(
-        asset.image, x + size / 2, y + size / 2, rotation,
-        scale, scale, asset.width / 2, asset.height / 2
-    )
+    graphics.draw(asset.image, x, y, 0, Skin.UI_ART, Skin.UI_ART)
     return true
 end
 
-local function drawRing(graphics, x, y, size, thickness)
-    graphics.rectangle("fill", x, y, size, thickness)
-    graphics.rectangle("fill", x, y + size - thickness, size, thickness)
-    graphics.rectangle("fill", x, y + thickness, thickness, math.max(0, size - thickness * 2))
-    graphics.rectangle("fill", x + size - thickness, y + thickness,
-        thickness, math.max(0, size - thickness * 2))
-end
-
--- Inventory panel skin. `scale` is the integer art pixel scale and `rail` is
--- the profile's rail thickness in art pixels, so the frame keeps the same
--- geometry whether or not the PNGs loaded. Corners are anchored to the four
--- rectangle corners and the rails repeat between them; nothing is stretched.
-function Skin.drawInventoryFrame(x, y, width, height, scale, profile, rail)
-    if not finite(x) or not finite(y) or not finite(width) or not finite(height)
-        or width <= 0 or height <= 0 then
-        return false
-    end
+function Skin.icon(filename, x, y, scale, alpha)
     local graphics = graphicsApi()
-    if not graphics or type(graphics.draw) ~= "function"
-        or type(graphics.rectangle) ~= "function" then
-        return false
-    end
-    scale = finite(scale) and scale > 0 and scale or 1
-    profile = profile == "s" and "s" or "l"
-    rail = finite(rail) and rail > 0 and rail or 8
-    local inset = rail * scale
-    if width <= inset * 2 or height <= inset * 2 then return false end
-    local innerWidth = width - inset * 2
-    local innerHeight = height - inset * 2
-
-    local ok = withGraphicsState(graphics, function()
-        local fill = loadInventoryImage(graphics, profile .. "_fill")
-        local edge = loadInventoryImage(graphics, profile .. "_edge")
-        local corner = loadInventoryImage(graphics, profile .. "_corner")
-
-        if not fill or not edge or not corner then
-            drawInventoryFallback(graphics, x, y, width, height, inset)
-        end
-        if fill then
-            drawRepeated(graphics, fill, x + inset, y + inset, innerWidth, innerHeight, scale)
-        end
-        if edge then
-            drawEdge(graphics, edge, x + inset, y, innerWidth, inset, scale, 0)
-            drawEdge(graphics, edge, x + inset, y + height - inset,
-                innerWidth, inset, scale, math.pi)
-            drawEdge(graphics, edge, x, y + inset, inset, innerHeight, scale, -math.pi / 2)
-            drawEdge(graphics, edge, x + width - inset, y + inset,
-                inset, innerHeight, scale, math.pi / 2)
-        end
-        if corner then
-            drawCorner(graphics, corner, x, y, scale, 0)
-            drawCorner(graphics, corner, x + width - inset, y, scale, math.pi / 2)
-            drawCorner(graphics, corner, x + width - inset, y + height - inset,
-                scale, math.pi)
-            drawCorner(graphics, corner, x, y + height - inset, scale, 3 * math.pi / 2)
-        end
-    end)
-    return ok
-end
-
--- One bag cell. `size` is already in screen pixels, so the art is drawn at the
--- caller's integer art scale.
-function Skin.drawInventoryCell(x, y, size, profile)
-    local graphics = graphicsApi()
-    if not graphics or not finite(size) or size <= 0 then return false end
-    profile = profile == "s" and "s" or "l"
-    local ok = withGraphicsState(graphics, function()
-        local cell = loadInventoryImage(graphics, profile .. "_cell")
-        if not drawImageFit(graphics, cell, x, y, size, size) then
-            local edge = math.max(1, math.floor(size / 15))
-            graphics.setColor(0.118, 0.122, 0.102, 1)
-            graphics.rectangle("fill", x, y, size, size)
-            graphics.setColor(0.467, 0.471, 0.427, 1)
-            graphics.rectangle("fill", x, y, size, edge)
-            graphics.setColor(0.333, 0.337, 0.290, 1)
-            graphics.rectangle("fill", x, y + edge, edge, size - edge * 2)
-            graphics.setColor(0.224, 0.227, 0.208, 1)
-            graphics.rectangle("fill", x, y + size - edge, size, edge)
-        end
-    end)
-    return ok
-end
-
--- One equipment socket: heavier stone border, brass rivets, recessed well.
-function Skin.drawGearSocket(x, y, size, profile)
-    local graphics = graphicsApi()
-    if not graphics or not finite(size) or size <= 0 then return false end
-    profile = profile == "s" and "s" or "l"
-    local ok = withGraphicsState(graphics, function()
-        local socket = loadInventoryImage(graphics, profile .. "_socket")
-        if not drawImageFit(graphics, socket, x, y, size, size) then
-            local edge = math.max(2, math.floor(size / 10))
-            graphics.setColor(0.137, 0.141, 0.118, 1)
-            graphics.rectangle("fill", x, y, size, size)
-            graphics.setColor(0.467, 0.471, 0.427, 1)
-            graphics.rectangle("fill", x, y, size, edge)
-            graphics.setColor(0.224, 0.227, 0.208, 1)
-            graphics.rectangle("fill", x, y + size - edge, size, edge)
-            graphics.setColor(0.573, 0.525, 0.255, 1)
-            graphics.rectangle("fill", x + edge, y + edge, edge, edge)
-            graphics.rectangle("fill", x + size - edge * 2, y + edge, edge, edge)
-            graphics.rectangle("fill", x + edge, y + size - edge * 2, edge, edge)
-            graphics.rectangle("fill", x + size - edge * 2, y + size - edge * 2, edge, edge)
-        end
-    end)
-    return ok
-end
-
--- Ghost placeholder shown inside an empty socket.
-function Skin.drawSlotGhost(slot, x, y, size)
-    local graphics = graphicsApi()
-    if not graphics or type(slot) ~= "string" then return false end
-    if not finite(size) or size <= 0 then return false end
-    local asset = loadInventoryImage(graphics, "ghost_" .. slot)
+    if not graphics or not filename then return false end
+    local key = "icon:" .. filename
+    ASSETS[key] = ASSETS[key] or {path = "assets/icons/" .. filename}
+    local asset = loadImage(graphics, key)
     if not asset then return false end
+    graphics.setColor(1, 1, 1, alpha or 1)
+    graphics.draw(asset.image, math.floor(x), math.floor(y), 0, scale or 2, scale or 2)
+    return true
+end
+
+-- The line box is one em high. Noto CJK's ascent/descent includes leading;
+-- centre that leading about the line and snap both axes to screen pixels.
+function Skin.text(graphics, value, x, y, width, size, color, align, shadow)
+    local f = Skin.getFont(size)
+    if not f then return end
+    graphics.setFont(f)
+    value = tostring(value)
+    if align == "center" then x = x + (width - f:getWidth(value)) / 2
+    elseif align == "right" then x = x + width - f:getWidth(value) end
+    -- Noto CJK's visual centre sits slightly below its metric midpoint.
+    x = math.floor(x + 0.5)
+    y = math.floor(y + (size - f:getHeight()) / 2 - 1.5)
+    if shadow then
+        graphics.setColor(0.02, 0.03, 0.04, 0.86)
+        graphics.print(value, x + 2, y + 2)
+    end
+    graphics.setColor(color[1], color[2], color[3], color[4] or 1)
+    graphics.print(value, x, y)
+end
+
+function Skin.fit(f, text, width)
+    if not f or f:getWidth(text) <= width then return text end
+    local line = ""
+    for char in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+        if f:getWidth(line .. char .. "…") > width then break end
+        line = line .. char
+    end
+    return line .. "…"
+end
+
+-- ---------------------------------------------------------------- rings
+local function drawRing(graphics, x, y, size, thickness, height)
+    height = height or size
+    graphics.rectangle("fill", x, y, size, thickness)
+    graphics.rectangle("fill", x, y + height - thickness, size, thickness)
+    graphics.rectangle("fill", x, y + thickness, thickness, height - thickness * 2)
+    graphics.rectangle("fill", x + size - thickness, y + thickness, thickness, height - thickness * 2)
+end
+
+-- kind: "cursor" (keyboard selection) | "hover" (mouse)
+function Skin.drawFocusRing(x, y, size, kind, height)
+    height = height or size
+    if not finite(x) or not finite(y) or not finite(size) or size <= 0 then return false end
+    local graphics = graphicsApi()
+    if not graphics then return false end
+    local pal = Skin.PAL
+    local cursor = kind ~= "hover"
     return withGraphicsState(graphics, function()
-        drawImageFit(graphics, asset, x, y, size, size)
+        if cursor then
+            local bed, ring = 2, 3
+            graphics.setColor(pal.outline[1], pal.outline[2], pal.outline[3], 1)
+            drawRing(graphics, x - bed, y - bed, size + bed * 2, bed + ring, height + bed * 2)
+            graphics.setColor(pal.focus[1], pal.focus[2], pal.focus[3], 1)
+            drawRing(graphics, x, y, size, ring, height)
+            local bracket = math.min(16, math.floor(size / 4))
+            graphics.setColor(1, 0.94, 0.72, 1)
+            graphics.rectangle("fill", x - bed, y - bed, bracket, 4)
+            graphics.rectangle("fill", x - bed, y - bed, 4, bracket)
+            graphics.rectangle("fill", x + size + bed - bracket, y - bed, bracket, 4)
+            graphics.rectangle("fill", x + size + bed - 4, y - bed, 4, bracket)
+            graphics.rectangle("fill", x - bed, y + height + bed - 4, bracket, 4)
+            graphics.rectangle("fill", x - bed, y + height + bed - bracket, 4, bracket)
+            graphics.rectangle("fill", x + size + bed - bracket, y + height + bed - 4, bracket, 4)
+            graphics.rectangle("fill", x + size + bed - 4, y + height + bed - bracket, 4, bracket)
+        else
+            graphics.setColor(0.86, 0.88, 0.80, 0.65)
+            drawRing(graphics, x, y, size, 2, height)
+        end
     end)
 end
 
--- Translucent rarity tint: a low-alpha wash plus a readable inner rim. It is
--- always drawn inside the cell well so the neutral stone rim stays visible and
--- the focus ring can own the rim without the two fighting.
-function Skin.drawRarityTint(x, y, width, height, colour, fillAlpha, rimAlpha, rimWidth)
+-- Rarity wash: always inside the well, so the neutral rim stays readable and
+-- the focus ring keeps owning the rim.
+function Skin.drawRarityTint(x, y, w, h, colour, fillAlpha, rimAlpha, rimWidth)
+    if not finite(x) or not finite(y) or not finite(w) or not finite(h)
+        or w <= 0 or h <= 0 then
+        return false
+    end
     local graphics = graphicsApi()
-    if not graphics or type(graphics.rectangle) ~= "function" then return false end
-    if not finite(width) or not finite(height) or width <= 0 or height <= 0 then return false end
+    if not graphics then return false end
     colour = type(colour) == "table" and colour or {1, 1, 1}
     local r, g, b = colour[1] or 1, colour[2] or 1, colour[3] or 1
-    local rim = finite(rimWidth) and rimWidth > 0
-        and math.min(rimWidth, width / 2, height / 2) or 1
-    local ok = withGraphicsState(graphics, function()
+    local rim = finite(rimWidth) and rimWidth > 0 and math.min(rimWidth, w / 2, h / 2) or 2
+    return withGraphicsState(graphics, function()
         graphics.setColor(r, g, b, fillAlpha or 0.2)
-        graphics.rectangle("fill", x, y, width, height)
+        graphics.rectangle("fill", x, y, w, h)
         graphics.setColor(r, g, b, rimAlpha or 0.6)
-        drawRing(graphics, x, y, math.min(width, height), rim)
-        if width > height then
-            graphics.rectangle("fill", x + height - rim, y, width - height + rim, rim)
-            graphics.rectangle("fill", x + height - rim, y + height - rim,
-                width - height + rim, rim)
-        elseif height > width then
-            graphics.rectangle("fill", x, y + width - rim, rim, height - width + rim)
-            graphics.rectangle("fill", x + width - rim, y + width - rim,
-                rim, height - width + rim)
-        end
+        drawRing(graphics, x, y, w, rim, h)
     end)
-    return ok
 end
 
--- Focus ring. "cursor" is the keyboard selection: a thick brass ring with
--- bright corner brackets. "hover" is the mouse: one thin pale ring. The two
--- never share a colour or a weight, so they cannot be confused.
-function Skin.drawFocusRing(x, y, size, scale, kind)
-    local graphics = graphicsApi()
-    if not graphics or type(graphics.rectangle) ~= "function" then return false end
-    if not finite(size) or size <= 0 then return false end
-    scale = finite(scale) and scale > 0 and scale or 1
-    local cursor = kind ~= "hover"
-    local ok = withGraphicsState(graphics, function()
-        if cursor then
-            local bed = math.max(1, scale)
-            local ring = 2 * scale
-            graphics.setColor(0.13, 0.11, 0.05, 1)
-            drawRing(graphics, x, y, size, bed + ring)
-            graphics.setColor(0.90, 0.76, 0.38, 1)
-            drawRing(graphics, x + bed, y + bed, size - bed * 2, ring)
-            local bracket = math.min(4 * scale, math.floor(size / 4))
-            graphics.setColor(1.0, 0.94, 0.72, 1)
-            graphics.rectangle("fill", x, y, bracket, bracket)
-            graphics.rectangle("fill", x + size - bracket, y, bracket, bracket)
-            graphics.rectangle("fill", x, y + size - bracket, bracket, bracket)
-            graphics.rectangle("fill", x + size - bracket, y + size - bracket,
-                bracket, bracket)
-        else
-            graphics.setColor(0.86, 0.88, 0.80, 0.60)
-            drawRing(graphics, x, y, size, math.max(1, scale))
-        end
-    end)
-    return ok
-end
-
-function Skin.resetCachesForTests()
-    imageCache = {}
-    inventoryImageCache = {}
-    fontCache = {}
-end
--- Lazily cache a bundled Simplified Chinese font without changing graphics state.
+-- ---------------------------------------------------------------- fonts
 function Skin.getFont(size)
     local graphics = graphicsApi()
-    if not graphics or type(graphics.newFont) ~= "function" or not finite(size) or size <= 0 then
+    if not graphics or type(graphics.newFont) ~= "function"
+        or not finite(size) or size <= 0 then
         return nil
     end
-
     size = math.max(1, math.floor(size + 0.5))
     local cached = fontCache[size]
-    if cached == false then
-        return nil
-    elseif cached then
-        return cached
-    end
-
+    if cached == false then return nil end
+    if cached then return cached end
     local ok, font = pcall(graphics.newFont, FONT_PATH, size)
     if not ok or font == nil then
         ok, font = pcall(graphics.newFont, size)
@@ -668,9 +430,13 @@ function Skin.getFont(size)
         fontCache[size] = false
         return nil
     end
-
     fontCache[size] = font
     return font
+end
+
+function Skin.resetCachesForTests()
+    imageCache = {}
+    fontCache = {}
 end
 
 return Skin

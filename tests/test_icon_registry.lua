@@ -1,0 +1,177 @@
+-- Every built-in item and status owns a real, distinct icon on the native
+-- pixel grid: 32x32 art for the UI (drawn at 2x), 16x16 for the ground drop
+-- and for the overhead status glyphs.
+local ItemDef = require("src.data.definitions.item")
+local BuffDef = require("src.data.definitions.buff")
+local GameHUD = require("src.ui.game_hud")
+local Names = require("src.ui.names")
+
+local function assertTrue(value, message)
+    if not value then error(message or "expected true", 2) end
+end
+
+local function readPngHeader(path)
+    local handle = io.open(path, "rb")
+    if not handle then return nil end
+    local data = handle:read(33)
+    handle:close()
+    if not data or #data < 33 or data:sub(1, 8) ~= "\137PNG\r\n\26\n" then return nil end
+    local function be32(offset)
+        local a, b, c, d = data:byte(offset, offset + 3)
+        return ((a * 256 + b) * 256 + c) * 256 + d
+    end
+    return {width = be32(17), height = be32(21), bitDepth = data:byte(25), colourType = data:byte(26)}
+end
+
+local function readFile(path)
+    local handle = io.open(path, "rb")
+    if not handle then return nil end
+    local data = handle:read("*a")
+    handle:close()
+    return data
+end
+
+return function(register)
+    register("every built-in item owns a distinct 32x32 alpha icon", function()
+        local seen = {}
+        local count = 0
+        for id, def in pairs(ItemDef.builtin) do
+            count = count + 1
+            local path = "src/" .. def.icon
+            local header = readPngHeader(path)
+            assertTrue(header ~= nil, id .. " icon is missing: " .. path)
+            assertTrue(header.width == 32 and header.height == 32,
+                id .. " icon must be 32x32, got " .. header.width .. "x" .. header.height)
+            assertTrue(header.colourType == 6, id .. " icon must be RGBA")
+            local data = readFile(path)
+            assertTrue(seen[data] == nil, id .. " icon duplicates another item icon")
+            seen[data] = id
+            assertTrue(Names.item(id) ~= "物品", id .. " needs a Chinese display name")
+        end
+        assertTrue(count >= 16, "expected at least 16 built-in items, got " .. count)
+    end)
+
+    register("every built-in item owns a 16x16 ground icon", function()
+        for id, def in pairs(ItemDef.builtin) do
+            local path = "src/" .. (def.dropSprite or "")
+            local header = readPngHeader(path)
+            assertTrue(header ~= nil, id .. " ground icon is missing: " .. path)
+            assertTrue(header.width == 16 and header.height == 16,
+                id .. " ground icon must be 16x16")
+            assertTrue(header.colourType == 6, id .. " ground icon must be RGBA")
+        end
+    end)
+
+    register("every canonical status owns a 32x32 icon and a 16x16 overhead glyph", function()
+        local seen = {}
+        local mapped = 0
+        for buffId in pairs(BuffDef.builtin or {}) do
+            local filename = GameHUD.BUFF_ICONS[buffId]
+            assertTrue(filename ~= nil, buffId .. " has no icon mapping")
+            mapped = mapped + 1
+            local header = readPngHeader("src/assets/icons/" .. filename)
+            assertTrue(header ~= nil, buffId .. " icon file is missing")
+            assertTrue(header.width == 32 and header.height == 32, buffId .. " icon must be 32x32")
+            local data = readFile("src/assets/icons/" .. filename)
+            assertTrue(seen[data] == nil, buffId .. " icon duplicates another status icon")
+            seen[data] = buffId
+            local overhead = readPngHeader("src/assets/icons/overhead/" .. filename)
+            assertTrue(overhead ~= nil, buffId .. " overhead glyph is missing")
+            assertTrue(overhead.width == 16 and overhead.height == 16,
+                buffId .. " overhead glyph must be 16x16")
+            assertTrue(Names.buff(buffId) ~= "状态", buffId .. " needs a Chinese display name")
+        end
+        assertTrue(mapped >= 11, "expected at least 11 canonical statuses, got " .. mapped)
+    end)
+
+    register("every Greatsword skill owns a distinct 32x32 icon", function()
+        local seen = {}
+        local files = {
+            basic_attack = "skill_basic_attack.png",
+            gs_step_slash = "skill_step_slash.png",
+            gs_heavy_cleave = "skill_heavy_cleave.png",
+            gs_stance = "skill_gs_stance.png",
+            gs_wolf_leap = "skill_wolf_leap.png",
+            gs_brutal_training = "skill_brutal_training.png",
+        }
+        for abilityId, filename in pairs(files) do
+            local header = readPngHeader("src/assets/icons/" .. filename)
+            assertTrue(header ~= nil, abilityId .. " skill icon is missing: " .. filename)
+            assertTrue(header.width == 32 and header.height == 32,
+                abilityId .. " skill icon must be 32x32")
+            local data = readFile("src/assets/icons/" .. filename)
+            assertTrue(seen[data] == nil, abilityId .. " skill icon duplicates another")
+            seen[data] = abilityId
+        end
+    end)
+
+    register("the UI chrome assets exist at their native art sizes", function()
+        local expected = {
+            ["src/assets/ui/panel_9slice.png"] = {12, 12},
+            ["src/assets/ui/cell.png"] = {36, 36},
+            ["src/assets/ui/socket.png"] = {36, 36},
+            ["src/assets/ui/plate_soft.png"] = {64, 64},
+            ["src/assets/ui/tex_slate.png"] = {64, 64},
+            ["src/assets/ui/tex_void.png"] = {128, 128},
+            ["src/assets/ui/victory.png"] = {416, 116},
+            ["src/assets/ui/gameover.png"] = {416, 116},
+            ["src/assets/ui/engraving.png"] = {408, 28},
+            ["src/assets/ui/insignia_satchel.png"] = {32, 32},
+            ["src/assets/ui/insignia_helmet.png"] = {32, 32},
+            ["src/assets/ui/insignia_wolf.png"] = {32, 32},
+            ["src/assets/ui/lock.png"] = {16, 16},
+            ["src/assets/ui/empty_armor.png"] = {24, 24},
+            ["src/assets/ui/empty_helmet.png"] = {24, 24},
+            ["src/assets/ui/empty_main_hand.png"] = {24, 24},
+            ["src/assets/ui/empty_off_hand.png"] = {24, 24},
+        }
+        for path, size in pairs(expected) do
+            local header = readPngHeader(path)
+            assertTrue(header ~= nil, path .. " is missing")
+            assertTrue(header.width == size[1] and header.height == size[2],
+                path .. " must be " .. size[1] .. "x" .. size[2])
+        end
+    end)
+
+    register("the removed ornamental frames are gone", function()
+        for _, path in ipairs({"src/assets/ui/main_frame.png", "src/assets/ui/gear_frame.png",
+            "src/assets/ui/status_bar.png", "src/assets/ui/button_a.png",
+            "src/assets/ui/character_frame.png", "src/assets/ui/medieval_frame_atlas.png",
+            "src/assets/ui/end_banner.png"}) do
+            assertTrue(readPngHeader(path) == nil, path .. " must be deleted")
+        end
+    end)
+
+    register("world sprites exist at the art size the renderer draws", function()
+        local expected = {
+            ["src/assets/sprites/player_greatsword.png"] = {32, 32},
+            ["src/assets/sprites/goblin.png"] = {32, 32},
+            ["src/assets/sprites/rat.png"] = {24, 24},
+            ["src/assets/sprites/orc.png"] = {40, 40},
+            ["src/assets/sprites/mad_blue_wolf.png"] = {64, 64},
+            ["src/assets/sprites/drop_weapon.png"] = {24, 24},
+            ["src/assets/sprites/drop_armor.png"] = {24, 24},
+            ["src/assets/sprites/drop_potion.png"] = {24, 24},
+            ["src/assets/sprites/drop_bandage.png"] = {24, 24},
+            ["src/assets/sprites/passage.png"] = {32, 32},
+        }
+        for path, size in pairs(expected) do
+            local header = readPngHeader(path)
+            assertTrue(header ~= nil, path .. " is missing")
+            assertTrue(header.width == size[1] and header.height == size[2],
+                path .. " must be " .. size[1] .. "x" .. size[2])
+        end
+    end)
+
+    register("every actor uses an integer screen enlargement and a tile-sized silhouette", function()
+        local templates = require("src.data.prototypes.entities")
+        local layout = require("src.ui.layout_2k")
+        for _, id in ipairs({"player", "rat", "goblin", "orc", "mad_blue_wolf"}) do
+            local r = templates[id].Renderable
+            local source = readPngHeader("src/" .. r.sprite)
+            local scale = r.drawWidth * layout.WORLD_SCALE / source.width
+            assertTrue(scale == math.floor(scale) and scale >= 2, id .. ": non-integer screen scale")
+            assertTrue(r.inkWidth * layout.WORLD_SCALE <= layout.TILE + 2, id .. ": encroaches on adjacent cell")
+        end
+    end)
+end

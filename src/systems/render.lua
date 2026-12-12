@@ -24,8 +24,7 @@ RenderSystem.MISSING_SPRITE = MISSING_SPRITE
 function RenderSystem:init(world)
     self.world = world
     self.spriteCache = {}
-
-
+    self._inputSystem, self._mapRenderer = nil, nil
     local okTileset, tileset = pcall(love.graphics.newImage, "assets/tileset.png")
     self.tileset = okTileset and tileset or nil
 
@@ -144,15 +143,44 @@ function RenderSystem:drawSpriteAtTile(image, tileX, tileY, drawWidth, drawHeigh
     return width, height
 end
 
+
+-- A soft dark ellipse under the feet. It is the cheapest actor-focus cue we
+-- have: it separates the sprite from bright grass without touching the art.
+function RenderSystem:_drawContactShadow(tileX, tileY, offsetX, offsetY, renderable)
+    local worldX, worldY = Coordinates.tileToWorld(tileX, tileY)
+    local width = renderable.inkWidth or Config.TILE_SIZE
+    local centerX = worldX + (offsetX or 0) + Config.TILE_SIZE / 2
+    local centerY = worldY + (offsetY or 0) + Config.TILE_SIZE - 1.6
+    love.graphics.setColor(0.015, 0.02, 0.03, 0.5)
+    if type(love.graphics.ellipse) == "function" then
+        love.graphics.ellipse("fill", centerX, centerY, width * 0.5, 1.8)
+    else
+        love.graphics.rectangle("fill", centerX - width * 0.42, centerY - 2, width * 0.84, 4)
+    end
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
 function RenderSystem:_drawEntityGraphic(tileX, tileY, offsetX, offsetY, renderable, isPlayer)
     renderable = renderable or {}
     local sprite = renderable.sprite and self:getSprite(renderable.sprite)
     if sprite then
+        self:_drawContactShadow(tileX, tileY, offsetX, offsetY, renderable)
         self:drawSpriteAtTile(sprite, tileX, tileY, renderable.drawWidth,
             renderable.drawHeight, offsetX, offsetY)
         return
     end
 
+    -- A neutral, visibly different enemy token if a custom sprite is missing.
+    -- Do not substitute another monster's identity. The atlas remains the
+    -- last image fallback if the token is unavailable as well.
+    if not isPlayer then
+        local token = self:getSprite("assets/ui/insignia_helmet.png")
+        if token then
+            local size = 32 * 2 / Viewport.WORLD_SCALE
+            self:drawSpriteAtTile(token, tileX, tileY, size, size, offsetX, offsetY)
+            return
+        end
+    end
     if isPlayer and self.playerImage then
         self:drawSpriteAtTile(self.playerImage, tileX, tileY,
             self.playerDrawW, self.playerDrawH, offsetX, offsetY)
@@ -178,9 +206,16 @@ end
 function RenderSystem:_drawGroundItem(item, pos, offsetX, offsetY)
     local itemDef = item and ItemDef.builtin[item.itemId]
     local sprite = itemDef and itemDef.dropSprite and self:getSprite(itemDef.dropSprite)
+    if not sprite and itemDef and itemDef.legacySprite then
+        -- Only a missing, corrupt or unknown dedicated icon falls back to the
+        -- categorized legacy ground sprite.
+        sprite = self:getSprite(itemDef.legacySprite)
+    end
     if sprite then
-        self:drawSpriteAtTile(sprite, pos.x, pos.y, Config.TILE_SIZE,
-            Config.TILE_SIZE, offsetX, offsetY)
+        local w, h = imageDimensions(sprite)
+        local scale = (w == 24 and 2 or 3) / Viewport.WORLD_SCALE
+        self:_drawContactShadow(pos.x, pos.y, offsetX, offsetY, {inkWidth = w * scale})
+        self:drawSpriteAtTile(sprite, pos.x, pos.y, w * scale, h * scale, offsetX, offsetY)
         return true
     end
 
@@ -229,37 +264,6 @@ function RenderSystem:drawGroundItems(world, offsetX, offsetY, fogOfWar)
     return drawn
 end
 
-function RenderSystem:drawEntities(world, offsetX, offsetY)
-    local entities = world:query({"Position", "Renderable"})
-
-    for _, result in ipairs(entities) do
-        local pos = result.components.Position
-        local renderable = result.components.Renderable
-        local tween = result.components.PositionTween
-
-        if (result.components.Player or result.components.Actor) and pos and renderable then
-            local renderX, renderY
-            if tween and tween.active then
-                renderX, renderY = tween.visualX, tween.visualY
-            else
-                renderX, renderY = pos.x, pos.y
-            end
-            self:_drawEntityGraphic(renderX, renderY, offsetX, offsetY,
-                renderable, result.components.Player ~= nil)
-
-            if not result.components.Player then
-                local worldX, worldY = Coordinates.tileToWorld(renderX, renderY)
-                local aiState = result.components.AIState
-                if aiState and (aiState.state == "alerted" or aiState.state == "chasing") then
-                    self:_drawAlert(worldX + offsetX, worldY + offsetY)
-                end
-            end
-        elseif result.components.InventoryItem and pos then
-            self:_drawGroundItem(result.components.InventoryItem, pos, offsetX, offsetY)
-        end
-    end
-end
-
 function RenderSystem:getEntityPositions(world)
     local entityList = {}
     local entities = world:query({"Position", "Renderable"})
@@ -276,19 +280,19 @@ function RenderSystem:getEntityPositions(world)
             else
                 renderX, renderY = pos.x, pos.y
             end
-            local aiState = result.components.AIState
-            local isAlerted = aiState and (aiState.state == "alerted" or aiState.state == "chasing")
             table.insert(entityList, {
                 entityId = result.id,
                 renderX = renderX,
                 renderY = renderY,
+                logicX = pos.x,
                 logicY = pos.y,
                 isPlayer = result.components.Player ~= nil,
                 tileIndex = renderable.tileIndex,
                 sprite = renderable.sprite,
                 drawWidth = renderable.drawWidth,
                 drawHeight = renderable.drawHeight,
-                isAlerted = isAlerted,
+                inkWidth = renderable.inkWidth,
+                inkHeight = renderable.inkHeight,
             })
         end
     end
@@ -299,85 +303,40 @@ end
 function RenderSystem:drawSingleEntity(entity, offsetX, offsetY, fogOfWar)
     if fogOfWar and not entity.isPlayer then
         if not entity.renderX or not entity.renderY then return end
-        if not fogOfWar:isVisible(entity.renderX, entity.renderY) then return end
+        if not fogOfWar:isVisible(entity.logicX or entity.renderX, entity.logicY or entity.renderY) then return end
     end
 
     self:_drawEntityGraphic(entity.renderX, entity.renderY, offsetX, offsetY,
         entity, entity.isPlayer)
+end
 
-    if not entity.isPlayer and entity.isAlerted then
-        local worldX, worldY = Coordinates.tileToWorld(entity.renderX, entity.renderY)
-        self:_drawAlert(worldX + offsetX, worldY + offsetY)
+-- MapRenderer calls this only on a currently visible transition, below
+-- entities. A lamp and a small chevron, not a solid square or a loot glyph.
+function RenderSystem:drawPassageMarker(x, y, isChurch)
+    local g = love.graphics
+    local lamp = self:getSprite("assets/sprites/passage.png")
+    local unit = 1 / Viewport.WORLD_SCALE
+    local cx = x + Config.TILE_SIZE / 2
+    g.setColor(0.03, 0.025, 0.025, 0.42)
+    g.ellipse("fill", cx, y + 12.3, 5, 1.2)
+    if lamp then
+        g.setColor(1, 1, 1, 1)
+        g.draw(lamp, cx - 32 * unit, y, 0, unit * 2, unit * 2)
+    else
+        g.setColor(1, 0.8, 0.4, 1)
+        g.rectangle("fill", cx - 2, y + 5, 4, 6)
     end
-end
-
-function RenderSystem:_drawAlert(x, y)
-    local centerX = x + Config.TILE_SIZE / 2
-    local topY = y - 8
-
-    -- Red circle background
-    love.graphics.setColor(0.9, 0.15, 0.15, 1)
-    love.graphics.circle("fill", centerX, topY, 5)
-
-    -- White "!"
-    love.graphics.setColor(1, 1, 1, 1)
-    local font = love.graphics.getFont()
-    local text = "!"
-    local tw = font:getWidth(text)
-    love.graphics.print(text, centerX - tw / 2, topY - 5)
-end
-
-function RenderSystem:drawHealthBars(world, offsetX, offsetY, fogOfWar)
-    local entities = world:query({"Position", "Stats", "Renderable"})
-
-    for _, result in ipairs(entities) do
-        local pos = result.components.Position
-        local stats = result.components.Stats
-        local renderable = result.components.Renderable
-        local tween = result.components.PositionTween
-        local isPlayer = result.components.Player ~= nil
-
-        if (isPlayer or result.components.Actor) and pos and stats and renderable then
-            local maxHp = stats.max and stats.max.hp or 0
-            local currentHp = stats.current and stats.current.hp or 0
-            if maxHp > 0 and (not fogOfWar or isPlayer or fogOfWar:isVisible(pos.x, pos.y)) then
-                local renderX, renderY = pos.x, pos.y
-                if tween and tween.active then
-                    renderX, renderY = tween.visualX, tween.visualY
-                end
-
-                local drawWidth, drawHeight = Config.TILE_SIZE, Config.TILE_SIZE
-                local sprite = renderable.sprite and self:getSprite(renderable.sprite)
-                if sprite then
-                    drawWidth, drawHeight = spriteDimensions(sprite,
-                        renderable.drawWidth, renderable.drawHeight)
-                elseif isPlayer and self.playerImage then
-                    drawWidth, drawHeight = self.playerDrawW, self.playerDrawH
-                end
-
-                local worldX, worldY = Coordinates.tileToWorld(renderX, renderY)
-                local barWidth = math.max(Config.TILE_SIZE, drawWidth)
-                local barX = worldX + offsetX + Config.TILE_SIZE / 2 - barWidth / 2
-                local barY = worldY + offsetY + Config.TILE_SIZE - drawHeight - 4
-                local healthPercent = math.max(0, math.min(1, currentHp / maxHp))
-
-                love.graphics.setColor(0.08, 0.06, 0.05, 0.9)
-                love.graphics.rectangle("fill", barX - 1, barY - 1, barWidth + 2, 5)
-                love.graphics.setColor(0.3, 0.3, 0.3, 1)
-                love.graphics.rectangle("fill", barX, barY, barWidth, 3)
-
-                if healthPercent > 0.5 then
-                    love.graphics.setColor(0, 0.8, 0, 1)
-                elseif healthPercent > 0.25 then
-                    love.graphics.setColor(1, 0.8, 0, 1)
-                else
-                    love.graphics.setColor(1, 0, 0, 1)
-                end
-                love.graphics.rectangle("fill", barX, barY, barWidth * healthPercent, 3)
-            end
+    for i = 0, 3 do
+        local step = y + (isChurch and (67 + i * 2) or (73 - i * 2)) * unit
+        for _, side in ipairs({-1, 1}) do
+            local offset = cx + (3 * i * side - 2) * unit
+            g.setColor(0.08, 0.05, 0.02, 1)
+            g.rectangle("fill", offset - unit, step - unit, 6 * unit, 6 * unit)
+            g.setColor(1, 0.84, 0.45, 1)
+            g.rectangle("fill", offset, step, 4 * unit, 4 * unit)
         end
     end
-    love.graphics.setColor(1, 1, 1, 1)
+    g.setColor(1, 1, 1, 1)
 end
 
 function RenderSystem:drawAimPreview(offsetX, offsetY, cameraX, cameraY, scale, screenW, screenH)
@@ -417,44 +376,73 @@ function RenderSystem:drawAimPreview(offsetX, offsetY, cameraX, cameraY, scale, 
         mx, my, cameraX, cameraY, screenW, screenH, scale
     )
 
-    local rangeTiles = abilityDef.rangeFunc(playerPos.x, playerPos.y, tileX, tileY, mapRenderer.width, mapRenderer.height)
-    local mouseInRange = false
-    local mouseBlocked = false
-
-    local function isSolid(x, y) return mapRenderer:isSolid(x, y) end
-
-    for _, tile in ipairs(rangeTiles) do
-        local blocked = mapRenderer:isSolid(tile.x, tile.y)
-            or not Coordinates.hasLineOfSight(playerPos.x, playerPos.y, tile.x, tile.y, isSolid)
-        if tile.x == tileX and tile.y == tileY then
-            mouseInRange = true
-            mouseBlocked = blocked
+    local sx, sy = playerPos.x, playerPos.y
+    local rangeTiles = abilityDef.rangeFunc(sx, sy, tileX, tileY, mapRenderer.width, mapRenderer.height)
+    local hooks = ruleEngine.abilityHooks and ruleEngine.abilityHooks[abilityId]
+    local function valid(x, y)
+        if mapRenderer:isSolid(x, y) then return false end
+        -- The combat validators are read-only. Use the same ones as casting
+        -- rather than guessing about occupied landings or a missing enemy.
+        if hooks and hooks.validate then
+            return hooks.validate(ruleEngine, {source = players[1].id, abilityId = abilityId,
+                ability = abilityDef, targetX = x, targetY = y})
         end
-        local wx, wy = Coordinates.tileToWorld(tile.x, tile.y)
-        if blocked then
-            love.graphics.setColor(1, 0, 0, 0.5)
-        else
-            love.graphics.setColor(0.3, 0.5, 1, 0.5)
-        end
-        love.graphics.rectangle("fill", wx + offsetX, wy + offsetY, Config.TILE_SIZE, Config.TILE_SIZE)
+        return true
     end
-
-    if not mouseInRange or mouseBlocked then return end
-
-    local mwx, mwy = Coordinates.tileToWorld(tileX, tileY)
-    love.graphics.setColor(1, 1, 0, 0.5)
-    love.graphics.rectangle("fill", mwx + offsetX, mwy + offsetY, Config.TILE_SIZE, Config.TILE_SIZE)
-
-    local effectTiles = abilityDef.effectAreaFunc(playerPos.x, playerPos.y, tileX, tileY, mapRenderer.width, mapRenderer.height)
-    local halfTile = Config.TILE_SIZE / 2
-    local quarterTile = Config.TILE_SIZE / 4
+    local function outline(x, y, inset, thickness)
+        local wx, wy = Coordinates.tileToWorld(x, y)
+        local bx, by = wx + offsetX + inset / scale, wy + offsetY + inset / scale
+        local w, t = Config.TILE_SIZE - 2 * inset / scale, thickness / scale
+        love.graphics.rectangle("fill", bx, by, w, t)
+        love.graphics.rectangle("fill", bx, by + w - t, w, t)
+        love.graphics.rectangle("fill", bx, by + t, t, w - 2 * t)
+        love.graphics.rectangle("fill", bx + w - t, by + t, t, w - 2 * t)
+    end
+    local leap = abilityId == "gs_wolf_leap"
+    local targetValid = false
+    for _, tile in ipairs(rangeTiles) do
+        local selected = tile.x == tileX and tile.y == tileY
+        local allowed = valid(tile.x, tile.y)
+        if selected then targetValid = allowed end
+        if allowed then
+            love.graphics.setColor(0.93, 0.8, 0.48, selected and 1 or 0.76)
+            outline(tile.x, tile.y, 2, selected and 3 or 2)
+        elseif selected then
+            love.graphics.setColor(0.87, 0.35, 0.25, 0.82)
+            outline(tile.x, tile.y, 2, 2)
+        elseif not leap then
+            love.graphics.setColor(0.83, 0.76, 0.63, 0.36)
+            outline(tile.x, tile.y, 2, 2)
+        end
+    end
+    if not targetValid then return end
+    if leap then
+        local steps = math.max(math.abs(tileX - sx), math.abs(tileY - sy)) * 6
+        love.graphics.setColor(1, 0.87, 0.51, 0.87)
+        for i = 3, steps - 1 do
+            local wx, wy = Coordinates.tileToWorld(sx + (tileX - sx) * i / steps, sy + (tileY - sy) * i / steps)
+            love.graphics.rectangle("fill", wx + offsetX + 7.5, wy + offsetY + 7.5, 1, 1)
+        end
+        return
+    end
+    if abilityId == "gs_step_slash" then
+        local hostile = false
+        for _, id in ipairs(self.world:getSpatialHash():getAt(tileX, tileY) or {}) do
+            if self.world:getComponent(id, "Actor") then hostile = true; break end
+        end
+        if not hostile then
+            -- The selected square is a step, not the centre of the strike.
+            local dx, dy = tileX - sx, tileY - sy
+            sx, sy, tileX, tileY = tileX, tileY, tileX + dx, tileY + dy
+        end
+    end
+    local effectTiles = abilityDef.effectAreaFunc(sx, sy, tileX, tileY, mapRenderer.width, mapRenderer.height)
+    local function solid(x, y) return mapRenderer:isSolid(x, y) end
     for _, tile in ipairs(effectTiles) do
-        local blocked = mapRenderer:isSolid(tile.x, tile.y)
-            or not Coordinates.hasLineOfSight(tileX, tileY, tile.x, tile.y, isSolid)
-        if not blocked then
-            local ewx, ewy = Coordinates.tileToWorld(tile.x, tile.y)
-            love.graphics.setColor(1, 1, 0, 0.5)
-            love.graphics.rectangle("fill", ewx + offsetX + quarterTile, ewy + offsetY + quarterTile, halfTile, halfTile)
+        if not solid(tile.x, tile.y) and Coordinates.hasLineOfSight(sx, sy, tile.x, tile.y, solid) then
+            love.graphics.setColor(0.99, 0.43, 0.32, 0.95)
+            -- Trace the perimeter, never the eyes of a full-sized actor.
+            outline(tile.x, tile.y, 0, 2)
         end
     end
 end

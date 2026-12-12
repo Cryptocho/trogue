@@ -2,6 +2,8 @@
 -- the regular world/HUD draw path, and RuntimeSmokeExtended's screenshot queue.
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
+local Layout = require("src.ui.layout_2k")
+local Names = require("src.ui.names")
 local RuntimeSmokeArt = {}
 
 local MAP_CENTER = 30
@@ -401,6 +403,9 @@ local function setupOrcScene(game, state)
     local playerPosition, orcPosition = chooseOrcGround(game, state)
     local orcId = findPrototypeActor(game, "orc")
     if not orcId then orcId = spawnPrototype(game, state, "orc", orcPosition) end
+    check(orcId ~= state.playerId and orcId ~= state.ratId and
+        orcId ~= state.humanId and orcId ~= state.bossId,
+        "art fixture requires a distinct live Orc beyond player, Rat, Goblin, and boss")
     state.orcId = orcId
 
     for name, value in pairs(state.player) do
@@ -421,14 +426,16 @@ end
 
 local function ensureActors(game, state, grass)
     local ratId = findPrototypeActor(game, "rat")
-    local humanId = findPrototypeActor(game, "goblin") or findPrototypeActor(game, "orc")
+    local goblinId = findPrototypeActor(game, "goblin")
     local bossId = findActor(game, function(actor)
         return actor and actor.isBoss == true
     end)
     if not ratId then ratId = spawnPrototype(game, state, "rat", grass.rat) end
-    if not humanId then humanId = spawnPrototype(game, state, "goblin", grass.human) end
+    if not goblinId then goblinId = spawnPrototype(game, state, "goblin", grass.human) end
     if not bossId then bossId = spawnPrototype(game, state, "mad_blue_wolf", grass.rat) end
-    return ratId, humanId, bossId
+    check(ratId ~= goblinId and ratId ~= bossId and goblinId ~= bossId,
+        "art fixture requires separate live Rat, Goblin, and boss actors")
+    return ratId, goblinId, bossId
 end
 
 local function setupGrass(game, state)
@@ -579,6 +586,18 @@ function RuntimeSmokeArt.start(game, smoke)
     smoke.phase = "post_art_fixture"
     return true
 end
+function RuntimeSmokeArt.afterDraw(game, smoke)
+    local state = smoke.artFixture
+    if not state or state.phase ~= "status_overflow_hover_pending" then return end
+    local x, y = love.mouse.getPosition()
+    local active = Names.statuses(game.world:getComponent(state.playerId, "Buffs"))
+    check(x == Layout.STATUS.x + 276 and y == Layout.STATUS.y + 55 and
+        Layout.hitTest(x, y, "hud") == "status" and #active > Layout.STATUS_MAX,
+        "real HUD draw did not hover the live status overflow +N entry")
+    state.statusOverflowHoverDrawn = true
+    print("Runtime smoke status overflow +N hover drawn")
+end
+
 
 function RuntimeSmokeArt.afterUpdate(game, smoke, requestCapture)
     local state = smoke.artFixture
@@ -607,9 +626,28 @@ function RuntimeSmokeArt.afterUpdate(game, smoke, requestCapture)
         check(visibleId == state.bossId,
             "normal game update did not select the visible boss for its HUD")
         setupStatuses(game, state)
-        requestCapture(smoke, "art-status-chips")
+        requestCapture(smoke, "hud_status")
         state.phase = "status_capture_pending"
     elseif state.phase == "status_capture_pending" then
+        local active = Names.statuses(game.world:getComponent(state.playerId, "Buffs"))
+        check(#active > Layout.STATUS_MAX,
+            "status hover capture needs the live overflow +N entry")
+        local x, y = Layout.STATUS.x + 276, Layout.STATUS.y + 55
+        local kind = Layout.hitTest(x, y, "hud")
+        check(kind == "status", "status overflow hover point misses the live status region")
+        check(love.mouse and type(love.mouse.setPosition) == "function" and
+            type(love.mouse.getPosition) == "function",
+            "LÖVE pointer API unavailable for the real status overflow hover")
+        love.mouse.setPosition(x, y)
+        local actualX, actualY = love.mouse.getPosition()
+        check(actualX == x and actualY == y, "pointer did not reach the status overflow hover")
+        requestCapture(smoke, "hud_status_overflow_hover")
+        state.phase = "status_overflow_hover_pending"
+    elseif state.phase == "status_overflow_hover_pending" then
+        check(state.statusOverflowHoverDrawn == true,
+            "status overflow hover capture was not verified after a real HUD draw")
+        love.mouse.setPosition(Layout.PLAYER_TILE.x + Layout.PLAYER_TILE.w / 2,
+            Layout.PLAYER_TILE.y + Layout.PLAYER_TILE.h / 2)
         setupOrcScene(game, state)
     elseif state.phase == "orc_wait" then
         assertOrcFrame(game, state)
@@ -618,7 +656,7 @@ function RuntimeSmokeArt.afterUpdate(game, smoke, requestCapture)
     elseif state.phase == "orc_capture_pending" then
         restoreState(game, state)
         smoke.artFixture = nil
-        smoke.phase = "done"
+        smoke.phase = "post_action_e2e_prepare"
     else
         error("unknown runtime smoke art fixture phase: " .. tostring(state.phase))
     end

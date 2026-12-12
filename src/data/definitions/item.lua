@@ -23,7 +23,9 @@ local Rarity = {
     RARE     = "rare",
 }
 
-local function defaultItemSprite(def)
+-- Categorized ground sprites stay in the repository as the fallback for an
+-- item whose dedicated icon is missing, corrupt or unknown.
+local function legacyItemSprite(def)
     if def.id == "consumable_bandage" then
         return "assets/sprites/drop_bandage.png"
     elseif def.type == ItemType.WEAPON then
@@ -34,9 +36,24 @@ local function defaultItemSprite(def)
     return "assets/sprites/drop_potion.png"
 end
 
+-- Every built-in item owns one dedicated icon file named after its id, so the
+-- bag, the gear sockets, the held stack, the tooltip and the ground drop all
+-- show the item itself instead of a category silhouette.
+local function itemIconPath(id)
+    return "assets/icons/item_" .. tostring(id) .. ".png"
+end
+
+-- A purpose-sized 16 px variant keeps thin strokes visible on grass; the
+-- renderer uses an integer 3x enlargement inside the 80 px world tile.
+local function itemGroundPath(id)
+    return "assets/icons/ground/item_" .. tostring(id) .. ".png"
+end
+
 local function createItemDef(def)
+    local id = def.id or error("Item id required")
+    local icon = def.icon or itemIconPath(id)
     return {
-        id          = def.id          or error("Item id required"),
+        id          = id,
         name        = def.name        or def.id,
         description = def.description or "",
         type        = def.type        or ItemType.CONSUMABLE,
@@ -48,8 +65,9 @@ local function createItemDef(def)
         effectValue = def.effectValue or nil,
         statModifiers = def.statModifiers or nil,
         armorWeight = def.armorWeight or nil,
-        icon        = def.icon        or defaultItemSprite(def),
-        dropSprite  = def.dropSprite  or defaultItemSprite(def),
+        icon        = icon,
+        dropSprite  = def.dropSprite  or itemGroundPath(id),
+        legacySprite = def.legacySprite or legacyItemSprite(def),
         rarity      = def.rarity      or Rarity.COMMON,
         tags        = def.tags        or {},
     }

@@ -342,7 +342,6 @@ function InputSystem:handleKey(key, scancode, isrepeat)
                 self:cancelAim()
             else
                 self:cancelAim()
-                if game then game.selectedAbility = abilityId end
                 self:handleAbility(abilityId)
             end
         end
@@ -357,7 +356,6 @@ function InputSystem:handleKey(key, scancode, isrepeat)
 
     local abilityId = abilitySlot and self:getHotbarAbility(abilitySlot)
     if abilityId then
-        if game then game.selectedAbility = abilityId end
         self:handleAbility(abilityId)
         return
     end
@@ -366,10 +364,6 @@ function InputSystem:handleKey(key, scancode, isrepeat)
         self:handleWait()
         return
     end
-end
-
-function InputSystem:toggleInventoryUI()
-    self.showInventoryUI = not self.showInventoryUI
 end
 
 function InputSystem:addToKeyBuffer(movement)
@@ -534,6 +528,11 @@ function InputSystem:handleClick(x, y)
 
     local worldX, worldY = self:_screenToWorldTile(x, y)
     if not worldX then return end
+    -- Explored ground remains a navigation target, but fog is not a way
+    -- to discover terrain or select an unseen actor.
+    local fog = self.world:getSystem("FogOfWar")
+    local visible = not fog or fog:isVisible(worldX, worldY)
+    if not visible and not fog:isExplored(worldX, worldY) then return end
 
     local players = self.world:query({"Player", "Position"})
     if #players == 0 then return end
@@ -542,11 +541,10 @@ function InputSystem:handleClick(x, y)
 
     local mapRenderer = self:_getMapRenderer()
     if not mapRenderer or mapRenderer:isSolid(worldX, worldY) then return end
-
     local dx = worldX - playerPos.x
     local dy = worldY - playerPos.y
     local distance = math.max(math.abs(dx), math.abs(dy))
-    local targetEntity = self:getEntityAt(worldX, worldY, playerId)
+    local targetEntity = visible and self:getEntityAt(worldX, worldY, playerId)
 
     if self.autoMoveActive then
         self:stopAutoMove()
@@ -634,6 +632,41 @@ function InputSystem:getEntityAt(x, y, excludeEntity)
     return nil
 end
 
+function InputSystem:getHoveredEntityAt(x, y)
+    local actors = self.world:query({"Position", "Actor"})
+    for _, result in ipairs(actors) do
+        local pos = result.components.Position
+        if not result.components.Player and pos and pos.x == x and pos.y == y then
+            return result.id
+        end
+    end
+
+    local items = self.world:query({"Position", "InventoryItem"})
+    for _, result in ipairs(items) do
+        local pos = result.components.Position
+        if pos and pos.x == x and pos.y == y then
+            return result.id
+        end
+    end
+
+    for _, result in ipairs(actors) do
+        local pos = result.components.Position
+        if result.components.Player and pos and pos.x == x and pos.y == y then
+            return result.id
+        end
+    end
+    return nil
+end
+
+function InputSystem:getHoveredTarget(screenX, screenY, fogOfWar)
+    local tileX, tileY = self:_screenToWorldTile(screenX, screenY)
+    fogOfWar = fogOfWar or self.world:getSystem("FogOfWar")
+    if not tileX or (fogOfWar and not fogOfWar:isVisible(tileX, tileY)) then
+        return nil, nil
+    end
+    return {x = tileX, y = tileY}, self:getHoveredEntityAt(tileX, tileY)
+end
+
 -- A* pathfinding. Actors and solid entities block the route.
 function InputSystem:findPath(startX, startY, goalX, goalY, excludeEntity, mapRenderer)
     local function isPassable(tx, ty)
@@ -694,6 +727,8 @@ function InputSystem:handleAimClick(x, y)
         self:cancelAim()
         return
     end
+    local fog = self.world:getSystem("FogOfWar")
+    if fog and not fog:isVisible(tileX, tileY) then return end
 
     local mapRenderer = self:_getMapRenderer()
     if mapRenderer and mapRenderer:isSolid(tileX, tileY) then
@@ -704,69 +739,53 @@ function InputSystem:handleAimClick(x, y)
     if #players == 0 then return end
     local playerId = players[1].id
     local playerPos = players[1].components.Position
-    if self.pendingAbilityId == "gs_wolf_leap" then
-        local stats = self.world:getComponent(playerId, "Stats")
-        local agility = stats and stats.base and stats.base.agility
-            or (stats and stats.computed and stats.computed.agility) or 10
-        local maxRange = agility >= 20 and 3 or 2
-        local distance = Coordinates.chebyshevDistance(playerPos.x, playerPos.y, tileX, tileY)
-        if distance < 1 or distance > maxRange then
-            self:cancelAim()
-            return
-        end
-        local movementSystem = self.world:getSystem("MovementSystem")
-        if self:getEntityAt(tileX, tileY, playerId)
-            or (movementSystem and movementSystem:checkCollision(playerId, tileX, tileY)) then
-            return
-        end
-    end
-
-    if mapRenderer and not Coordinates.hasLineOfSight(playerPos.x, playerPos.y, tileX, tileY, function(x, y) return mapRenderer:isSolid(x, y) end) then
+    local engine = self.ruleEngine
+    local abilityId = self.pendingAbilityId
+    local ability = engine and engine:getAbilityDef(abilityId)
+    if not ability or ability.targetType == "self" then
+        self:cancelAim()
         return
     end
 
-    if self.ruleEngine then
-        local abilityDef = self.ruleEngine:getAbilityDef(self.pendingAbilityId)
-        if abilityDef then
-            local spatialHash = self.world:getSpatialHash()
-
-            -- Check range: is the clicked tile within casting range?
-            if abilityDef.rangeFunc then
-                local rangeTiles = abilityDef.rangeFunc(playerPos.x, playerPos.y, tileX, tileY, mapRenderer.width, mapRenderer.height)
-                local inRange = false
-                for _, rt in ipairs(rangeTiles) do
-                    if rt.x == tileX and rt.y == tileY then
-                        inRange = true
-                        break
-                    end
-                end
-                if not inRange then
-                    self:cancelAim()
-                    return
-                end
+    local hooks = engine.abilityHooks and engine.abilityHooks[abilityId]
+    if hooks and hooks.validate then
+        -- The same read-only validator as the aim preview. The clicked tile
+        -- can be an empty landing or the step *before* a shifted strike arc.
+        local valid = hooks.validate(engine, {
+            source = playerId, abilityId = abilityId, ability = ability,
+            targetX = tileX, targetY = tileY,
+        })
+        if not valid then
+            self:cancelAim()
+            return
+        end
+    else
+        -- Ordinary abilities without a custom targeting rule.
+        if not mapRenderer or not Coordinates.hasLineOfSight(playerPos.x, playerPos.y,
+            tileX, tileY, function(tx, ty) return mapRenderer:isSolid(tx, ty) end) then
+            return
+        end
+        local function tiles(fn)
+            return fn(playerPos.x, playerPos.y, tileX, tileY, mapRenderer.width, mapRenderer.height)
+        end
+        if ability.rangeFunc then
+            local inRange = false
+            for _, tile in ipairs(tiles(ability.rangeFunc)) do
+                if tile.x == tileX and tile.y == tileY then inRange = true; break end
             end
-
-            -- Check effect area for valid targets
+            if not inRange then self:cancelAim(); return end
+        end
+        if not ability.allowEmptyTargets then
+            local area = ability.effectAreaFunc and tiles(ability.effectAreaFunc) or {{x = tileX, y = tileY}}
             local hasTarget = false
-            if abilityDef.effectAreaFunc then
-                local effectTiles = abilityDef.effectAreaFunc(playerPos.x, playerPos.y, tileX, tileY, mapRenderer.width, mapRenderer.height)
-                for _, tile in ipairs(effectTiles) do
-                    local entities = spatialHash:getAt(tile.x, tile.y)
-                    if entities and #entities > 0 then
-                        hasTarget = true
-                        break
-                    end
-                end
+            for _, tile in ipairs(area) do
+                local entities = self.world:getSpatialHash():getAt(tile.x, tile.y)
+                if entities and #entities > 0 then hasTarget = true; break end
             end
-
-            if not hasTarget then
-                self:cancelAim()
-                return
-            end
+            if not hasTarget then self:cancelAim(); return end
         end
     end
 
-    local abilityId = self.pendingAbilityId
     local actionToken = self.pendingActionToken
     self:cancelAim(true)
     self:_emitAbilityUse(playerId, abilityId, tileX, tileY, actionToken)
@@ -803,14 +822,20 @@ function InputSystem:getPendingAbility()
     return self.pendingAbilityId
 end
 
--- Store the full transform used by the most recently completed world draw.
-function InputSystem:setRenderedCamera(cameraX, cameraY, scale, screenWidth, screenHeight)
+-- Store the exact transform used by the most recently completed world draw.
+function InputSystem:setRenderedCamera(
+    cameraX, cameraY, scale, screenWidth, screenHeight, offsetX, offsetY
+)
     if type(cameraX) ~= "number" or type(cameraY) ~= "number"
-        or type(scale) ~= "number" or scale <= 0
-        or type(screenWidth) ~= "number" or screenWidth <= 0
-        or type(screenHeight) ~= "number" or screenHeight <= 0 then
+        or scale ~= Viewport.WORLD_SCALE
+        or screenWidth ~= Viewport.WIDTH or screenHeight ~= Viewport.HEIGHT then
         self.renderedCamera = nil
         return
+    end
+    if type(offsetX) ~= "number" or type(offsetY) ~= "number" then
+        offsetX, offsetY = Coordinates.cameraOffsets(
+            cameraX, cameraY, screenWidth, screenHeight, scale
+        )
     end
     self.renderedCamera = {
         x = cameraX,
@@ -818,6 +843,8 @@ function InputSystem:setRenderedCamera(cameraX, cameraY, scale, screenWidth, scr
         scale = scale,
         screenWidth = screenWidth,
         screenHeight = screenHeight,
+        offsetX = offsetX,
+        offsetY = offsetY,
     }
 end
 
@@ -825,25 +852,20 @@ function InputSystem:clearRenderedCamera()
     self.renderedCamera = nil
 end
 
--- Convert screen coordinates with the transform used for the latest displayed world.
--- Before the first render (or after a map transition), use the logical player position.
+-- Use the completed draw transform, including the player's tweened camera.
 function InputSystem:_screenToWorldTile(screenX, screenY)
-    local players = self.world:query({"Player", "Position"})
-    if #players == 0 then return nil, nil end
-    local playerPos = players[1].components.Position
-
+    local transform = self.renderedCamera
+    if not transform or screenX < 0 or screenY < 0
+        or screenX >= transform.screenWidth or screenY >= transform.screenHeight then
+        return nil, nil
+    end
     local mapRenderer = self:_getMapRenderer()
     if not mapRenderer then return nil, nil end
 
-    local transform = self.renderedCamera
-    local screenW = transform and transform.screenWidth or love.graphics.getWidth()
-    local screenH = transform and transform.screenHeight or love.graphics.getHeight()
-    local cameraX = transform and transform.x or playerPos.x
-    local cameraY = transform and transform.y or playerPos.y
-    local scale = transform and transform.scale or Viewport.worldScale(screenW, screenH)
-
     local tileX, tileY = Coordinates.screenToTile(
-        screenX, screenY, cameraX, cameraY, screenW, screenH, scale
+        screenX, screenY, transform.x, transform.y,
+        transform.screenWidth, transform.screenHeight, transform.scale,
+        transform.offsetX, transform.offsetY
     )
 
     if not Coordinates.isInBounds(tileX, tileY, mapRenderer.width, mapRenderer.height) then

@@ -173,7 +173,114 @@ local function chebyshev(a, b)
     return math.max(math.abs(a.x - b.x), math.abs(a.y - b.y))
 end
 
+-- Public LÖVE callbacks backed by actual prototypes, rule hooks, fog and turns.
+local function createChurchGame()
+    local env = copyMethods(_G)
+    env.love = {}
+    local game = assert(loadfile("src/main.lua", "t", env))()
+    local world = require("src.core.ecs").createWorld()
+    world.eventBus = require("src.core.events").createEventBus()
+    local prototypes = require("src.utils.prototype").createPrototypeManager(world)
+    prototypes:load("src.data.prototypes.entities")
+    local player = prototypes:spawn("player", {Position = {x = 20, y = 7}})
+    world:getComponent(player, "Ability").abilities.gs_wolf_leap = true
+    local rules = require("src.core.rule_engine").createRuleEngine(world, world.eventBus)
+    require("src.core.greatsword").register(rules)
+    local map = assert(loadfile("src/systems/map_renderer.lua", "t", env))()
+    map.init = nil -- Skip GPU resources; load the real collision grid.
+    map:loadMap(require("src.utils.map_generator").generateMap("church", 30, 32))
+    world:addSystem(map)
+    for _, name in ipairs({"turn", "movement", "input", "fog_of_war"}) do
+        world:addSystem(copyMethods(require("src.systems." .. name)))
+    end
+    local fog = world:getSystem("FogOfWar")
+    fog:loadMap(map.width, map.height)
+    fog:update(world, 0)
+    local input = world:getSystem("InputSystem")
+    input:setTurnSystem(world:getSystem("TurnSystem"))
+    input:setRuleEngine(rules)
+    input:setRenderedCamera(20, 7, 5, 2560, 1440)
+    world:getSystem("MovementSystem"):setRuleEngine(rules)
+    game.world, game.playerId, game.inputSystem = world, player, input
+    game.currentMapType = "church"
+    local trace = {turns = 0, rolls = 0, requests = 0}
+    world.eventBus:on("PlayerTurnEnd", function() trace.turns = trace.turns + 1 end)
+    world.eventBus:on("ActionControlResolved", function() trace.rolls = trace.rolls + 1 end)
+    world.eventBus:on("AbilityUse", function(data)
+        trace.requests, trace.request = trace.requests + 1, data
+    end)
+    world.eventBus:on("AbilityUsed", function(data) trace.used = data end)
+    world.eventBus:on("DamageRequest", function(data) trace.target = data.target end)
+    return game, env.love, trace, prototypes
+end
+
 return function(register)
+    register("hotbar and mouse leap to open two/three-tile landings, including loose loot", function()
+        for _, case in ipairs({{19, 2}, {20, 3}, {19, 2, true}}) do
+            local game, callbacks, trace = createChurchGame()
+            local world, player = game.world, game.playerId
+            local stats = world:getComponent(player, "Stats")
+            stats.base.agility = case[1]
+            local tx, energy = 20 + case[2], stats.current.energy
+            local loot = case[3] and world:spawn({Position = {x = tx, y = 7},
+                InventoryItem = {itemId = "consumable_bandage"}})
+            callbacks.keypressed("5")
+            local token = game.inputSystem.pendingActionToken
+            assertTrue(token)
+            callbacks.mousepressed(1280 + 80 * case[2], 720, 1)
+            assertEqual(trace.requests, 1)
+            assertEqual(trace.request.actionToken, token)
+            assertEqual(trace.used.abilityId, "gs_wolf_leap")
+            assertEqual(trace.used.targetX, tx)
+            assertEqual(trace.used.targetY, 7)
+            assertEqual(world:getComponent(player, "Position").x, tx)
+            assertEqual(stats.current.energy, energy - 8)
+            assertEqual(world:getComponent(player, "Ability").cooldowns.gs_wolf_leap, 6)
+            assertEqual(trace.turns, 1)
+            assertEqual(trace.rolls, 1)
+            if loot then
+                assertEqual(world:getComponent(loot, "InventoryItem").itemId, "consumable_bandage")
+                assertEqual(world:getComponent(loot, "Position").x, tx)
+                assertEqual(world:getComponent(loot, "Position").y, 7)
+            end
+        end
+    end)
+
+    register("Step Slash click takes an empty step and attacks only the shifted arc", function()
+        for _, y in ipairs({6, 7, 8}) do
+            local game, callbacks, trace, prototypes = createChurchGame()
+            local enemy = prototypes:spawn("goblin", {Position = {x = 22, y = y}})
+            callbacks.keypressed("2")
+            callbacks.mousepressed(1360, 720, 1)
+            assertEqual(trace.requests, 1)
+            assertEqual(trace.request.targetX, 21)
+            assertEqual(trace.used.targetX, 22)
+            assertEqual(trace.used.targetY, 7)
+            assertEqual(trace.target, enemy)
+            assertEqual(game.world:getComponent(game.playerId, "Position").x, 21)
+            assertEqual(trace.turns, 1)
+            assertEqual(trace.rolls, 1)
+        end
+    end)
+
+    register("aim rejects invalid landings and empty slash arcs before committing an action", function()
+        local game, callbacks, trace = createChurchGame()
+        local world, player = game.world, game.playerId
+        local stats = world:getComponent(player, "Stats")
+        local energy = stats.current.energy
+        world:spawn({Position = {x = 21, y = 7}, InventoryItem = {}, Solid = {}})
+        world:spawn({Position = {x = 19, y = 7}, Actor = {}})
+        for _, case in ipairs({{"5", 0}, {"5", 1}, {"5", -1}, {"5", 3}, {"2", 0, -1}}) do
+            callbacks.keypressed(case[1])
+            callbacks.mousepressed(1280 + 80 * case[2], 720 + 80 * (case[3] or 0), 1)
+            callbacks.keypressed("escape")
+        end
+        assertEqual(trace.requests, 0)
+        assertEqual(trace.turns, 0)
+        assertEqual(stats.current.energy, energy)
+        assertEqual(world:getComponent(player, "Position").x, 20)
+    end)
+
     register("keyboard bump requests basic attack without collision movement", function()
         local f = createFixture({enemyPosition = {x = 3, y = 2}})
         f.inputSystem:handleMove({dx = 1, dy = 0})
@@ -341,36 +448,273 @@ return function(register)
         assertEqual(f.counts.collisions, 0)
         assertEqual(f.counts.playerTurnEnds, 1)
     end)
-    register("shared viewport scales and normal startup window bounds", function()
+    register("native viewport uses the fixed 2K canvas and scale", function()
         local Viewport = require("src.ui.viewport")
-        local Config = require("src.config")
-        assertEqual(Viewport.worldScale(320, 240), 1)
-        assertEqual(Viewport.worldScale(640, 480), 2)
-        assertEqual(Viewport.worldScale(1920, 1080), 4)
-        assertEqual(Viewport.worldScale(2560, 1440), 6)
-        assertEqual(Viewport.uiScale(320, 240), 0.5)
-        assertEqual(Viewport.uiScale(640, 480), 1)
-        assertEqual(Viewport.uiScale(2560, 1440), 3, "UI scale is capped at 3")
-        assertEqual(Viewport.worldScale(nil, 480), Config.SCALE, "invalid world dimensions use legacy scale")
-        assertEqual(Viewport.uiScale(640, 0), 1, "invalid UI dimensions use reference scale")
+        local Layout = require("src.ui.layout_2k")
+        local Coordinates = require("src.core.coordinates")
+        local width, height, scale = 2560, 1440, Viewport.worldScale()
+        assertEqual(width, Layout.W)
+        assertEqual(height, Layout.H)
+        assertEqual(scale, 5)
+        assertEqual(Viewport.uiScale(2560, 1440), Layout.UI_ART)
+        assertEqual(Viewport.startupSize, nil, "production has no adaptive startup sizing")
+        assertEqual(Layout.TILE, Coordinates.TILE_SIZE * scale)
 
-        local width, height = Viewport.startupSize(2560, 1440)
-        assertEqual(width, 2176, "QHD startup uses the 85% 16:9 cap")
-        assertEqual(height, 1224)
-        width, height = Viewport.startupSize(1024, 768)
-        assertEqual(width, 869, "small desktop uses a bounded 4:3 fallback")
-        assertEqual(height, 652)
-        width, height = Viewport.startupSize(nil, nil)
-        assertEqual(width, 640, "unknown desktop retains conf width")
-        assertEqual(height, 480, "unknown desktop retains conf height")
+        local cameraX, cameraY = 21, 19
+        local offsetX, offsetY = Coordinates.cameraOffsets(
+            cameraX, cameraY, width, height, scale
+        )
+        local tileX, tileY = Coordinates.tileToScreen(
+            cameraX, cameraY, cameraX, cameraY, width, height, scale, offsetX, offsetY
+        )
+        local centerX, centerY = Coordinates.projectWorldPoint(
+            (cameraX - 1) * Coordinates.TILE_SIZE + Coordinates.TILE_SIZE / 2,
+            (cameraY - 1) * Coordinates.TILE_SIZE + Coordinates.TILE_SIZE / 2,
+            offsetX, offsetY, scale
+        )
+        assertEqual(tileX * scale, 1240, "player tile starts at the fixed world center")
+        assertEqual(tileY * scale, 680, "player tile starts at the fixed world center")
+        assertEqual(centerX, 1280, "camera centers the player's tile horizontally")
+        assertEqual(centerY, 720, "camera centers the player's tile vertically")
+    end)
+    register("LÖVE startup configuration requests only 2K exclusive fullscreen", function()
+        local previousLove = rawget(_G, "love")
+        _G.love = {}
+        local ok, err = pcall(function()
+            dofile("src/conf.lua")
+            local config = {window = {}, modules = {}}
+            love.conf(config)
+            assertEqual(config.window.width, 2560)
+            assertEqual(config.window.height, 1440)
+            assertEqual(config.window.fullscreen, true)
+            assertEqual(config.window.fullscreentype, "exclusive")
+            assertEqual(config.window.display, 1)
+            assertEqual(config.window.resizable, false)
+            assertEqual(config.window.highdpi, false)
+            assertEqual(config.window.usedpiscale, false)
+            assertEqual(config.modules.audio, false)
+            assertEqual(config.window.minwidth, nil)
+            assertEqual(config.window.minheight, nil)
+        end)
+        _G.love = previousLove
+        if not ok then error(err, 0) end
     end)
 
-    register("screen clicks use presented camera, zoom, dimensions and logical fallback", function()
-        local f = createFixture()
+    register("display and boot failures terminate without an interactive error screen", function()
+        local diagnostic, status
+        local env = copyMethods(_G)
+        env.io = {stderr = {write = function(_, text) diagnostic = text end}}
+        env.love = {
+            window = {getMode = function()
+                return 2560, 1440, {fullscreen = false, fullscreentype = "exclusive"}
+            end},
+            graphics = {getDimensions = function() return 2560, 1440 end},
+            event = {quit = function(code) status = code end},
+        }
+        assert(loadfile("src/conf.lua", "t", env))()
+        local exit = env.love.errorhandler("test boot error")
+        assertTrue(diagnostic:find("test boot error", 1, true))
+        assertEqual(exit(), 1)
+
+        local game = assert(loadfile("src/main.lua", "t", env))()
+        env.love.load({"--smoke"})
+        assertEqual(status, 1)
+        assertEqual(game.world, nil)
+        assertTrue(diagnostic:find("独占全屏", 1, true))
+    end)
+
+    register("closed right dock leaves the visible eastern tiles playable", function()
+        local f = createFixture({enemyPosition = {x = 9, y = 2}})
+        f.inputSystem._screenToWorldTile = require("src.systems.input")._screenToWorldTile
+        local env = copyMethods(_G)
+        local function noop() end
+        local scale = 1
+        local mx, my = 1840, 720 -- seven tiles east, inside the closed dock
+        env.love = {
+            mouse = {getPosition = function() return mx, my end},
+            graphics = {clear = noop, push = noop, scale = function(n) scale = n end,
+                pop = function() scale = 1 end},
+        }
+        local game = assert(loadfile("src/main.lua", "t", env))()
+        game.world, game.inputSystem = f.world, f.inputSystem
+        f.mapRenderer.draw = function() assertEqual(scale, 5) end
+        game.combatFeedback = {drawScreen = function(_, project)
+            assertEqual(scale, 1, "screen feedback must run after the world pop")
+            local x, y = project(24, 24)
+            assertEqual(x, 1280)
+            assertEqual(y, 720)
+        end}
+        env.love.draw()
+        assertEqual(game.hoveredEntity.id, f.enemyId)
+        env.love.keypressed("1")
+        assertEqual(game.selectedAbility, "basic_attack")
+        env.love.mousepressed(1300, 1380, 1)
+        assertTrue(f.inputSystem:isInAimMode(), "a HUD click must not consume aim")
+        env.love.mousepressed(mx, my, 2)
+        assertEqual(game.selectedAbility, nil)
+        env.love.keypressed("right")
+        assertEqual(#f.inputSystem.keyBuffer, 1)
+        env.love.keypressed("i")
+        assertEqual(#f.inputSystem.keyBuffer, 0)
+        env.love.mousepressed(mx, my, 1)
+        env.love.keypressed("escape")
+        game.characterModal = require("src.ui.character_modal").create()
+        env.love.keypressed("k")
+        env.love.mousepressed(1360, 720, 1)
+        env.love.keypressed("k")
+        assertEqual(f.counts.moves, 0, "both modals must capture world clicks")
+        env.love.mousepressed(mx, my, 1)
+        assertEqual(f.counts.moves, 1, "closed dock must not prevent the enemy approach")
+    end)
+
+    register("passive HUD bounds do not split explored church tiles or intercept pathing", function()
+        for _, case in ipairs({
+            {1964, 320, 29, 2}, {2000, 320, 29, 2}, -- same tile, straddles inspector edge
+            {480, 1080, 10, 12}, -- empty upper log area
+            {480, 100, 10, 4, 12}, -- outside the actual objective plate
+        }) do
+            local game, callbacks = createChurchGame()
+            local y = case[5] or 7
+            game.world:setComponent(game.playerId, "Position", {x = 20, y = y})
+            game.inputSystem:setRenderedCamera(20, y, 5, 2560, 1440)
+            local fog = game.world:getSystem("FogOfWar")
+            fog:update(game.world, 0)
+            fog.explored[case[4]][case[3]] = true
+            callbacks.mousepressed(case[1], case[2], 1)
+            local goal = game.inputSystem.autoMoveTarget
+            assertTrue(goal, "explored floor must start pathing under passive HUD bounds")
+            assertEqual(goal.x, case[3])
+            assertEqual(goal.y, case[4])
+        end
+    end)
+
+    register("solid trees and bushes retain a grass floor behind fading canopies", function()
+        local env = copyMethods(_G)
+        local grass, edge, drawn = {}, {}, {}
+        env.love = {graphics = {
+            setColor = function() end,
+            draw = function(_, quad, x)
+                drawn[x] = drawn[x] or {}
+                table.insert(drawn[x], quad)
+            end,
+        }}
+        local map = assert(loadfile("src/systems/map_renderer.lua", "t", env))()
+        map.floorQuads[15] = grass
+        map.floorQuads[0] = edge
+        map:loadMap({".^+."})
+        map:draw(2, 1, 0, 0)
+        assertEqual(drawn[16][1], grass, "tree base needs grass")
+        assertEqual(drawn[32][1], grass, "bush base needs grass")
+        assertEqual(#drawn[16], 1, "opaque centre must not double-draw")
+        assertEqual(drawn[0][1], grass, "back transparent forest notches with turf")
+        assertEqual(drawn[0][2], edge, "original transition remains on top")
+        assertTrue(map:isSolid(2, 1) and map:isSolid(3, 1))
+        assertEqual(map.floorBitmasks[1][1], 0, "neighbouring floor edges must not change")
+        assertEqual(map.floorBitmasks[1][4], 0)
+        drawn = {}
+        map:draw(2, 1, 0, 0, {getFogAlpha = function() return 1 end})
+        assertEqual(next(drawn), nil, "grass must not reveal hidden terrain")
+    end)
+
+    register("forest and church share the presented tile offset and hide unknown markers", function()
+        local env = copyMethods(_G)
+        local color, drawn
+        env.love = {graphics = {
+            setColor = function(...) color = {...} end,
+            rectangle = function(_, x, y)
+                drawn[#drawn + 1] = {x = x, y = y, alpha = color[4]}
+            end,
+        }}
+        local map = assert(loadfile("src/systems/map_renderer.lua", "t", env))()
+        local markers = {}
+        local renderer = {drawPassageMarker = function(_, x, y, isChurch)
+            markers[#markers + 1] = {x = x, y = y, isChurch = isChurch}
+        end}
+        map.world = {getSystem = function(_, name)
+            assertEqual(name, "RenderSystem")
+            return renderer
+        end}
+        local cameraX = 2.265625
+        local ox, oy = require("src.core.coordinates").cameraOffsets(cameraX, 1, 2560, 1440, 5)
+        for _, row in ipairs({"..E", "#.E"}) do
+            local fog = {getFogAlpha = function() return 1 end}
+            map:loadMap({row})
+            markers = {}
+            assertEqual(map:isSolid(3, 1), false, "passage must remain walkable")
+            drawn = {}
+            map:draw(cameraX, 1, ox, oy, fog)
+            assertEqual(#drawn, 0, "unexplored floor and markers must leave the backdrop untouched")
+            function fog:getFogAlpha(x) return x == 3 and 0.5 or 1 end
+            map:draw(cameraX, 1, ox, oy, fog)
+            local memory = drawn[#drawn]
+            assertTrue(#drawn >= 2, "remembered entrance or exit needs a marker and fog")
+            assertEqual(memory.x, 32 + ox)
+            assertEqual(memory.y, oy)
+            assertTrue(memory.alpha > 0 and memory.alpha < 1, "remembered terrain remains dimly visible")
+            assertEqual(table.concat(color, ","), "1,1,1,1", "terrain tint must not affect actors")
+            assertEqual(#markers, 0, "unknown and remembered entrances must not show a lantern")
+            drawn = {}
+            function fog:getFogAlpha(x) return x == 3 and 0 or 1 end
+            map:draw(cameraX, 1, ox, oy, fog)
+            assertEqual(#markers, 1, "draw exactly one lantern over the visible passage")
+            assertEqual(markers[1].isChurch, row == "#.E")
+            assertEqual(markers[1].x, 32 + ox)
+            assertEqual(markers[1].y, oy)
+            assertTrue(drawn[#drawn].alpha < 0.2, "marker tint must leave the terrain readable")
+        end
+    end)
+
+    register("moving camera keeps the full tactical field clear and pointer projection aligned", function()
+        local Layout = require("src.ui.layout_2k")
+        local Coordinates = require("src.core.coordinates")
+        local f = createFixture({enemyPosition = {x = 21, y = 20}})
+        f.mapRenderer.width, f.mapRenderer.height = 60, 60
+        f.inputSystem._screenToWorldTile = require("src.systems.input")._screenToWorldTile
+        f.world:setComponent(f.playerId, "Position", {x = 20, y = 20})
+        local tween = {active = true}
+        f.world:addComponent(f.playerId, "PositionTween", tween)
+        local function noop() end
+        local mx, my, projectedX, projectedY
+        local env = copyMethods(_G)
+        env.love = {mouse = {getPosition = function() return mx, my end},
+            graphics = {clear = noop, push = noop, scale = noop, pop = noop}}
+        local game = assert(loadfile("src/main.lua", "t", env))()
+        game.world, game.inputSystem = f.world, f.inputSystem
+        game.combatFeedback = {drawScreen = function(_, project)
+            projectedX, projectedY = project(20 * 16 + 8, 19 * 16 + 8)
+        end}
+        f.mapRenderer.draw = noop
+        for _, case in ipairs({
+            {0, 0, 0}, {0, -1, 0}, {0, 1, 0}, {-1, 0, -1}, {1, 0, 1},
+            {-0.625, 0.5, -0.625}, {-3, 3, -1}, {3, -3, 1},
+        }) do
+            tween.visualX, tween.visualY = 20 + case[1], 20 + case[2]
+            mx, my = 1280 + (1 - case[3]) * 80, 720
+            env.love.draw()
+            local camera = f.inputSystem.renderedCamera
+            assertEqual(camera.x, 20 + case[3])
+            assertEqual(camera.y, 20)
+            assertEqual(tween.visualY, 20 + case[2], "camera must not change sprite animation")
+            assertEqual(projectedX, mx)
+            assertEqual(projectedY, my)
+            assertEqual(game.hoveredEntity.id, f.enemyId)
+            local left, top = Coordinates.projectWorldPoint(12 * 16, 12 * 16,
+                camera.offsetX, camera.offsetY, camera.scale)
+            assertTrue(left >= Layout.LOG.x + Layout.LOG.w + 8)
+            assertTrue(left + Layout.FOG.w <= Layout.INSPECT.x - 8)
+            assertTrue(top - 40 >= Layout.BOSS.y + Layout.BOSS.h)
+            assertTrue(top + Layout.FOG.h < Layout.CONSOLE.y)
+        end
+    end)
+
+    register("screen clicks and hover use the exact presented tween camera", function()
+        local f = createFixture({enemyPosition = {x = 22, y = 19}})
         local InputSystem = require("src.systems.input")
+        f.inputSystem._screenToWorldTile = InputSystem._screenToWorldTile
         local Coordinates = require("src.core.coordinates")
         local Config = require("src.config")
         local Viewport = require("src.ui.viewport")
+        local width, height, scale = 2560, 1440, Viewport.worldScale()
         f.mapRenderer.width = 60
         f.mapRenderer.height = 60
         f.world:setComponent(f.playerId, "Position", {x = 21, y = 19})
@@ -378,81 +722,90 @@ return function(register)
             active = true,
             visualX = 20.327118150039,
             visualY = 19.4,
-            targetX = 22,
-            targetY = 20,
+            targetX = 21,
+            targetY = 19,
         })
 
         local previousLove = rawget(_G, "love")
-        local viewportWidth, viewportHeight = 640, 480
         _G.love = {graphics = {
-            getWidth = function() return viewportWidth end,
-            getHeight = function() return viewportHeight end,
+            getWidth = function() return width end,
+            getHeight = function() return height end,
         }}
         local ok, err = pcall(function()
-            local function pointForTile(tileX, tileY, cameraX, cameraY, width, height, scale)
-                local x, y = Coordinates.tileToScreen(
-                    tileX, tileY, cameraX, cameraY, width, height, scale
-                )
-                return math.floor((x + Config.TILE_SIZE / 2) * scale),
-                    math.floor((y + Config.TILE_SIZE / 2) * scale)
-            end
-
-            local presentedCameraX, presentedCameraY = 20.327118150039, 19.4
-            local viewports = {
-                {width = 320, height = 240, scale = 1},
-                {width = 640, height = 480, scale = 2},
-                {width = 2560, height = 1440, scale = 6},
-            }
-            for _, viewport in ipairs(viewports) do
-                viewportWidth, viewportHeight = viewport.width, viewport.height
-                local scale = Viewport.worldScale(viewportWidth, viewportHeight)
-                assertEqual(scale, viewport.scale)
-                f.inputSystem:setRenderedCamera(
-                    presentedCameraX, presentedCameraY, scale, viewportWidth, viewportHeight
-                )
-                local x, y = pointForTile(
-                    22, 21, presentedCameraX, presentedCameraY,
-                    viewportWidth, viewportHeight, scale
-                )
-                local tileX, tileY = InputSystem._screenToWorldTile(f.inputSystem, x, y)
-                assertEqual(tileX, 22, "horizontal tile endpoint must round-trip at each zoom")
-                assertEqual(tileY, 21, "vertical tile endpoint must round-trip at each zoom")
-            end
-
-            -- Until a new frame is drawn after resize, use the dimensions and zoom
-            -- attached to the last presented camera rather than live window values.
-            viewportWidth, viewportHeight = 640, 480
-            local resizeCameraX, resizeCameraY, resizeScale = 20.167995983682, 19.125, 2
+            local cameraX, cameraY = Viewport.cameraPosition(
+                f.world:getComponent(f.playerId, "Position"),
+                f.world:getComponent(f.playerId, "PositionTween")
+            )
+            local offsetX, offsetY = Coordinates.cameraOffsets(
+                cameraX, cameraY, width, height, scale
+            )
             f.inputSystem:setRenderedCamera(
-                resizeCameraX, resizeCameraY, resizeScale, viewportWidth, viewportHeight
+                cameraX, cameraY, scale, width, height, offsetX, offsetY
             )
-            local x, y = pointForTile(
-                22, 21, resizeCameraX, resizeCameraY, viewportWidth, viewportHeight, resizeScale
+            local tileLeftX, tileLeftY = Coordinates.tileToScreen(
+                22, 19, cameraX, cameraY, width, height, scale, offsetX, offsetY
             )
-            viewportWidth, viewportHeight = 2560, 1440
-            local tileX, tileY = InputSystem._screenToWorldTile(f.inputSystem, x, y)
-            assertEqual(tileX, 22, "resize before redraw must keep the last presented horizontal transform")
-            assertEqual(tileY, 21, "resize before redraw must keep the last presented vertical transform")
+            local screenX = math.floor((tileLeftX + Config.TILE_SIZE / 2) * scale)
+            local screenY = math.floor((tileLeftY + Config.TILE_SIZE / 2) * scale)
+            local tileX, tileY = InputSystem._screenToWorldTile(f.inputSystem, screenX, screenY)
+            assertEqual(tileX, 22, "screen input must retain the rendered tweened camera")
+            assertEqual(tileY, 19, "screen input must retain the rendered tweened camera")
 
-            -- A completed resized frame may use both a new scale and a new tween camera.
-            local resizedCameraX, resizedCameraY = 23.7, 22.7
-            local resizedScale = Viewport.worldScale(viewportWidth, viewportHeight)
-            f.inputSystem:setRenderedCamera(
-                resizedCameraX, resizedCameraY, resizedScale, viewportWidth, viewportHeight
+            local fog = {isVisible = function(_, x, y) return x == 22 and y == 19 end}
+            local hoveredTile, hoveredEntityId =
+                f.inputSystem:getHoveredTarget(screenX, screenY, fog)
+            assertEqual(hoveredTile.x, 22)
+            assertEqual(hoveredTile.y, 19)
+            assertEqual(hoveredEntityId, f.enemyId, "hover reports the visible entity id")
+            local hiddenTile, hiddenEntity =
+                f.inputSystem:getHoveredTarget(screenX, screenY, {isVisible = function() return false end})
+            assertEqual(hiddenTile, nil, "unseen tiles must not be exposed as hover")
+            assertEqual(hiddenEntity, nil, "unseen entities must not be exposed as hover")
+            local lootId = f.world:spawn({
+                Position = {x = 23, y = 19},
+                InventoryItem = {itemId = "consumable_bandage", quantity = 1},
+            })
+            local lootLeftX, lootLeftY = Coordinates.tileToScreen(
+                23, 19, cameraX, cameraY, width, height, scale, offsetX, offsetY
             )
-            x, y = pointForTile(
-                24, 23, resizedCameraX, resizedCameraY,
-                viewportWidth, viewportHeight, resizedScale
+            local lootScreenX = math.floor((lootLeftX + Config.TILE_SIZE / 2) * scale)
+            local lootScreenY = math.floor((lootLeftY + Config.TILE_SIZE / 2) * scale)
+            local lootTile, hoveredLootId = f.inputSystem:getHoveredTarget(
+                lootScreenX, lootScreenY,
+                {isVisible = function(_, x, y) return x == 23 and y == 19 end}
             )
-            tileX, tileY = InputSystem._screenToWorldTile(f.inputSystem, x, y)
-            assertEqual(tileX, 24, "new zoom/camera must hit its presented horizontal tile")
-            assertEqual(tileY, 23, "new zoom/camera must hit its presented vertical tile")
+            assertEqual(lootTile.x, 23)
+            assertEqual(hoveredLootId, lootId, "visible ground loot is surfaced for inspect")
+            local worldFog = copyMethods(require("src.systems.fog_of_war"))
+            f.world:addSystem(worldFog)
+            worldFog:loadMap(60, 60)
+            f.inputSystem:handleClick(screenX, screenY)
+            assertEqual(f.counts.moves, 0, "unexplored clicks cannot start auto-movement")
+            assertEqual(#f.engine.abilityUses, 0)
+            worldFog:update(f.world, 0)
+            f.inputSystem:handleClick(screenX, screenY)
+            assertEqual(f.engine.abilityUses[1].abilityId, "basic_attack",
+                "the click must attack the enemy on the tween-projected tile")
+            assertEqual(f.engine.abilityUses[1].targetX, 22)
+            assertEqual(f.engine.abilityUses[1].targetY, 19)
+            assertEqual(f.counts.playerTurnEnds, 1)
 
+            f.events:emit("TurnEnd", {})
+            f.engine.definitions.basic_attack.effectAreaFunc = function(_, _, x, y)
+                return {{x = x, y = y}}
+            end
+            f.inputSystem:handleKey("1")
+            worldFog:loadMap(60, 60)
+            f.inputSystem:handleAimClick(screenX, screenY)
+            assertEqual(#f.engine.abilityUses, 1, "aim cannot select an unseen enemy")
+            worldFog:update(f.world, 0)
+            f.inputSystem:handleAimClick(screenX, screenY)
+            assertEqual(f.engine.abilityUses[2].targetX, 22)
+            assertEqual(f.engine.abilityUses[2].targetY, 19)
+            assertEqual(f.counts.playerTurnEnds, 2)
             f.inputSystem:clearRenderedCamera()
-            x, y = pointForTile(22, 19, 21, 19, viewportWidth, viewportHeight, resizedScale)
-            tileX, tileY = InputSystem._screenToWorldTile(f.inputSystem, x, y)
-            assertEqual(tileX, 22, "pre-render/transition fallback must use the logical camera")
-            assertEqual(tileY, 19)
+            assertEqual(f.inputSystem:_screenToWorldTile(screenX, screenY), nil,
+                "after map transitions clicks must wait for the next presented frame")
         end)
         _G.love = previousLove
         if not ok then error(err, 0) end

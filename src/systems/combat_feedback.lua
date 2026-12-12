@@ -1,17 +1,28 @@
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
 local Skin = require("src.ui.skin")
+local Layout = require("src.ui.layout_2k")
+local Names = require("src.ui.names")
 
 local CombatFeedback = {}
 
 local LABEL_DURATION = 0.9
-local LABEL_DRIFT = 18
+local LABEL_DRIFT = 38
 local LOG_LIMIT = 80
-local FONT_SIZE = 8
+local SCREEN_FONT_SIZE = 30
+local FONT_SIZE = SCREEN_FONT_SIZE
+-- Labels that land on the same actor, or on world positions close enough for
+-- their text to overlap, are stacked into deterministic lanes instead of
+-- sharing one y. The lane height covers the font plus the whole drift, so two
+-- lanes can never cross while both labels are alive.
+local LABEL_LANE_HEIGHT = FONT_SIZE + LABEL_DRIFT + 2
+local LABEL_MAX_LANES = 6
+local LABEL_OVERLAP_X = 2
+local LABEL_OVERLAP_Y = 1
 
 local COLORS = {
     white = {1, 0.97, 0.88, 1},
-    red = {0.95, 0.27, 0.25, 1},
+    red = {1, 0.39, 0.32, 1},
     gold = {1, 0.68, 0.18, 1},
     steel = {0.48, 0.72, 0.88, 1},
     gray = {0.72, 0.74, 0.76, 1},
@@ -23,24 +34,8 @@ local COLORS = {
 }
 
 local STATUS_NAMES = {
-    bleeding = "流血",
-    bleed = "流血",
-    stunned = "眩晕",
-    stun = "眩晕",
-    knockback = "击退",
-    confused = "困惑",
-    gs_stance_buff = "大剑架势",
-    gs_stance_heavy_buff = "重装架势",
-    gs_stance_light_buff = "轻装架势",
-    gs_brutal_training_buff = "残酷训练",
-    strength = "强健",
-    passive_strength_buff = "力量",
-    shield = "护盾",
-    burning = "燃烧",
-    poisoned = "中毒",
-    poison = "中毒",
-    weakened = "虚弱",
-    slowed = "迟缓",
+    bleed = "流血", stun = "眩晕", knockback = "击退",
+    poisoned = "中毒", poison = "中毒", weakened = "虚弱", slowed = "迟缓",
 }
 
 local STATUS_COLORS = {
@@ -76,25 +71,6 @@ local function isCompanionStatus(buffId)
     local id = type(buffId) == "string" and buffId:lower() or ""
     return COMPANION_STATUS[id] == true
 end
-
-local ITEM_NAMES = {
-    weapon_greatsword = "大剑",
-    weapon_shortsword = "短剑",
-    weapon_battle_axe = "战斧",
-    weapon_dagger = "匕首",
-    weapon_spear = "长矛",
-    weapon_mace = "钉头锤",
-    weapon_longbow = "长弓",
-    weapon_fire_wand = "火焰法杖",
-    weapon_longsword = "长剑",
-    weapon_iron_sword = "铁剑",
-    equipment_leather_armor = "皮甲",
-    equipment_iron_helmet = "铁盔",
-    equipment_chainmail = "锁子甲",
-    consumable_bandage = "绷带",
-    consumable_health_potion = "生命药水",
-    consumable_energy_potion = "能量药水",
-}
 
 local COMPASS_NAMES = {
     n = "北方",
@@ -172,7 +148,7 @@ local function statusName(buffId)
     local id = type(buffId) == "string" and buffId:lower() or ""
     -- Never fall back to the raw identifier: a status the table does not know
     -- is still announced, but only as a generic status.
-    return STATUS_NAMES[id] or "状态"
+    return Names.BUFF[id] or STATUS_NAMES[id] or "状态"
 end
 
 local function statusColor(buffId)
@@ -180,33 +156,63 @@ local function statusColor(buffId)
     return STATUS_COLORS[id] or COLORS.purple
 end
 
-local function itemName(itemId)
-    if type(itemId) ~= "string" then return "物品" end
-    return ITEM_NAMES[itemId] or ("物品（" .. itemId .. "）")
+-- Lowest free lane for a label at this world position. Lanes are recomputed
+-- from the live labels every time, so an expired label releases its lane.
+local function acquireLane(self, tileX, tileY)
+    local used = {}
+    local oldest, oldestStatus
+    for _, label in ipairs(self.labels) do
+        if math.abs(label.tileX - tileX) <= LABEL_OVERLAP_X
+            and math.abs(label.tileY - tileY) <= LABEL_OVERLAP_Y then
+            local lane = label.lane or 0
+            used[lane] = true
+            if not oldest or label.elapsed > oldest.elapsed then oldest = label end
+            if label.statusId and (not oldestStatus or label.elapsed > oldestStatus.elapsed) then
+                oldestStatus = label
+            end
+        end
+    end
+    for lane = 0, LABEL_MAX_LANES - 1 do
+        if not used[lane] then return lane, nil end
+    end
+    -- Status events already have a persistent icon and log entry. Their
+    -- history must never displace the only hit visible on another actor.
+    local retire = oldestStatus or oldest
+    return retire.lane, retire
 end
 
-local function bossDisplayName(name)
-    if type(name) ~= "string" or name == "" then
-        return "狂怒蓝狼（Mad Blue Wolf）"
-    end
-    local lower = name:lower()
-    if lower == "the mad blue wolf" or lower == "mad blue wolf" or lower == "mad_blue_wolf" then
-        return "狂怒蓝狼（" .. name .. "）"
-    end
-    return name
+local LABEL_BASE_OFFSET = 12
+
+local function labelOffsetY(label)
+    return -LABEL_BASE_OFFSET - (label.lane or 0) * LABEL_LANE_HEIGHT
+        - LABEL_DRIFT * math.min(1, math.max(0, label.elapsed / label.duration))
 end
 
-local function createLabel(self, entityId, text, color, eventData)
+local function createLabel(self, entityId, text, color, eventData, statusId)
     local tileX, tileY = getTile(self.world, entityId, eventData)
     if tileX == nil or tileY == nil or type(text) ~= "string" or text == "" then
         return false
     end
 
+    local lane, retire = acquireLane(self, tileX, tileY)
+    if statusId and retire and not retire.statusId then return false end
+    if retire then
+        for index = #self.labels, 1, -1 do
+            if self.labels[index] == retire then
+                table.remove(self.labels, index)
+                break
+            end
+        end
+    end
+
     self.labels[#self.labels + 1] = {
+        entity = entityId,
+        statusId = statusId,
         text = text,
         color = copyColor(color),
         tileX = tileX,
         tileY = tileY,
+        lane = lane,
         elapsed = 0,
         duration = LABEL_DURATION,
     }
@@ -340,38 +346,211 @@ local function createCombatFeedback(world, bus)
         end
     end
 
-    function self:drawWorld(offsetX, offsetY, ...)
-        local runtimeLove = rawget(_G, "love")
-        local graphics = runtimeLove and runtimeLove.graphics
-        if not graphics or type(graphics.print) ~= "function" or #self.labels == 0 then return end
-
-        offsetX = isFinite(offsetX) and offsetX or 0
-        offsetY = isFinite(offsetY) and offsetY or 0
-
-        if type(graphics.push) == "function" then graphics.push("all") end
-        local font = Skin.getFont(FONT_SIZE)
-        if font and type(graphics.setFont) == "function" then graphics.setFont(font) end
-
-        for _, label in ipairs(self.labels) do
-            local progress = math.min(1, math.max(0, label.elapsed / label.duration))
-            local alpha = 1 - progress
-            local worldX, worldY = Coordinates.tileToWorld(label.tileX, label.tileY)
-            local x = worldX + offsetX + Config.TILE_SIZE / 2
-            local y = worldY + offsetY - 8 - LABEL_DRIFT * progress
-            local width = font and type(font.getWidth) == "function" and font:getWidth(label.text) or (#label.text * FONT_SIZE * 0.55)
-            x = x - width / 2
-
-            graphics.setColor(0.02, 0.02, 0.02, alpha)
-            graphics.print(label.text, x - 1, y - 1)
-            graphics.print(label.text, x + 1, y - 1)
-            graphics.print(label.text, x - 1, y + 1)
-            graphics.print(label.text, x + 1, y + 1)
-            local color = label.color
-            graphics.setColor(color[1], color[2], color[3], (color[4] or 1) * alpha)
-            graphics.print(label.text, x, y)
+    -- Only this pass projects moving entities into native screen pixels.
+    -- Reserve ink, not transparent canvas padding. A measured layout then
+    -- resolves overlaps across tiles (including diagonals and different ages).
+    function self:drawScreen(project, visible)
+        local g = love and love.graphics
+        if not g or not g.print or not project then return false end
+        local obstacles, actors, targets = {Layout.CONSOLE, Layout.BOSS}, {}, {}
+        local function overlaps(x, y, w, h)
+            for _, other in ipairs(obstacles) do
+                if x < other.x + other.w + 4 and x + w + 4 > other.x
+                    and y < other.y + other.h + 4 and y + h + 4 > other.y then return true end
+            end
+            return false
         end
+        local function reserve(x, y, w, h)
+            local rect = {x = x, y = y, w = w, h = h}
+            obstacles[#obstacles + 1] = rect
+            return rect
+        end
+        -- A transition may be directly below a wounded player. Protect the
+        -- lantern and its arrow without revealing an unseen exit.
+        local map = self.world.getSystem and self.world:getSystem("MapRenderer")
+        local gate = map and (map.entrancePos or map.exitPos)
+        if gate and (not visible or visible(gate.x, gate.y)) then
+            local gx, gy = project(Coordinates.tileToWorld(gate.x, gate.y))
+            reserve(gx + 12, gy, Layout.TILE - 24, Layout.TILE)
+        end
+        local function place(cx, bottom, w, h, owner)
+            -- If another actor stands north of the recipient, going straight
+            -- up would put damage over the wrong head. Prefer the recipient's
+            -- feet, or their free shoulder before shifting to a second row.
+            if owner then
+                for _, other in ipairs(actors) do
+                    if other ~= owner and math.abs(cx - other.x) < 48 and other.y < owner.y
+                        and owner.y - other.y <= Layout.TILE * 1.6 then
+                        for _, offset in ipairs({{0, 9}, {50 + w / 2, -h - 9}, {-50 - w / 2, -h - 9},
+                                {0, 15 + h}, {0, 21 + 2 * h}}) do
+                            local x = math.floor(cx + offset[1] - w / 2)
+                            local y = math.floor(owner.y + offset[2])
+                            if x >= 8 and x + w <= Layout.W - 8 and y >= 8 and y + h < Layout.CONSOLE.y
+                                and not overlaps(x, y, w, h) then return reserve(x, y, w, h) end
+                        end
+                    end
+                end
+            end
+            for lift = 0, 360, 8 do
+                local y = math.floor(bottom - h - lift)
+                if y < 8 then break end
+                for _, dx in ipairs({0, -20, 20, -40, 40}) do
+                    local x = math.floor(cx + dx - w / 2)
+                    if x >= 8 and x + w <= Layout.W - 8 and y + h <= Layout.H - 8
+                        and not overlaps(x, y, w, h) then return reserve(x, y, w, h) end
+                end
+            end
+            -- At the topmost visible row there may be no room above an
+            -- actor. Prefer the nearest free flank to covering another face.
+            for _, dx in ipairs({-84, 84, -164, 164}) do
+                for down = 0, 160, 8 do
+                    local x, y = math.floor(cx + dx - w / 2), math.floor(bottom + down)
+                    if y >= 8 and y + h <= Layout.H - 8 and x >= 8 and x + w <= Layout.W - 8
+                        and not overlaps(x, y, w, h) then return reserve(x, y, w, h) end
+                end
+            end
+        end
+        g.push("all")
+        local scale = Layout.WORLD_SCALE
+        for _, entity in ipairs(self.world:query({"Position", "Stats", "Renderable"})) do
+            local c, id = entity.components, entity.id
+            local p, tween, art = c.Position, c.PositionTween, c.Renderable
+            if c.Player or (c.Actor and (not visible or visible(p.x, p.y))) then
+                local rx, ry = p.x, p.y
+                if tween and tween.active then rx, ry = tween.visualX, tween.visualY end
+                local wx, wy = Coordinates.tileToWorld(rx, ry)
+                local sx, sy = project(wx + Config.TILE_SIZE / 2, wy + Config.TILE_SIZE)
+                local w = (art.inkWidth or Config.TILE_SIZE) * scale
+                local h = (art.inkHeight or Config.TILE_SIZE) * scale
+                sx, sy = math.floor(sx + 0.5), math.floor(sy + 0.5)
+                reserve(sx - w / 2, sy - h, w, h)
+                local actor = {x = sx, y = sy, top = sy - h, id = id, c = c}
+                actors[#actors + 1], targets[id] = actor, actor
+            end
+        end
+        table.sort(actors, function(a, b)
+            if a.y ~= b.y then return a.y < b.y end
+            return a.x < b.x
+        end)
+        for _, actor in ipairs(actors) do
+            local c = actor.c
+            if c.Player then
+                -- Four quiet corner marks distinguish the player's occupied
+                -- tile from the sprite, whose sword extends above it.
+                for _, dx in ipairs({-1, 1}) do
+                    for _, dy in ipairs({-1, 1}) do
+                        local x, y = actor.x + dx * 38, actor.y - 40 + dy * 38
+                        g.setColor(0.05, 0.05, 0.06, 0.75)
+                        g.rectangle("fill", x - dx * 2, y - dy * 2, -dx * 14, -dy * 4)
+                        g.rectangle("fill", x - dx * 2, y - dy * 2, -dx * 4, -dy * 14)
+                        g.setColor(0.98, 0.83, 0.44, 0.95)
+                        g.rectangle("fill", x, y, -dx * 14, -dy * 3)
+                        g.rectangle("fill", x, y, -dx * 3, -dy * 14)
+                    end
+                end
+            elseif not entityIsBoss(self.world, actor.id) then
+                local stats = c.Stats
+                local hp, maxHp = stats.current.hp or 0, stats.max.hp or 0
+                local hurt = hp > 0 and hp < maxHp
+                local alert = c.AIState and (c.AIState.state == "alerted" or c.AIState.state == "chasing")
+                local active = Names.statuses(c.Buffs)
+                local shown = math.min(2, #active)
+                local overflow = #active - shown
+                local count = shown + (overflow > 0 and 1 or 0)
+                local height = (count > 0 and 58 or 0) + ((hurt or alert) and 12 or 0)
+                local width = math.max(count * 38, hurt and 68 or (alert and 14 or 0))
+                local row = height > 0 and place(actor.x, actor.top - 5, width, height)
+                if row then
+                    actor.top = row.y
+                    local y, cx = row.y + height - 12, row.x + width / 2
+                    if hurt then
+                        local ratio = hp / maxHp
+                        g.setColor(0.04, 0.05, 0.06, 1)
+                        g.rectangle("fill", cx - 34, y, 68, 10)
+                        g.setColor(0.23, 0.16, 0.15, 1)
+                        g.rectangle("fill", cx - 32, y + 2, 64, 6)
+                        g.setColor(0.82, 0.27, 0.19, 1)
+                        g.rectangle("fill", cx - 32, y + 2, math.max(1, math.floor(64 * ratio)), 6)
+                    elseif alert then
+                        g.setColor(0.05, 0.05, 0.06, 0.85)
+                        g.rectangle("fill", cx - 7, y - 2, 14, 14)
+                        g.setColor(0.98, 0.65, 0.21, 1)
+                        for j = -4, 4, 2 do
+                            g.rectangle("fill", cx - 5 + math.abs(j), y + 4 + j, 10 - 2 * math.abs(j), 2)
+                        end
+                    end
+                    for i = 1, count do
+                        local x = cx - count * 19 + (i - 1) * 38
+                        g.setColor(0.035, 0.05, 0.06, 0.95)
+                        g.rectangle("fill", x, row.y, 36, 56)
+                        if i <= shown then
+                            local entry = active[i]
+                            if entry.icon then Skin.icon("overhead/" .. entry.icon, x + 2, row.y + 1) end
+                            Skin.text(g, entry.permanent and "∞" or entry.duration, x, row.y + 33,
+                                36, 20, Skin.PAL.brassHi, "center")
+                        else
+                            Skin.text(g, "+" .. overflow, x, row.y + 17, 36, 20, Skin.PAL.text, "center")
+                        end
+                    end
+                end
+            end
+        end
+        local f = Skin.getFont(SCREEN_FONT_SIZE)
+        if f then g.setFont(f) end
+        local outlines = {{-2,0},{2,0},{0,-2},{0,2},{-2,-2},{2,2},{2,-2},{-2,2}}
+        local drawn, newest = 0, {}
+        for i = #self.labels, 1, -1 do
+            local label = self.labels[i]
+            label.drawn, label.drawX, label.drawY = false, nil, nil
+            label.repeatCount = 1
+            local key = tostring(label.entity) .. ":" .. label.text
+            if newest[key] then
+                newest[key].repeatCount = newest[key].repeatCount + 1
+                label.repeatCount = 0
+            else
+                newest[key] = label
+            end
+        end
+        for i = #self.labels, 1, -1 do
+            if drawn == LABEL_MAX_LANES then break end
+            local label = self.labels[i]
+            local actor = targets[label.entity]
+            -- Ongoing status information belongs to its icon and log entry.
+            -- Keep event records for the UI's short-lived history without
+            -- echoing every gain and removal in front of the actor.
+            if not label.statusId and label.repeatCount > 0
+                and (actor or not visible or visible(label.tileX, label.tileY)) then
+                local wx, wy = Coordinates.tileToWorld(label.tileX, label.tileY)
+                local sx, sy = project(wx + Config.TILE_SIZE / 2, wy)
+                if actor then sx, sy = actor.x, actor.top end
+                local progress = math.min(1, label.elapsed / label.duration)
+                local value = label.text .. (label.repeatCount > 1 and " ×" .. label.repeatCount or "")
+                local w = f and f:getWidth(value) or #value * 16
+                local box = place(sx, sy - 8 - LABEL_DRIFT * progress, w + 8, SCREEN_FONT_SIZE + 8, actor)
+                if box then
+                    -- Keep the hit readable during its rise, then release it
+                    -- quickly rather than leaving a faint dark outline behind.
+                    local alpha = math.min(1, (1 - progress) * 6)
+                    local x = box.x + 4
+                    local y = box.y + 4 + math.floor((SCREEN_FONT_SIZE - (f and f:getHeight() or 30)) / 2)
+                    g.setColor(0.02, 0.03, 0.04, 0.95 * alpha)
+                    for _, o in ipairs(outlines) do g.print(value, x + o[1], y + o[2]) end
+                    local color = label.color
+                    g.setColor(color[1], color[2], color[3], (color[4] or 1) * alpha)
+                    g.print(value, x, y)
+                    label.drawn, label.drawX, label.drawY = true, x, y
+                    drawn = drawn + 1
+                end
+            end
+        end
+        g.pop()
+        return true
+    end
 
-        if type(graphics.pop) == "function" then graphics.pop() end
+    -- Legacy world-space entry point: the screen pass replaced it. Kept as a
+    -- no-op so an older caller cannot draw blurry text inside the zoom.
+    function self:drawWorld()
+        return false
     end
 
     subscribe(bus, "DamageDealt", function(data)
@@ -412,20 +591,28 @@ local function createCombatFeedback(world, bus)
         if type(data) ~= "table" or data.entity == nil then return end
         if isCompanionStatus(data.buffId) then return end
         local name = statusName(data.buffId)
-        local duration = isFinite(data.duration) and ("（" .. tostring(rounded(data.duration)) .. "回合）") or ""
-        createLabel(self, data.entity, name, statusColor(data.buffId), data)
-        self:addLog("获得" .. name .. duration, statusColor(data.buffId))
+        local permanent = data.permanent or data.duration == -1
+        local duration = permanent and "（常驻）" or
+            (isFinite(data.duration) and ("（" .. tostring(rounded(data.duration)) .. "回合）") or "")
+        createLabel(self, data.entity, name, statusColor(data.buffId), data, data.buffId)
+        local actor = getComponent(self.world, data.entity, "Actor")
+        local who = actor and actor.prototypeId and Names.actor(actor.prototypeId) or ""
+        self:addLog(who .. "获得" .. name .. duration, statusColor(data.buffId))
     end)
 
     local function handleBuffRemoved(data)
         if type(data) ~= "table" or data.entity == nil then return end
         if isCompanionStatus(data.buffId) then return end
         local name = statusName(data.buffId)
-        createLabel(self, data.entity, name .. "结束", COLORS.gray, data)
+        createLabel(self, data.entity, name .. "结束", COLORS.gray, data, data.buffId)
         self:addLog(name .. "效果结束", COLORS.gray)
     end
     subscribe(bus, "BuffExpired", handleBuffRemoved)
-    subscribe(bus, "BuffRemoved", handleBuffRemoved)
+    subscribe(bus, "BuffRemoved", function(data)
+        -- RuleEngine also emits BuffExpired for these same two removals.
+        if data and (data.reason == "expired" or data.reason == "absorbed") then return end
+        handleBuffRemoved(data)
+    end)
 
     -- Capture timed status ticks before RuleEngine resolves their nested damage event.
     subscribe(bus, "BuffTickRequest", function(data)
@@ -448,7 +635,7 @@ local function createCombatFeedback(world, bus)
             self:addLog("你已倒下", COLORS.red)
         elseif boss then
             createLabel(self, data.entity, "首领倒下", COLORS.gold, data)
-            self:addLog("狂怒蓝狼已被击败！", COLORS.gold)
+            self:addLog(Names.actor("mad_blue_wolf") .. "已被击败！", COLORS.gold)
         elseif playerId ~= nil and data.killer == playerId then
             createLabel(self, data.entity, "击杀", COLORS.gold, data)
             self:addLog("敌人被击败", COLORS.gold)
@@ -475,7 +662,7 @@ local function createCombatFeedback(world, bus)
 
     subscribe(bus, "PickupSucceeded", function(data)
         if type(data) ~= "table" then return end
-        local name = itemName(data.itemId)
+        local name = Names.item(data.itemId)
         createLabel(self, data.entity, "拾取 " .. name, COLORS.gold, data)
         self:addLog("拾取：" .. name, COLORS.gold)
     end)
@@ -484,8 +671,7 @@ local function createCombatFeedback(world, bus)
         if self.bossSighted then return end
         data = type(data) == "table" and data or {}
         self.bossSighted = true
-        local name = bossDisplayName(data.name)
-        createLabel(self, data.entity, "发现首领", COLORS.gold, data)
+        local name = Names.actor("mad_blue_wolf")
         self:addLog("发现首领：" .. name, COLORS.gold)
     end)
 
@@ -504,6 +690,10 @@ CombatFeedback.createCombatFeedback = createCombatFeedback
 CombatFeedback.create = createCombatFeedback
 CombatFeedback.LABEL_DURATION = LABEL_DURATION
 CombatFeedback.LABEL_DRIFT = LABEL_DRIFT
+CombatFeedback.LABEL_LANE_HEIGHT = LABEL_LANE_HEIGHT
+CombatFeedback.LABEL_MAX_LANES = LABEL_MAX_LANES
+CombatFeedback.LABEL_FONT_SIZE = FONT_SIZE
+CombatFeedback.labelOffsetY = labelOffsetY
 CombatFeedback.LOG_LIMIT = LOG_LIMIT
 
 return CombatFeedback

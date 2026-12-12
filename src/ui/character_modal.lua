@@ -1,64 +1,34 @@
+-- Trogue M4 character panel: one fixed 2560x1440 page inside the right dock.
+--
+-- Attributes on the left, all six Greatsword skills on the right, always
+-- visible without scrolling. Legacy abilities that have no hotbar slot are
+-- never listed here.
+local Layout = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
-local Viewport = require("src.ui.viewport")
-local WeaponDef = require("src.data.definitions.weapon")
+local Names = require("src.ui.names")
 
 local CharacterModal = {}
 
-local ATTRIBUTES = {
-    {id = "strength", label = "力量"},
-    {id = "agility", label = "敏捷"},
-    {id = "sensing", label = "感知"},
-    {id = "spirit", label = "体魄"},
-    {id = "magic", label = "魔力"},
+local ATTRIBUTE_IDS = {"strength", "agility", "sensing", "spirit", "magic"}
+local DERIVED_IDS = {"hp", "energy", "damage", "defense", "hitRate", "dodge", "critChance", "blockChance"}
+local SKILL_ORDER = {
+    "basic_attack",
+    "gs_step_slash",
+    "gs_heavy_cleave",
+    "gs_stance",
+    "gs_wolf_leap",
+    "gs_brutal_training",
 }
-
-local ATTRIBUTE_LOOKUP = {}
-for _, attribute in ipairs(ATTRIBUTES) do ATTRIBUTE_LOOKUP[attribute.id] = attribute.label end
-
-local DERIVED = {
-    {id = "hp", label = "生命"},
-    {id = "energy", label = "精力"},
-    {id = "damage", label = "伤害"},
-    {id = "defense", label = "防御"},
-    {id = "hitRate", label = "命中"},
-    {id = "dodge", label = "闪避"},
-    {id = "critChance", label = "暴击"},
-    {id = "blockChance", label = "格挡"},
+local AbilityDef = require("src.data.definitions.ability")
+local SKILL_SLOT_LABEL = {
+    basic_attack = "1", gs_step_slash = "2", gs_heavy_cleave = "3",
+    gs_stance = "4", gs_wolf_leap = "5", gs_brutal_training = "被动",
 }
+local SLOT_ORDER = {"main_hand", "off_hand", "armor", "helmet"}
 
-local SKILL_TEXT = {
-    basic_attack = {
-        name = "斩击",
-        description = "对一名相邻敌人造成武器伤害。",
-    },
-    gs_step_slash = {
-        name = "前踏斩",
-        description = "踏入空邻格，挥斩前方三格。冷却 4 回合，消耗 10 精力。",
-    },
-    gs_heavy_cleave = {
-        name = "重劈",
-        description = "重击并穿透护甲，有机会造成流血。冷却 5 回合，消耗 12 精力。",
-    },
-    gs_stance = {
-        name = "大剑架势",
-        description = "持续 10 回合强化防御；每第三次大剑攻击追加顺劈。",
-    },
-    gs_wolf_leap = {
-        name = "狼跃",
-        description = "跃至视线内的空地；敏捷达到 20 时距离更远。",
-    },
-    gs_brutal_training = {
-        name = "残酷训练",
-        description = "装备双手剑时提高暴击、精力上限与韧性。",
-    },
-}
+CharacterModal.SKILL_ORDER = SKILL_ORDER
 
-local FALLBACK_SKILLS = {
-    {id = "gs_heavy_cleave", name = "重劈", description = SKILL_TEXT.gs_heavy_cleave.description, cost = 1, slot = 3, mode = "activated"},
-    {id = "gs_stance", name = "大剑架势", description = SKILL_TEXT.gs_stance.description, cost = 1, slot = 4, mode = "activated"},
-    {id = "gs_wolf_leap", name = "狼跃", description = SKILL_TEXT.gs_wolf_leap.description, cost = 1, slot = 5, mode = "activated"},
-    {id = "gs_brutal_training", name = "残酷训练", description = SKILL_TEXT.gs_brutal_training.description, cost = 1, mode = "passive"},
-}
+local lastButtons = {}
 
 local function graphicsApi()
     local loveApi = rawget(_G, "love")
@@ -67,49 +37,22 @@ local function graphicsApi()
 end
 
 local function finiteNumber(value, fallback)
-    if type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge then
+    if type(value) == "number" and value == value
+        and value ~= math.huge and value ~= -math.huge then
         return value
     end
     return fallback or 0
 end
 
-local function clamp(value, low, high)
-    return math.max(low, math.min(high, value))
+local function setColor(graphics, color, alpha)
+    graphics.setColor(color[1], color[2], color[3], (color[4] or 1) * (alpha or 1))
 end
-local function getModalLayout(width, height)
-    if type(width) ~= "number" or type(height) ~= "number"
-        or width ~= width or height ~= height or width <= 0 or height <= 0
-        or width == math.huge or height == math.huge then
-        return nil
-    end
-    local compact = width < 500 or height < 360
-    local scale = Viewport.uiScale(width, height)
-    local geometryScale = compact and 1 or scale
-    local panelW = compact and width - 12 or math.min(width - 24 * geometryScale, 600 * scale)
-    local panelH = compact and height - 12 or math.min(height - 24 * geometryScale, 440 * scale)
-    local panelX = (width - panelW) / 2
-    local panelY = (height - panelH) / 2
-    local headerH = compact and math.max(31, math.floor(38 * scale + 0.5)) or 42 * geometryScale
-    local footerH = compact and 24 or math.max(24, math.floor(28 * geometryScale + 0.5))
-    local frameX, frameY, frameW, frameH = Skin.getFrameInterior("main_frame",
-        panelX, panelY, panelW, panelH, scale)
-    local bodyTop = frameY + headerH + 5 * geometryScale
-    local footerY = frameY + frameH - footerH - 4 * geometryScale
-    local bodyBottom = footerY - 8 * geometryScale
-    return {
-        width = width,
-        height = height,
-        compact = compact,
-        scale = scale,
-        geometryScale = geometryScale,
-        panel = {x = panelX, y = panelY, width = panelW, height = panelH},
-        frame = {x = frameX, y = frameY, width = frameW, height = frameH},
-        headerHeight = headerH,
-        footerHeight = footerH,
-        bodyTop = bodyTop,
-        bodyBottom = bodyBottom,
-        bodyHeight = math.max(20, bodyBottom - bodyTop),
-    }
+
+local drawText = Skin.text
+
+local function hovered(rect)
+    if not love.mouse or not love.mouse.getPosition then return false end
+    return Layout.inside(rect, love.mouse.getPosition())
 end
 
 local function getComponent(world, entityId, name)
@@ -122,11 +65,11 @@ end
 
 local function getPlayerId(game, world)
     if type(game) == "table" and type(game.getPlayerId) == "function" then
-        local ok, playerId = pcall(game.getPlayerId, game)
-        if ok and playerId ~= nil then return playerId end
+        local ok, id = pcall(game.getPlayerId, game)
+        if ok and id ~= nil then return id end
     end
     if world and type(world.query) == "function" then
-        local ok, players = pcall(world.query, world, {"Player"})
+        local ok, players = pcall(world.query, world, {"Player", "Position"})
         if ok and type(players) == "table" and players[1] then
             return players[1].id or players[1].entityId
         end
@@ -134,36 +77,36 @@ local function getPlayerId(game, world)
     return nil
 end
 
-local function contextValues(context, progression)
-    local game = type(context) == "table" and context.world and context or nil
-    local world = game and game.world or context
-    local playerId = getPlayerId(game, world)
-    if not playerId and type(context) == "table" and context.id ~= nil then playerId = context.id end
-    local activeProgression = progression or (game and game.progression)
-    return game, world, playerId, activeProgression
-end
-
-local function font(graphics, size)
-    local result = Skin.getFont(size)
-    if result then return result end
-    if type(graphics.getFont) == "function" then return graphics.getFont() end
-    return nil
-end
-
-local function setTextColor(graphics, color)
-    graphics.setColor(color[1], color[2], color[3], color[4] or 1)
-end
-
-local function text(graphics, value, x, y)
-    if type(graphics.print) == "function" then graphics.print(tostring(value or ""), x, y) end
-end
-
-local function centered(graphics, value, x, y, width)
-    if type(graphics.printf) == "function" then
-        graphics.printf(tostring(value or ""), x, y, width, "center")
-    else
-        text(graphics, value, x, y)
+local function getSkillOptions(progression, playerId, ability)
+    local byId = {}
+    if progression and type(progression.getSkillOptions) == "function" then
+        local ok, options = pcall(progression.getSkillOptions, progression, playerId)
+        if ok and type(options) == "table" then
+            for _, option in ipairs(options) do
+                if type(option) == "table" and type(option.id) == "string" then
+                    byId[option.id] = option
+                end
+            end
+        end
     end
+    local result = {}
+    for _, id in ipairs(SKILL_ORDER) do
+        local option = byId[id] or {}
+        local unlocked = option.unlocked
+        if unlocked == nil then
+            unlocked = type(ability) == "table" and type(ability.abilities) == "table"
+                and ability.abilities[id] == true
+        end
+        result[#result + 1] = {
+            id = id,
+            name = Names.SKILL[id] or id,
+            description = Names.SKILL_DESC[id],
+            cost = finiteNumber(option.cost, 1),
+            unlocked = unlocked == true,
+            available = option.available ~= false,
+        }
+    end
+    return result
 end
 
 local function getState(world, playerId, progression)
@@ -171,409 +114,190 @@ local function getState(world, playerId, progression)
         local ok, state = pcall(progression.getState, progression, playerId)
         if ok and type(state) == "table" then return state end
     end
-    local player = getComponent(world, playerId, "Player") or {}
-    local stats = getComponent(world, playerId, "Stats") or {}
-    local ability = getComponent(world, playerId, "Ability") or {}
-    return {
-        level = player.level or 1,
-        currentXP = player.currentXP or 0,
-        nextLevelXP = player.nextLevelXP or 50,
-        attributePoints = player.attributePoints or 0,
-        skillPoints = player.skillPoints or ability.skillPoints or 0,
-        base = stats.base or {},
-        computed = stats.computed or {},
-        current = stats.current or {},
-        max = stats.max or {},
-    }
+    return {}
 end
 
-local function getSkillOptions(progression, playerId, ability)
-    if progression and type(progression.getSkillOptions) == "function" then
-        local ok, options = pcall(progression.getSkillOptions, progression, playerId)
-        if ok and type(options) == "table" then return options end
-    end
-    local options = {}
-    for _, source in ipairs(FALLBACK_SKILLS) do
-        local copy = {}
-        for key, value in pairs(source) do copy[key] = value end
-        copy.unlocked = type(ability) == "table" and type(ability.abilities) == "table" and ability.abilities[copy.id] == true or false
-        options[#options + 1] = copy
-    end
-    return options
-end
-
-local function getWeaponDamage(game, world, playerId, state)
-    local weaponSystem = type(game) == "table" and game.weaponSystem or nil
-    if not weaponSystem and type(game) == "table" and type(game.getSystem) == "function" then
-        local ok, result = pcall(game.getSystem, game, "WeaponSystem")
-        if ok then weaponSystem = result end
-    end
-    local resolved
-    if weaponSystem and type(weaponSystem.getResolvedStats) == "function" then
-        local ok, result = pcall(weaponSystem.getResolvedStats, weaponSystem, playerId)
-        if ok and type(result) == "table" then resolved = result end
-    end
-    if not resolved then
-        local weapon = getComponent(world, playerId, "Weapon") or {}
-        local def = WeaponDef.builtin and WeaponDef.builtin[weapon.weaponId] or nil
-        resolved = {
-            baseDamage = (weapon.baseDamage or (def and def.baseDamage)) or 0,
-            physicalDamageBonus = (weapon.physicalDamageBonus or (def and def.physicalDamageBonus)) or 0,
-        }
-    end
-    local computed = state.computed or {}
-    local base = state.base or {}
-    local strengthScale = math.max(0.5, 1 + (finiteNumber(base.strength, 10) - 10) * 0.01)
-    local rawDamage = finiteNumber(resolved.baseDamage, 0)
-        + finiteNumber(resolved.physicalDamageBonus, 0)
-        + finiteNumber(computed.physicalDamageBonus, 0)
-    rawDamage = rawDamage * (1 + finiteNumber(computed.weaponDamagePercent, 0) / 100)
-    return math.max(0, math.floor(rawDamage * strengthScale + 0.5))
-end
-
-local function formatPercent(value, fractionWhenSmall)
-    value = finiteNumber(value, 0)
-    if fractionWhenSmall and math.abs(value) <= 1 then value = value * 100 end
-    return tostring(math.floor(value + (value >= 0 and 0.5 or -0.5))) .. "%"
-end
-
-local function getDerivedValue(id, state, game, world, playerId)
-    local computed = state.computed or {}
-    local current = state.current or {}
-    local maximum = state.max or {}
-    if id == "hp" then return tostring(math.floor(finiteNumber(current.hp, 0))) .. "/" .. tostring(math.floor(finiteNumber(maximum.hp, 0))) end
-    if id == "energy" then return tostring(math.floor(finiteNumber(current.energy, 0))) .. "/" .. tostring(math.floor(finiteNumber(maximum.energy, 0))) end
-    if id == "damage" then return tostring(getWeaponDamage(game, world, playerId, state)) end
-    if id == "critChance" then return formatPercent(computed.critChance, true) end
-    if id == "blockChance" then return formatPercent(computed.blockChance, true) end
-    return tostring(math.floor(finiteNumber(computed[id], 0) + 0.5))
-end
-
-local function callCanAllocate(progression, playerId, stat, state)
-    if progression and type(progression.canAllocateAttribute) == "function" then
-        local ok, allowed = pcall(progression.canAllocateAttribute, progression, playerId, stat)
-        if ok then return allowed == true end
-    end
-    return finiteNumber(state.attributePoints, 0) > 0
-end
-
-local function callCanUnlock(progression, playerId, skill, state)
-    if progression and type(progression.canUnlockSkill) == "function" then
-        local ok, allowed = pcall(progression.canUnlockSkill, progression, playerId, skill.id)
-        if ok then return allowed == true end
-    end
-    return finiteNumber(state.skillPoints, 0) >= finiteNumber(skill.cost, 1)
+local function attributeValue(state, statId)
+    local attributes = state.attributes or state.stats or {}
+    return finiteNumber(attributes[statId], 0)
 end
 
 local function callCallback(callbacks, name, ...)
-    if type(callbacks) == "table" and type(callbacks[name]) == "function" then
-        pcall(callbacks[name], ...)
-    end
+    if type(callbacks) ~= "table" or type(callbacks[name]) ~= "function" then return end
+    pcall(callbacks[name], ...)
 end
 
+-- ---------------------------------------------------------------- drawing
 local function addButton(self, button)
     self._buttons[#self._buttons + 1] = button
+    lastButtons = self._buttons
 end
 
-local function drawButton(graphics, self, button, label, enabled, fontSize, kind, value, scale)
-    local x, y, width, height = button.x, button.y, button.width, button.height
-    local frameName = enabled and "button_a" or "button_d"
-    Skin.drawFrame(frameName, x, y, width, height, scale)
-    local ix, iy, iw, ih = Skin.getFrameInterior(frameName, x, y, width, height, scale)
-    if not enabled then
-        graphics.setColor(0.10, 0.10, 0.09, 0.48)
-        graphics.rectangle("fill", ix, iy, math.max(0, iw), math.max(0, ih))
+local function drawAttributeRows(graphics, self, state, canAllocate)
+    local pal = Skin.PAL
+    local header = Layout.K.attrHeader
+    drawText(graphics, "基础属性", header.x, header.y + 4, header.w, 24, pal.brassHi, "left")
+    drawText(graphics, string.format("经验 %d / %d", state.currentXP or 0, state.nextLevelXP or 50),
+        header.x, header.y + 6, header.w - 10, 20, pal.textDim, "right")
+    for index, statId in ipairs(ATTRIBUTE_IDS) do
+        local row = Layout.attributeRow(index)
+        drawText(graphics, Names.ATTRIBUTE[statId], row.x, row.y + 18, 160, 24, pal.text, "left")
+        drawText(graphics, tostring(math.floor(attributeValue(state, statId) + 0.5)),
+            row.x + 180, row.y + 18, 80, 24, pal.text, "right")
+        local plus = Layout.attributePlus(index)
+        Skin.drawCell(plus.x, plus.y, plus.w)
+        if canAllocate and hovered(plus) then Skin.drawFocusRing(plus.x, plus.y, plus.w, "hover") end
+        drawText(graphics, "+", plus.x, plus.y + 8, plus.w, 24,
+            canAllocate and pal.brassHi or pal.textDim, "center")
+        addButton(self, {kind = "attr_plus", id = statId, index = index,
+            x = plus.x, y = plus.y, w = plus.w, h = plus.h, enabled = canAllocate == true})
+        graphics.setColor(pal.gap[1], pal.gap[2], pal.gap[3], 1)
+        graphics.rectangle("fill", row.x, row.y + row.h - 2, row.w, 2)
     end
-    graphics.setFont(font(graphics, fontSize))
-    setTextColor(graphics, enabled and {0.93, 0.87, 0.72, 1} or {0.54, 0.53, 0.49, 1})
-    centered(graphics, label, ix, iy + math.max(0, (ih - fontSize) / 2), iw)
-    button.kind = kind or button.kind
-    button.value = value or button.value
-    button.enabled = enabled
-    if button.kind then addButton(self, button) end
 end
 
-local function drawAttributeRows(graphics, self, x, y, width, state, progression, playerId, scale, compact)
-    local geometryScale = compact and 1 or scale
-    local fontScale = math.min(2, scale)
-    local rowH = math.max(24, math.floor((compact and 27 or 31) * scale + 0.5))
-    local fontSize = math.max(8, math.floor(11 * fontScale + 0.5))
-    for index, attribute in ipairs(ATTRIBUTES) do
-        local rowY = y + (index - 1) * rowH - self.scrollOffset
-        if rowY + rowH >= y and rowY <= self._bodyBottom then
-            setTextColor(graphics, {0.88, 0.85, 0.78, 1})
-            graphics.setFont(font(graphics, fontSize))
-            text(graphics, attribute.label, x + 6 * geometryScale,
-                rowY + math.max(2 * geometryScale, (rowH - fontSize) / 2 - geometryScale))
-            local value = finiteNumber(state.base and state.base[attribute.id], 0)
-            setTextColor(graphics, {0.76, 0.73, 0.65, 1})
-            text(graphics, tostring(math.floor(value + 0.5)), x + width - 58 * geometryScale,
-                rowY + math.max(2 * geometryScale, (rowH - fontSize) / 2 - geometryScale))
-            local buttonY = rowY + 2 * geometryScale
-            local button = {
-                x = x + width - 34 * geometryScale, y = buttonY,
-                width = 28 * geometryScale, height = rowH - 4 * geometryScale,
-            }
-            local buttonVisible = buttonY >= y and buttonY + button.height <= self._bodyBottom
-            drawButton(graphics, self, button, "+", callCanAllocate(progression, playerId, attribute.id, state),
-                fontSize, buttonVisible and "attribute" or nil, attribute.id, scale)
-            if index < #ATTRIBUTES then
-                graphics.setColor(0.48, 0.44, 0.36, 0.36)
-                graphics.line(x + 5 * geometryScale, rowY + rowH - geometryScale,
-                    x + width - 5 * geometryScale, rowY + rowH - geometryScale)
-            end
+local function drawDerivedRows(graphics, world, playerId)
+    local pal = Skin.PAL
+    local header = Layout.K.derivedHeader
+    local values = Names.combatStats(world, playerId)
+    drawText(graphics, "战斗属性", header.x, header.y + 4, header.w, 24, pal.brassHi, "left")
+    for index, id in ipairs(DERIVED_IDS) do
+        local row = Layout.derivedRow(index)
+        drawText(graphics, Names.DERIVED[id], row.x, row.y + 8, 90, 22, pal.textDim, "left")
+        drawText(graphics, values[id], row.x + 50, row.y + 8, 100, 21,
+            pal.text, "right")
+    end
+end
+
+local function drawStatusBlock(graphics, world, playerId)
+    local pal = Skin.PAL
+    local header = Layout.K.statusHeader
+    drawText(graphics, "当前状态", header.x, header.y + 4, header.w, 24, pal.brassHi, "left")
+    local buffs = getComponent(world, playerId, "Buffs")
+    local rows = Names.statuses(buffs)
+    if #rows == 0 then
+        drawText(graphics, "无", Layout.K.statusRow0.x, Layout.K.statusRow0.y + 6, 200, 22,
+            pal.textDim, "left")
+        return
+    end
+    local compact = #rows > 6
+    for index, entry in ipairs(rows) do
+        local row = Layout.K.statusRow0
+        local line = compact and math.floor((index - 1) / 2) or (index - 1)
+        local x = row.x + (compact and (index - 1) % 2 * 170 or 0)
+        local y = row.y + line * row.h
+        if entry.icon then Skin.icon("overhead/" .. entry.icon, x, y + 2) end
+        drawText(graphics, entry.name, x + 38, y + 6, 100, 20, pal.text)
+        local suffix = entry.duration .. ((compact or entry.permanent) and "" or " 回合")
+        drawText(graphics, suffix, x + 120, y + 6, compact and 42 or 200, 20, pal.textDim, "right")
+    end
+end
+
+local function drawEquipmentBlock(graphics, world, playerId)
+    local pal = Skin.PAL
+    local header = Layout.K.equipHeader
+    drawText(graphics, "已装备", header.x, header.y + 4, header.w, 24, pal.brassHi, "left")
+    local equip = getComponent(world, playerId, "Equipment")
+    local inventory = getComponent(world, playerId, "Inventory")
+    local slots = equip and equip.slots or {}
+    for index, slotId in ipairs(SLOT_ORDER) do
+        local row = Layout.K.equipRow0
+        local y = row.y + (index - 1) * row.h
+        drawText(graphics, Names.SLOT[slotId], row.x, y + 6, 120, 22, pal.textDim, "left")
+        local key = slots[slotId]
+        local item = key and inventory and inventory.items and inventory.items[key]
+        drawText(graphics, item and Names.item(item.itemId) or "空", row.x + 120, y + 6,
+            row.w - 120, 22, item and pal.text or pal.textDim, "right")
+    end
+end
+
+local function drawSkillRows(graphics, self, options, canUnlock)
+    local pal = Skin.PAL
+    local header = Layout.K.skillHeader
+    drawText(graphics, "大剑战技", header.x, header.y + 4, header.w, 24, pal.brassHi, "left")
+    for index, option in ipairs(options) do
+        local row = Layout.skillRow(index)
+        if hovered(row) then
+            setColor(graphics, pal.brassHi, 0.05)
+            graphics.rectangle("fill", row.x, row.y, row.w, row.h - 2)
         end
-    end
-    return rowH * #ATTRIBUTES
-end
-
-local function drawDerivedRows(graphics, self, x, y, width, state, game, world, playerId, scale, compact)
-    local geometryScale = compact and 1 or scale
-    local fontScale = math.min(2, scale)
-    local fontSize = math.max(7, math.floor(9 * fontScale + 0.5))
-    local titleSize = math.max(8, math.floor(10 * fontScale + 0.5))
-    local titleH = math.max(16, math.floor(20 * scale + 0.5))
-    local rowH = math.max(15, math.floor(18 * scale + 0.5))
-    local rows = math.ceil(#DERIVED / 2)
-    local bodyY = y + titleH - self.scrollOffset
-    if bodyY + rows * rowH >= y and bodyY <= self._bodyBottom then
-        graphics.setFont(font(graphics, titleSize))
-        setTextColor(graphics, {0.80, 0.73, 0.55, 1})
-        text(graphics, "衍生战斗属性", x + 6 * geometryScale,
-            y + geometryScale - self.scrollOffset)
-    end
-    local cellW = width / 2
-    for index, field in ipairs(DERIVED) do
-        local row = math.floor((index - 1) / 2)
-        local column = (index - 1) % 2
-        local rowY = bodyY + row * rowH
-        if rowY + rowH >= y and rowY <= self._bodyBottom then
-            local cellX = x + column * cellW
-            graphics.setFont(font(graphics, fontSize))
-            setTextColor(graphics, {0.76, 0.74, 0.68, 1})
-            text(graphics, field.label, cellX + 6 * geometryScale, rowY + geometryScale)
-            setTextColor(graphics, {0.92, 0.88, 0.79, 1})
-            local value = getDerivedValue(field.id, state, game, world, playerId)
-            centered(graphics, value, cellX + cellW * 0.42,
-                rowY + geometryScale, cellW * 0.55 - 4 * geometryScale)
+        setColor(graphics, pal.bevel)
+        graphics.rectangle("fill", row.x, row.y + row.h - 2, row.w, 2)
+        Skin.drawCell(row.x + 4, row.y + 12, 72)
+        Skin.icon(Names.SKILL_ICONS[option.id], row.x + 8, row.y + 16)
+        drawText(graphics, SKILL_SLOT_LABEL[option.id], row.x + 4, row.y + 94,
+            72, 20, pal.brassHi, "center")
+        drawText(graphics, option.name, row.x + 94, row.y + 16, 158, 26, pal.text, "left")
+        local def = AbilityDef.builtin[option.id]
+        local meta = option.id == "gs_brutal_training" and "被动效果" or
+            string.format("精力 %d　冷却 %d 回合", def.cost.energy or 0, def.cooldown)
+        drawText(graphics, meta, row.x + 94, row.y + 57, row.w - 108, 20, pal.info)
+        for lineIndex, line in ipairs(option.description) do
+            drawText(graphics, line, row.x + 94, row.y + 90 + (lineIndex - 1) * 30,
+                row.w - 100, 20, pal.textDim)
         end
-    end
-    return titleH + rows * rowH
-end
-
-local function localizeSkill(skill)
-    local localized = SKILL_TEXT[skill.id]
-    local name = localized and localized.name or skill.name or "大剑技能"
-    local description = localized and localized.description or skill.description or "大剑战技。"
-    return name, description
-end
-
-local function drawSkillRows(graphics, self, x, y, width, state, options, ability, progression, playerId, scale, compact)
-    local geometryScale = compact and 1 or scale
-    local fontScale = math.min(2, scale)
-    local rowH = math.max(compact and 52 or 58, math.floor((compact and 61 or 69) * scale + 0.5))
-    local fontSize = math.max(7, math.floor(9 * fontScale + 0.5))
-    local titleSize = math.max(9, math.floor(12 * fontScale + 0.5))
-    for index, skill in ipairs(options) do
-        local rowY = y + (index - 1) * rowH - self.scrollOffset
-        if rowY + rowH >= y and rowY <= self._bodyBottom then
-            local unlocked = skill.unlocked == true or (ability and ability.abilities and ability.abilities[skill.id] == true)
-            local name, description = localizeSkill(skill)
-            local buttonW = math.max(66, math.floor(104 * scale + 0.5))
-            local buttonH = math.max(18, math.floor(22 * scale + 0.5))
-            local buttonX = x + width - buttonW - 4 * geometryScale
-            graphics.setFont(font(graphics, titleSize))
-            setTextColor(graphics, {0.91, 0.86, 0.75, 1})
-            text(graphics, name, x + 7 * geometryScale, rowY + 4 * geometryScale)
-            local buttonLabel
-            local canUnlock = not unlocked and callCanUnlock(progression, playerId, skill, state)
-            if unlocked then
-                buttonLabel = skill.slot and ("已学 · 槽" .. tostring(skill.slot)) or "已学会"
-            elseif canUnlock then
-                buttonLabel = "解锁 · " .. tostring(finiteNumber(skill.cost, 1)) .. "点"
-            else
-                buttonLabel = "技能点不足"
-            end
-            local buttonY = rowY + 3 * geometryScale
-            local buttonVisible = buttonY >= y and buttonY + buttonH <= self._bodyBottom
-            drawButton(graphics, self, {x = buttonX, y = buttonY, width = buttonW, height = buttonH},
-                buttonLabel, canUnlock, math.max(7, math.floor(8 * fontScale + 0.5)),
-                buttonVisible and "unlock" or nil, skill.id, scale)
-            graphics.setFont(font(graphics, fontSize))
-            setTextColor(graphics, {0.72, 0.71, 0.66, 1})
-            if type(graphics.printf) == "function" then
-                graphics.printf(description, x + 7 * geometryScale,
-                    rowY + math.max(25 * geometryScale, math.floor(28 * scale + 0.5)),
-                    width - 14 * geometryScale, "left")
-            else
-                text(graphics, description, x + 7 * geometryScale, rowY + 28 * geometryScale)
-            end
-            if index < #options then
-                graphics.setColor(0.48, 0.44, 0.36, 0.32)
-                graphics.line(x + 5 * geometryScale, rowY + rowH - geometryScale,
-                    x + width - 5 * geometryScale, rowY + rowH - geometryScale)
-            end
+        -- state chip
+        local action = Layout.skillAction(index)
+        local label, colour
+        if option.unlocked then
+            label, colour = "已学", pal.good
+        elseif option.available and canUnlock then
+            label, colour = "解锁 · " .. tostring(math.floor(option.cost)) .. "点", pal.brassHi
+        else
+            label, colour = "解锁 · " .. tostring(math.floor(option.cost)) .. "点", pal.textDim
         end
+        local enabled = not option.unlocked and option.available and canUnlock
+        if not option.unlocked then
+            setColor(graphics, enabled and pal.brassHi or pal.rim)
+            graphics.rectangle("fill", action.x, action.y, action.w, action.h)
+            setColor(graphics, enabled and hovered(action) and pal.bevel or pal.well)
+            graphics.rectangle("fill", action.x + 2, action.y + 2, action.w - 4, action.h - 4)
+        end
+        drawText(graphics, label, action.x, action.y + 6, action.w, 20, colour, "center")
+        addButton(self, {kind = "skill_action", id = option.id, index = index,
+            x = action.x, y = action.y, w = action.w, h = action.h,
+            enabled = enabled})
     end
-    return rowH * #options
-end
-
-local function drawHeader(graphics, self, x, y, width, height, state, compact, scale, geometryScale)
-    local fontScale = math.min(2, scale)
-    local titleSize = math.max(11, math.floor(16 * fontScale + 0.5))
-    graphics.setFont(font(graphics, titleSize))
-    setTextColor(graphics, {0.91, 0.84, 0.68, 1})
-    text(graphics, "角色与战技", x + 2 * geometryScale, y + 4 * geometryScale)
-    local pointSize = math.max(8, math.floor(10 * fontScale + 0.5))
-    graphics.setFont(font(graphics, pointSize))
-    setTextColor(graphics, {0.88, 0.77, 0.51, 1})
-    local pointText = "Lv." .. tostring(math.floor(finiteNumber(state.level, 1)))
-        .. "　属性点 " .. tostring(math.floor(finiteNumber(state.attributePoints, 0)))
-        .. "　技能点 " .. tostring(math.floor(finiteNumber(state.skillPoints, 0)))
-    if type(graphics.printf) == "function" then
-        graphics.printf(pointText, x + width * 0.43, y + 6 * geometryScale,
-            width * 0.57 - 2 * geometryScale, "right")
-    end
-    if not compact then
-        graphics.setColor(0.52, 0.47, 0.38, 0.45)
-        graphics.line(x + 2 * geometryScale, y + height - geometryScale,
-            x + width - 2 * geometryScale, y + height - geometryScale)
-    end
-end
-
-local function drawTabs(graphics, self, x, y, width, scale, geometryScale)
-    local gap = 6 * geometryScale
-    local tabW = (width - gap) / 2
-    local tabH = math.max(22, math.floor(27 * scale + 0.5))
-    local tabs = {{id = "attributes", label = "属性"}, {id = "skills", label = "大剑战技"}}
-    for index, tab in ipairs(tabs) do
-        local tabX = x + (index - 1) * (tabW + gap)
-        local active = self.activeTab == tab.id
-        Skin.drawFrame(active and "button_a" or "button_d", tabX, y, tabW, tabH, scale)
-        local ix, iy, iw, ih = Skin.getFrameInterior(active and "button_a" or "button_d",
-            tabX, y, tabW, tabH, scale)
-        local tabFont = math.max(8, math.floor(10 * math.min(2, scale) + 0.5))
-        graphics.setFont(font(graphics, tabFont))
-        setTextColor(graphics, active and {0.94, 0.87, 0.71, 1} or {0.65, 0.63, 0.57, 1})
-        centered(graphics, tab.label, ix, iy + math.max(0, (ih - tabFont) / 2), iw)
-        addButton(self, {kind = "tab", value = tab.id, x = tabX, y = y, width = tabW, height = tabH, enabled = true})
-    end
-    return tabH
-end
-
-
-local function drawFooter(graphics, footerX, footerW, footerY, footerH, scale, geometryScale, canScroll)
-    Skin.drawFrame("status_bar", footerX, footerY, footerW, footerH, scale)
-    local ix, iy, iw, ih = Skin.getFrameInterior("status_bar", footerX, footerY, footerW, footerH, scale)
-    local fontSize = math.max(8, math.floor(9 * math.min(2, scale) + 0.5))
-    graphics.setFont(font(graphics, fontSize))
-    setTextColor(graphics, {0.88, 0.85, 0.76, 1})
-    local hint = canScroll
-        and "点击分配/解锁 · ↑↓滚动 · K/Esc关闭"
-        or "点击分配/解锁 · K/Esc关闭"
-    centered(graphics, hint, ix, iy + math.max(0, (ih - fontSize) / 2), iw)
 end
 
 local function drawModal(self, context, progression)
     local graphics = graphicsApi()
-    if not graphics or not self.visible then return false end
-    local game, world, playerId, activeProgression = contextValues(context, progression)
-    activeProgression = activeProgression or progression
-    if playerId == nil then return false end
-    local width = graphics.getWidth and graphics.getWidth() or 640
-    local height = graphics.getHeight and graphics.getHeight() or 480
-    local layout = getModalLayout(width, height)
-    if not layout then return false end
-    local compact, scale, geometryScale = layout.compact, layout.scale, layout.geometryScale
-    local panel = layout.panel
-    local panelX, panelY, panelW, panelH = panel.x, panel.y, panel.width, panel.height
-    local headerH, footerH = layout.headerHeight, layout.footerHeight
-    local bodyTop, bodyBottom = layout.bodyTop, layout.bodyBottom
-    local footerY, bodyH = panelY + panelH - 12 * geometryScale - footerH - 4 * geometryScale,
-        layout.bodyHeight
-    local state = getState(world, playerId, activeProgression)
+    if not graphics then return false end
+    local world = type(context) == "table" and context.world or nil
+    local playerId = getPlayerId(context, world)
+    local state = getState(world, playerId, progression)
     local ability = getComponent(world, playerId, "Ability") or {}
-    local options = getSkillOptions(activeProgression, playerId, ability)
-    local contentHeight = 0
+    local player = getComponent(world, playerId, "Player") or {}
     self._buttons = {}
-    self._panel = panel
-    self._layout = layout
-    self._bodyBottom = bodyBottom
-    if type(graphics.push) == "function" then pcall(graphics.push, "all") end
-    local ok = pcall(function()
-        graphics.setColor(0.015, 0.018, 0.02, 0.70)
-        graphics.rectangle("fill", 0, 0, width, height)
-        Skin.drawFrame("main_frame", panelX, panelY, panelW, panelH, scale)
-        local frameX, frameY, frameW, frameH = Skin.getFrameInterior("main_frame",
-            panelX, panelY, panelW, panelH, scale)
-        drawHeader(graphics, self, frameX, frameY, frameW, headerH, state, compact, scale, geometryScale)
-
-        local contentX, contentY = frameX, bodyTop
-        local contentW = frameW
-        if compact then
-            local tabsH = drawTabs(graphics, self, contentX, contentY, contentW, scale, geometryScale)
-            contentY = contentY + tabsH + 4 * geometryScale
-            bodyH = math.max(20, bodyBottom - contentY)
-            self._bodyBottom = bodyBottom
-            local oldScissor = false
-            if type(graphics.setScissor) == "function" then
-                graphics.setScissor(contentX, contentY, contentW, bodyH)
-                oldScissor = true
-            end
-            local offset = self.scrollOffset
-            if self.activeTab == "skills" then
-                contentHeight = drawSkillRows(graphics, self, contentX, contentY, contentW, state,
-                    options, ability, activeProgression, playerId, scale, true)
-            else
-                local attrHeight = drawAttributeRows(graphics, self, contentX, contentY, contentW,
-                    state, activeProgression, playerId, scale, true)
-                contentHeight = attrHeight + 5 * geometryScale + drawDerivedRows(graphics, self,
-                    contentX, contentY + attrHeight + 3 * geometryScale, contentW, state,
-                    game, world, playerId, scale, true)
-            end
-            if oldScissor then graphics.setScissor() end
-            self.maxScroll = math.max(0, contentHeight - bodyH)
-            self.scrollOffset = clamp(offset, 0, self.maxScroll)
-        else
-            local gap = 16 * geometryScale
-            local columnW = (contentW - gap) / 2
-            local leftX = contentX
-            local rightX = contentX + columnW + gap
-            self._bodyBottom = bodyBottom
-            local sectionFont = math.max(10, math.floor(12 * math.min(2, scale) + 0.5))
-            graphics.setFont(font(graphics, sectionFont))
-            setTextColor(graphics, {0.79, 0.72, 0.57, 1})
-            text(graphics, "基础属性", leftX + 4 * geometryScale, contentY)
-            centered(graphics, "大剑战技", rightX, contentY, columnW)
-            local listY = contentY + 22 * geometryScale
-            local skillViewH = math.max(1, bodyBottom - listY)
-            local skillRowH = math.max(58, math.floor(69 * scale + 0.5))
-            self.maxScroll = math.max(0, skillRowH * #options - skillViewH)
-            local skillOffset = clamp(self.scrollOffset, 0, self.maxScroll)
-            self.scrollOffset = 0
-            if type(graphics.setScissor) == "function" then
-                graphics.setScissor(leftX, listY, columnW, skillViewH)
-            end
-            local attrHeight = drawAttributeRows(graphics, self, leftX, listY, columnW,
-                state, activeProgression, playerId, scale, false)
-            drawDerivedRows(graphics, self, leftX, listY + attrHeight + 8 * geometryScale,
-                columnW, state, game, world, playerId, scale, false)
-            if type(graphics.setScissor) == "function" then graphics.setScissor() end
-            self.scrollOffset = skillOffset
-            if type(graphics.setScissor) == "function" then
-                graphics.setScissor(rightX, listY, columnW, skillViewH)
-            end
-            contentHeight = drawSkillRows(graphics, self, rightX, listY, columnW,
-                state, options, ability, activeProgression, playerId, scale, false)
-            if type(graphics.setScissor) == "function" then graphics.setScissor() end
-        end
-        drawFooter(graphics, frameX, frameW, footerY, footerH, scale,
-            geometryScale, self.maxScroll > 0)
-    end)
-    if type(graphics.pop) == "function" then pcall(graphics.pop) end
-    return ok
+    local dock = Layout.DOCK
+    Skin.drawPanel(dock.x, dock.y, dock.w, dock.h)
+    local ix, iy, iw = Skin.getPanelInterior(dock.x, dock.y, dock.w, dock.h)
+    Skin.drawArt("engraving", ix, iy)
+    setColor(graphics, Skin.PAL.brass)
+    graphics.rectangle("fill", ix, iy + Layout.DOCK_TITLE_H - 8, iw, 2)
+    drawText(graphics, "角色与战技", ix + 16, iy + 12, 400, 30, Skin.PAL.text, "left")
+    local points, sp = player.attributePoints or 0, player.skillPoints or 0
+    drawText(graphics, string.format("Lv.%d　属性点 %d　技能点 %d", player.level or 1, points, sp),
+        ix + 16, iy + 16, iw - 32, 22, Skin.PAL.brassHi, "right")
+    setColor(graphics, Skin.PAL.bevel)
+    graphics.rectangle("fill", Layout.K.skillColumn.x - 15, Layout.K.body.y, 2, Layout.K.body.h - 16)
+    drawAttributeRows(graphics, self, state, points > 0)
+    drawDerivedRows(graphics, world, playerId)
+    drawStatusBlock(graphics, world, playerId)
+    drawEquipmentBlock(graphics, world, playerId)
+    drawSkillRows(graphics, self, getSkillOptions(progression, playerId, ability), sp > 0)
+    local footer = Layout.K.footer
+    setColor(graphics, Skin.PAL.brass)
+    graphics.rectangle("fill", footer.x, footer.y - 8, footer.w, 2)
+    drawText(graphics, "点击 + 分配属性　·　点击解锁学习战技", footer.x, footer.y + 12,
+        footer.w, 21, Skin.PAL.textDim, "left")
+    drawText(graphics, "K / Esc 关闭", footer.x, footer.y + 12, footer.w, 21, Skin.PAL.text, "right")
+    self._panel = {x = Layout.DOCK.x, y = Layout.DOCK.y, w = Layout.DOCK.w, h = Layout.DOCK.h}
+    self._layout = Layout.K
+    return true
 end
 
+-- ---------------------------------------------------------------- instance
 local function createModal(callbacks)
     local modal = {
         visible = false,
@@ -588,7 +312,6 @@ local function createModal(callbacks)
 
     function modal:open()
         self.visible = true
-        self.activeTab = "attributes"
         self.scrollOffset = 0
         self.maxScroll = 0
         self._buttons = {}
@@ -599,8 +322,6 @@ local function createModal(callbacks)
     function modal:close()
         if not self.visible then return false end
         self.visible = false
-        self.scrollOffset = 0
-        self.maxScroll = 0
         self._buttons = {}
         callCallback(self.callbacks, "onClose", self)
         return true
@@ -608,12 +329,10 @@ local function createModal(callbacks)
 
     function modal:reset()
         self.visible = false
-        self.activeTab = "attributes"
         self.scrollOffset = 0
         self.maxScroll = 0
         self._buttons = {}
         self._panel = nil
-        self._bodyBottom = 0
         callCallback(self.callbacks, "onReset", self)
     end
 
@@ -621,21 +340,21 @@ local function createModal(callbacks)
         return self.visible == true
     end
 
-    function modal:setTab(tab)
-        if tab ~= "attributes" and tab ~= "skills" then return false end
-        self.activeTab = tab
-        self.scrollOffset = 0
+    -- The panel is a single page now; these stay for API compatibility.
+    function modal:setTab()
         return true
     end
 
-    function modal:scrollBy(delta)
-        if not self.visible then return false end
-        self.scrollOffset = clamp(self.scrollOffset + finiteNumber(delta, 0), 0, self.maxScroll or 0)
-        return true
+    function modal:scrollBy()
+        return false
+    end
+
+    function modal:getButtons()
+        return self._buttons
     end
 
     function modal:spendAttribute(playerId, progression, stat)
-        if not ATTRIBUTE_LOOKUP[stat] or type(progression) ~= "table" or type(progression.allocateAttribute) ~= "function" then
+        if type(progression) ~= "table" or type(progression.allocateAttribute) ~= "function" then
             return false, "invalid attribute allocation"
         end
         if type(progression.canAllocateAttribute) == "function" then
@@ -644,14 +363,13 @@ local function createModal(callbacks)
         end
         local ok, result, detail = pcall(progression.allocateAttribute, progression, playerId, stat)
         if not ok then return false, result end
-        if result then
-            callCallback(self.callbacks, "onAttributeSpent", playerId, stat, detail)
-        end
+        if result then callCallback(self.callbacks, "onAttributeSpent", playerId, stat, detail) end
         return result == true, detail
     end
 
     function modal:unlockSkill(playerId, progression, abilityId)
-        if type(abilityId) ~= "string" or type(progression) ~= "table" or type(progression.unlockSkill) ~= "function" then
+        if type(abilityId) ~= "string" or type(progression) ~= "table"
+            or type(progression.unlockSkill) ~= "function" then
             return false, "invalid skill unlock"
         end
         if type(progression.canUnlockSkill) == "function" then
@@ -660,67 +378,44 @@ local function createModal(callbacks)
         end
         local ok, result, detail = pcall(progression.unlockSkill, progression, playerId, abilityId)
         if not ok then return false, result end
-        if result then
-            callCallback(self.callbacks, "onSkillUnlocked", playerId, abilityId, detail)
-        end
+        if result then callCallback(self.callbacks, "onSkillUnlocked", playerId, abilityId, detail) end
         return result == true, detail
     end
 
     function modal:handleKey(key)
         if not self.visible then return false end
-        if key == "tab" then
-            self:setTab(self.activeTab == "attributes" and "skills" or "attributes")
-            return true
-        elseif key == "up" then
-            self:scrollBy(-24)
-            return true
-        elseif key == "down" then
-            self:scrollBy(24)
-            return true
-        elseif key == "pageup" then
-            self:scrollBy(-100)
-            return true
-        elseif key == "pagedown" then
-            self:scrollBy(100)
+        if key == "escape" or key == "k" or key == "tab" then
+            self:close()
             return true
         end
-        -- K and Escape belong to the game-level modal controller.
         return false
     end
 
     function modal:handleMouse(x, y, button, context, progression)
-        if not self.visible or button ~= 1 then return self.visible == true end
-        local game, world, playerId, activeProgression = contextValues(context, progression)
-        activeProgression = activeProgression or progression
-        local panel = self._panel
-        if panel and (x < panel.x or x > panel.x + panel.width or y < panel.y or y > panel.y + panel.height) then
-            return false
-        end
-        for _, item in ipairs(self._buttons) do
-            if x >= item.x and x <= item.x + item.width and y >= item.y and y <= item.y + item.height then
-                if item.kind == "tab" then
-                    self:setTab(item.value)
+        if not self.visible then return false end
+        if button ~= 1 then return false end
+        local world = type(context) == "table" and context.world or nil
+        local playerId = getPlayerId(context, world)
+        for _, entry in ipairs(self._buttons) do
+            if x >= entry.x and x < entry.x + entry.w and y >= entry.y and y < entry.y + entry.h then
+                if entry.kind == "attr_plus" then
+                    if entry.enabled then self:spendAttribute(playerId, progression, entry.id) end
                     return true
-                elseif item.kind == "attribute" and item.enabled then
-                    self:spendAttribute(playerId, activeProgression, item.value)
-                    return true
-                elseif item.kind == "unlock" and item.enabled then
-                    self:unlockSkill(playerId, activeProgression, item.value)
+                elseif entry.kind == "skill_action" then
+                    if entry.enabled then self:unlockSkill(playerId, progression, entry.id) end
                     return true
                 end
-                return true
             end
         end
-        return panel ~= nil
+        return false
     end
 
-    function modal:handleWheel(delta)
-        if not self.visible then return false end
-        self:scrollBy(-finiteNumber(delta, 0) * 24)
-        return true
+    function modal:handleWheel()
+        return false
     end
 
     function modal:draw(context, progression)
+        if not self.visible then return false end
         return drawModal(self, context, progression)
     end
 
@@ -729,5 +424,20 @@ end
 
 CharacterModal.create = createModal
 CharacterModal.createModal = createModal
-CharacterModal.getLayoutBounds = getModalLayout
+
+function CharacterModal.getButtons()
+    return lastButtons
+end
+
+function CharacterModal.getLayoutBounds()
+    return {
+        scale = Layout.UI_ART,
+        panel = {x = Layout.DOCK.x, y = Layout.DOCK.y, w = Layout.DOCK.w, h = Layout.DOCK.h},
+        body = Layout.K.body,
+        skillColumn = Layout.K.skillColumn,
+        attrColumn = Layout.K.attrColumn,
+        footer = Layout.K.footer,
+    }
+end
+
 return CharacterModal

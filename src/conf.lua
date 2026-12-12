@@ -1,21 +1,23 @@
 -- LÖVE Configuration
 -- Trogue ECS Demo
 
+-- Install before LÖVE creates the window or requires main.lua. The default
+-- error screen may open a fallback window and wait forever for a keypress.
+function love.errorhandler(message)
+    io.stderr:write(debug.traceback("Trogue: " .. tostring(message), 2), "\n")
+    return function() return 1 end
+end
+
 function love.conf(t)
     t.console = true
     t.window.title = "Trogue Demo"
-    t.window.width = 640
-    t.window.height = 480
-    t.window.resizable = true
-    t.window.minwidth = 320
-    t.window.minheight = 240
-    
-    -- No custom window icon
-    t.window.icon = nil
-    
-    -- Frame rate cap
-    t.fps = 60
-    
-    -- No audio needed for this demo
-    t.audio.enabled = false
+    t.window.width = 2560
+    t.window.height = 1440
+    t.window.resizable = false
+    t.window.fullscreen = true
+    t.window.fullscreentype = "exclusive"
+    t.window.display = 1
+    t.window.highdpi = false
+    t.window.usedpiscale = false
+    t.modules.audio = false
 end

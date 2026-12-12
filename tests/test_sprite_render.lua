@@ -71,4 +71,31 @@ return function(register)
         assertEqual(x + 32 / 2, 24, "sprite center should match tile center")
         assertEqual(y + 48, 48, "sprite bottom should match tile bottom")
     end)
+
+    register("moving enemies use their logical fog tile while drawing at the interpolated position", function()
+        local world = {query = function()
+            return {{id = 23, components = {
+                Actor = {}, Position = {x = 10, y = 6}, Renderable = {inkWidth = 13, inkHeight = 18},
+                PositionTween = {active = true, visualX = 9.25, visualY = 6.75},
+            }}}
+        end}
+        local list = RenderSystem.getEntityPositions({}, world)
+        local drawn, visible = 0, false
+        local fog = {isVisible = function(_, x, y)
+            assertEqual(x, 10)
+            assertEqual(y, 6)
+            return visible
+        end}
+        local renderer = {_drawEntityGraphic = function(_, x, y, dx, dy, data)
+            assertEqual(x, 9.25)
+            assertEqual(y, 6.75)
+            assertEqual(data.inkWidth, 13)
+            drawn = drawn + 1
+        end}
+        RenderSystem.drawSingleEntity(renderer, list[1], 0, 0, fog)
+        assertEqual(drawn, 0)
+        visible = true
+        RenderSystem.drawSingleEntity(renderer, list[1], 0, 0, fog)
+        assertEqual(drawn, 1)
+    end)
 end

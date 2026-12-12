@@ -329,6 +329,11 @@ function MapRenderer:loadMap(mapData)
                 local t = self.tiles[y][x]
                 if t == TILE_FLOOR or t == TILE_GRASS then
                     self.floorBitmasks[y][x] = Autotile.computeBitmask(x, y, matchFn)
+                elseif t == TILE_TREE or t == TILE_BUSH then
+                    -- Solid vegetation still needs an opaque grass floor when
+                    -- its canopy fades. Use the atlas centre without changing
+                    -- the edge masks on neighbouring walkable ground.
+                    self.floorBitmasks[y][x] = 15
                 end
             end
         end
@@ -356,35 +361,61 @@ function MapRenderer:isSolid(x, y)
 end
 
 function MapRenderer:isExitTile(x, y)
-    if not self.isChurchMap then return false end
-    local obj = self.churchObjectMap[y] and self.churchObjectMap[y][x]
-    return obj == "E"
+    return self.isChurchMap and self.exitPos ~= nil
+        and self.exitPos.x == x and self.exitPos.y == y
 end
 
-function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar, scale)
-    local screenWidth = love.graphics.getWidth()
-    local screenHeight = love.graphics.getHeight()
-    scale = type(scale) == "number" and scale > 0 and scale
-        or Viewport.worldScale(screenWidth, screenHeight)
+local function viewBounds(map, cameraX, cameraY)
+    local tilePixels = Config.TILE_SIZE * Viewport.WORLD_SCALE
+    local halfWidth = Viewport.WIDTH / tilePixels / 2
+    local halfHeight = Viewport.HEIGHT / tilePixels / 2
+    return math.max(1, math.floor(cameraX - halfWidth)),
+        math.min(map.width, math.ceil(cameraX + halfWidth)),
+        math.max(1, math.floor(cameraY - halfHeight)),
+        math.min(map.height, math.ceil(cameraY + halfHeight))
+end
 
-    local viewWidth = screenWidth / scale / Config.TILE_SIZE
-    local viewHeight = screenHeight / scale / Config.TILE_SIZE
+-- Keep the exact tween offset used by actors, aiming and pointer conversion.
+-- Flooring here before the 5x transform displaced the terrain by up to 5 px.
+local function drawPosition(x, y, offsetX, offsetY)
+    local wx, wy = Coordinates.tileToWorld(x, y)
+    return wx + offsetX, wy + offsetY
+end
 
-    local startX = math.max(1, math.floor(cameraX - viewWidth / 2))
-    local endX = math.min(self.width, math.ceil(cameraX + viewWidth / 2))
-    local startY = math.max(1, math.floor(cameraY - viewHeight / 2))
-    local endY = math.min(self.height, math.ceil(cameraY + viewHeight / 2))
+local function forestTint(alpha)
+    love.graphics.setColor(0.60, 0.66, 0.80, alpha or 1)
+end
+
+local function drawMemory(x, y)
+    love.graphics.setColor(0.035, 0.06, 0.12, 0.55)
+    love.graphics.rectangle("fill", x, y, Config.TILE_SIZE, Config.TILE_SIZE)
+end
+
+local function drawPassage(map, x, y, fogAlpha)
+    if map.isChurchMap then
+        love.graphics.setColor(0.2, 0.8, 0.3, 0.13)
+    else
+        love.graphics.setColor(0.9, 0.7, 0.2, 0.13)
+    end
+    love.graphics.rectangle("fill", x, y, Config.TILE_SIZE, Config.TILE_SIZE)
+    if fogAlpha == 0 then
+        love.graphics.setColor(1, 1, 1, 1)
+        map.world:getSystem("RenderSystem"):drawPassageMarker(x, y, map.isChurchMap)
+    end
+end
+
+function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
+    local startX, endX, startY, endY = viewBounds(self, cameraX, cameraY)
+    love.graphics.setColor(1, 1, 1, 1)
 
     if self.isChurchMap then
-        -- Church rendering: two-pass to handle large object overlap
+        -- Keep the floor, sorted objects and fog in separate passes.
         -- Pass 1: floors, walls, empty (all ground layer)
         for y = startY, endY do
             for x = startX, endX do
+                if fogOfWar and fogOfWar:getFogAlpha(x, y) >= 1 then goto nextFloor end
                 local tileIndex = self.tiles[y][x]
-                local screenX, screenY = Coordinates.tileToScreen(x, y, cameraX, cameraY,
-                    screenWidth, screenHeight, scale)
-                screenX = math.floor(screenX)
-                screenY = math.floor(screenY)
+                local screenX, screenY = drawPosition(x, y, offsetX, offsetY)
 
                 if tileIndex == TILE_CHURCH_FLOOR then
                     -- Draw wooden floor using Wang tile corner matching
@@ -402,9 +433,8 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar, scale)
                     love.graphics.setColor(0.35, 0.32, 0.30, 1)
                     love.graphics.rectangle("fill", screenX, screenY, Config.TILE_SIZE, Config.TILE_SIZE)
                     love.graphics.setColor(1, 1, 1, 1)
-                elseif tileIndex == TILE_EMPTY then
-                    -- Void: nothing rendered (solid black background)
                 end
+                ::nextFloor::
             end
         end
 
@@ -413,13 +443,10 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar, scale)
         for y = startY, endY do
             for x = startX, endX do
                 local obj = self.churchObjectMap[y] and self.churchObjectMap[y][x]
-                if obj and obj ~= "E" then
+                if obj and obj ~= "E" and (not fogOfWar or fogOfWar:getFogAlpha(x, y) < 1) then
                     local objData = self.churchObjectImages[obj]
                     if objData then
-                        local screenX, screenY = Coordinates.tileToScreen(x, y, cameraX, cameraY,
-                            screenWidth, screenHeight, scale)
-                        screenX = math.floor(screenX)
-                        screenY = math.floor(screenY)
+                        local screenX, screenY = drawPosition(x, y, offsetX, offsetY)
                         local drawX = screenX + Config.TILE_SIZE / 2 - objData.regionW / 2
                         local drawY = screenY + Config.TILE_SIZE / 2 - objData.regionH / 2
                         objectDrawList[#objectDrawList + 1] = {
@@ -445,76 +472,56 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar, scale)
         -- Pass 3: exit markers and fog
         for y = startY, endY do
             for x = startX, endX do
-                local screenX, screenY = Coordinates.tileToScreen(x, y, cameraX, cameraY,
-                    screenWidth, screenHeight, scale)
-                screenX = math.floor(screenX)
-                screenY = math.floor(screenY)
+                local fogAlpha = fogOfWar and fogOfWar:getFogAlpha(x, y) or 0
+                if fogAlpha >= 1 then goto nextMarker end
+                local screenX, screenY = drawPosition(x, y, offsetX, offsetY)
 
-                local obj = self.churchObjectMap[y] and self.churchObjectMap[y][x]
-                if obj == "E" then
-                    -- Exit marker: green glowing square
-                    love.graphics.setColor(0.2, 0.8, 0.3, 0.6)
-                    love.graphics.rectangle("fill", screenX, screenY, Config.TILE_SIZE, Config.TILE_SIZE)
+                if self:isExitTile(x, y) then
+                    drawPassage(self, screenX, screenY, fogAlpha)
                     love.graphics.setColor(1, 1, 1, 1)
                 end
 
-                -- Fog overlay
-                if fogOfWar then
-                    local fogAlpha = fogOfWar:getFogAlpha(x, y)
-                    if fogAlpha > 0 then
-                        love.graphics.setColor(0, 0, 0, fogAlpha)
-                        love.graphics.rectangle("fill", screenX, screenY, Config.TILE_SIZE, Config.TILE_SIZE)
-                        love.graphics.setColor(1, 1, 1, 1)
-                    end
+                if fogAlpha > 0 then
+                    drawMemory(screenX, screenY)
+                    love.graphics.setColor(1, 1, 1, 1)
                 end
+                ::nextMarker::
             end
         end
         return
     end
 
-    -- Forest rendering (original logic)
+    -- Tint the terrain only; actors and loot draw in their own palette.
+    forestTint()
     for y = startY, endY do
         for x = startX, endX do
             local tileIndex = self.tiles[y][x]
-            local screenX, screenY = Coordinates.tileToScreen(x, y, cameraX, cameraY,
-                screenWidth, screenHeight, scale)
-            screenX = math.floor(screenX)
-            screenY = math.floor(screenY)
+            local screenX, screenY = drawPosition(x, y, offsetX, offsetY)
+            local fogAlpha = fogOfWar and fogOfWar:getFogAlpha(x, y) or 0
+            if fogAlpha >= 1 then goto nextTile end
 
             -- Always draw floor autotile for floor, grass, tree, and bush tiles
             if tileIndex == TILE_FLOOR or tileIndex == TILE_GRASS or tileIndex == TILE_TREE or tileIndex == TILE_BUSH then
                 local bm = self.floorBitmasks[y] and self.floorBitmasks[y][x]
                 local floorQuad = bm and self.floorQuads[bm]
                 if floorQuad then
+                    -- Grass transitions have transparent notches. Keep the
+                    -- authored edging but show turf, not the void, through it.
+                    local turf = self.floorQuads[15]
+                    if turf and bm ~= 15 and bm ~= 11 and bm ~= 14 then
+                        love.graphics.draw(self.floorTilesetImage, turf, screenX, screenY)
+                    end
                     love.graphics.draw(self.floorTilesetImage, floorQuad, screenX, screenY)
                 end
 
                 -- Draw grass/mushroom decoration on top of floor
                 if tileIndex == TILE_GRASS then
-                    local fogAlpha = fogOfWar and fogOfWar:getFogAlpha(x, y) or 0
-                    if fogAlpha >= 0.85 then
-                        -- Mostly unexplored: tile-sized black fog covers floor
-                        love.graphics.setColor(0, 0, 0, 1.0)
-                        love.graphics.rectangle("fill", screenX, screenY, Config.TILE_SIZE, Config.TILE_SIZE)
-                        love.graphics.setColor(1, 1, 1, 1)
-                    else
-                        -- Visible or partially explored: draw grass sprite
-                        local vi = (self.grassVariantMap[y] and self.grassVariantMap[y][x]) or 0
-                        if vi > 0 then
-                            local v = self.grassVariants[vi]
-                            if v then
-                                local drawX = screenX + Config.TILE_SIZE / 2 - v.regionW / 2 + v.offsetX
-                                local drawY = screenY + Config.TILE_SIZE / 2 - v.regionH / 2 + v.offsetY
-                                love.graphics.draw(v.image, v.quad, drawX, drawY)
-
-                                -- Fog covers the full tile area (entire terrain block)
-                                if fogAlpha > 0 then
-                                    love.graphics.setColor(0, 0, 0, fogAlpha)
-                                    love.graphics.rectangle("fill", screenX, screenY, Config.TILE_SIZE, Config.TILE_SIZE)
-                                    love.graphics.setColor(1, 1, 1, 1)
-                                end
-                            end
-                        end
+                    local vi = self.grassVariantMap[y] and self.grassVariantMap[y][x]
+                    local v = self.grassVariants[vi]
+                    if v then
+                        local drawX = screenX + Config.TILE_SIZE / 2 - v.regionW / 2 + v.offsetX
+                        local drawY = screenY + Config.TILE_SIZE / 2 - v.regionH / 2 + v.offsetY
+                        love.graphics.draw(v.image, v.quad, drawX, drawY)
                     end
                 end
             else
@@ -524,37 +531,24 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar, scale)
                 end
             end
 
-                -- Fog overlay for non-grass tiles (grass handles its own fog via sprite area)
-                if fogOfWar and tileIndex ~= TILE_GRASS then
-                    local fogAlpha = fogOfWar:getFogAlpha(x, y)
-                    if fogAlpha > 0 then
-                        love.graphics.setColor(0, 0, 0, fogAlpha)
-                        love.graphics.rectangle("fill", screenX, screenY, Config.TILE_SIZE, Config.TILE_SIZE)
-                        love.graphics.setColor(1, 1, 1, 1)
-                    end
-                end
-
-                -- Draw entrance marker in forest map
-                if self.entrancePos and x == self.entrancePos.x and y == self.entrancePos.y then
-                    love.graphics.setColor(0.9, 0.7, 0.2, 0.7)
-                    love.graphics.rectangle("fill", screenX, screenY, Config.TILE_SIZE, Config.TILE_SIZE)
-                    love.graphics.setColor(1, 1, 1, 1)
+            if self.entrancePos and x == self.entrancePos.x and y == self.entrancePos.y then
+                drawPassage(self, screenX, screenY, fogAlpha)
+                forestTint()
             end
+
+            -- Unknown tiles were skipped; only remembered ground needs fog.
+            if fogAlpha > 0 then
+                drawMemory(screenX, screenY)
+                forestTint()
+            end
+            ::nextTile::
         end
     end
+    love.graphics.setColor(1, 1, 1, 1)
 end
 
-function MapRenderer:getTreePositions(cameraX, cameraY, scale)
-    local screenWidth = love.graphics.getWidth()
-    local screenHeight = love.graphics.getHeight()
-    scale = type(scale) == "number" and scale > 0 and scale
-        or Viewport.worldScale(screenWidth, screenHeight)
-    local viewWidth = screenWidth / scale / Config.TILE_SIZE
-    local viewHeight = screenHeight / scale / Config.TILE_SIZE
-    local startX = math.max(1, math.floor(cameraX - viewWidth / 2))
-    local endX = math.min(self.width, math.ceil(cameraX + viewWidth / 2))
-    local startY = math.max(1, math.floor(cameraY - viewHeight / 2))
-    local endY = math.min(self.height, math.ceil(cameraY + viewHeight / 2))
+function MapRenderer:getTreePositions(cameraX, cameraY, offsetX, offsetY)
+    local startX, endX, startY, endY = viewBounds(self, cameraX, cameraY)
 
     local objects = {}
     for y = startY, endY do
@@ -572,13 +566,13 @@ function MapRenderer:getTreePositions(cameraX, cameraY, scale)
             if variants and #variants > 0 then
                 local vi = (variantMap[y] and variantMap[y][x]) or 1
                 local v = variants[vi] or variants[1]
-                local screenX, screenY = Coordinates.tileToScreen(x, y, cameraX, cameraY,
-                    screenWidth, screenHeight, scale)
-                screenX = math.floor(screenX)
-                screenY = math.floor(screenY)
+                local screenX, screenY = drawPosition(x, y, offsetX, offsetY)
                 local drawX = screenX + Config.TILE_SIZE / 2 - v.regionW / 2 + v.offsetX
                 local drawY = screenY + Config.TILE_SIZE / 2 - v.regionH / 2 + v.offsetY
-                table.insert(objects, {x = x, y = y, drawX = drawX, drawY = drawY, variant = vi, tileType = tile})
+                objects[#objects + 1] = {
+                    x = x, y = y, drawX = drawX, drawY = drawY,
+                    w = v.regionW, h = v.regionH, variant = vi, tileType = tile,
+                }
             end
         end
     end
@@ -594,7 +588,7 @@ function MapRenderer:drawSingleTree(tree, alpha)
     end
     local v = variants[tree.variant] or variants[1]
     if not v then return end
-    love.graphics.setColor(1, 1, 1, alpha or 1.0)
+    forestTint(alpha)
     love.graphics.draw(v.image, v.quad, tree.drawX, tree.drawY)
     love.graphics.setColor(1, 1, 1, 1)
 end

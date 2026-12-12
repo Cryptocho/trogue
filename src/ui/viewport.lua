@@ -1,41 +1,26 @@
--- Shared logical-drawable sizing for the pixel-art world and user interface.
--- Keep viewport policy here so render and input use the same scale contract.
+-- One native canvas for the fixed 2K fullscreen composition.
 local Viewport = {}
-local Config = require("src.config")
+local Layout = require("src.ui.layout_2k")
 
-local function validDimension(value)
-    return type(value) == "number" and value == value and value > 0 and value < math.huge
+Viewport.WIDTH = Layout.W
+Viewport.HEIGHT = Layout.H
+Viewport.WORLD_SCALE = Layout.WORLD_SCALE
+Viewport.UI_SCALE = Layout.UI_ART
+
+function Viewport.worldScale()
+    return Viewport.WORLD_SCALE
 end
 
-function Viewport.worldScale(width, height)
-    if not validDimension(width) or not validDimension(height) then return Config.SCALE end
-    return math.max(1, math.floor(math.min(width / 320, height / 240)))
+function Viewport.uiScale()
+    return Viewport.UI_SCALE
 end
 
-function Viewport.uiScale(width, height)
-    if not validDimension(width) or not validDimension(height) then return 1 end
-    return math.max(0.5, math.min(3, width / 640, height / 480))
+-- Fog follows the logical tile. The side panels leave one tile of camera
+-- travel, but the boss and console leave no room for vertical lag.
+function Viewport.cameraPosition(position, tween)
+    local x, y = position.x, position.y
+    if not (tween and tween.active) then return x, y end
+    return math.max(x - 1, math.min(x + 1, tween.visualX)), y
 end
-
--- Choose a centered, windowed startup size. Very small displays use a 4:3
--- shape; larger displays get a 16:9 window capped by 85% margins and aspect.
-function Viewport.startupSize(desktopWidth, desktopHeight)
-    if not validDimension(desktopWidth) or not validDimension(desktopHeight) then
-        return 640, 480
-    end
-
-    local maxWidth = math.floor(desktopWidth * 0.85)
-    local maxHeight = math.floor(desktopHeight * 0.85)
-    if desktopWidth < 1280 or desktopHeight < 720 then
-        local height = math.min(maxHeight, math.floor(maxWidth * 3 / 4))
-        local width = math.floor(height * 4 / 3)
-        return math.max(320, width), math.max(240, height)
-    end
-
-    local width = math.min(maxWidth, math.floor(maxHeight * 16 / 9))
-    local height = math.floor(width * 9 / 16)
-    return math.max(320, width), math.max(240, height)
-end
-
 
 return Viewport

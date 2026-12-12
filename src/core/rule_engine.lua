@@ -1380,7 +1380,14 @@ function _ruleEngineRelocateEntity(self, entityId, x, y, options)
         if mapRenderer:isSolid(x, y) then return false, "Target is blocked" end
     end
     for _, otherId in ipairs(self.world:getSpatialHash():getAt(x, y) or {}) do
-        if otherId ~= entityId then return false, "Target is occupied" end
+        if otherId ~= entityId then
+            -- A loose pickup shares its tile with the landing actor.
+            local looseDrop = self.world:hasComponent(otherId, "InventoryItem")
+                and not self.world:hasComponent(otherId, "Solid")
+                and not self.world:hasComponent(otherId, "Actor")
+                and not self.world:hasComponent(otherId, "Player")
+            if not looseDrop then return false, "Target is occupied" end
+        end
     end
     local oldX, oldY = position.x, position.y
     self.world:setComponent(entityId, "Position", {x = x, y = y})

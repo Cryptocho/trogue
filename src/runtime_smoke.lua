@@ -1,5 +1,6 @@
 local ItemDefinitions = require("src.data.definitions.item")
 local RuntimeSmokeExtended = require("src.runtime_smoke_extended")
+local Viewport = require("src.ui.viewport")
 
 local RuntimeSmoke = {}
 local REQUIRED_CONSUMABLES = {
@@ -266,6 +267,10 @@ function RuntimeSmoke.start(game)
         y = hiddenTile.y,
         itemId = REQUIRED_CONSUMABLES[1],
     }
+    check(type(game.spawnGroundItems) == "function",
+        "smoke cannot seed its real ground-loot fixture")
+    local addedItems = game:spawnGroundItems(fixtureSpawns)
+    check(addedItems == #fixtureSpawns, "smoke ground-loot fixtures were not all spawned")
 
     smoke.hiddenTile = hiddenTile
     smoke.visibleTiles = visibleTiles
@@ -274,7 +279,7 @@ function RuntimeSmoke.start(game)
 end
 
 local function completeInitialDraw(game, smoke)
-    RuntimeSmokeExtended.requestCapture(smoke, "forest-hud")
+    RuntimeSmokeExtended.requestCapture(smoke, "hud_calm")
     local fogOfWar = game:getSystem("FogOfWar")
     check(not fogOfWar:isVisible(smoke.hiddenTile.x, smoke.hiddenTile.y),
         "hidden fixture tile unexpectedly became visible")
@@ -294,39 +299,8 @@ function RuntimeSmoke.afterDraw(game)
     if not smoke then return end
 
     local ok, message = pcall(function()
+        RuntimeSmokeExtended.assertPresentedViewport(game, "runtime smoke frame")
         if smoke.phase == "initial_draw" then
-            local original = smoke.originalWindowSize
-            RuntimeSmokeExtended.assertPresentedViewport(game, original.width, original.height,
-                "requested initial smoke viewport")
-            if smoke.resizeEnabled then
-                local target = smoke.resizeTargets[1]
-                check(target, "smoke resize did not produce a supported target size")
-                smoke.resizeIndex = 1
-                smoke.phase = "viewport_resize_pending"
-            else
-                completeInitialDraw(game, smoke)
-            end
-        elseif smoke.phase == "viewport_resize_draw" then
-            local target = smoke.resizeTargets[smoke.resizeIndex]
-            check(target, "smoke resize target sequence ended before a frame was drawn")
-            RuntimeSmokeExtended.assertPresentedViewport(game, target.width, target.height,
-                "resized smoke viewport")
-            local tile = smoke.visibleTiles[1]
-            RuntimeSmokeExtended.assertTileTransform(game, tile.x, tile.y,
-                "resized viewport source tile")
-            smoke.resizeIndex = smoke.resizeIndex + 1
-            if smoke.resizeTargets[smoke.resizeIndex] then
-                smoke.phase = "viewport_resize_pending"
-            else
-                smoke.phase = "viewport_restore_pending"
-            end
-        elseif smoke.phase == "viewport_restore_draw" then
-            local original = smoke.originalWindowSize
-            RuntimeSmokeExtended.assertPresentedViewport(game, original.width, original.height,
-                "restored original smoke viewport")
-            local tile = smoke.visibleTiles[1]
-            RuntimeSmokeExtended.assertTileTransform(game, tile.x, tile.y,
-                "restored viewport source tile")
             completeInitialDraw(game, smoke)
         elseif smoke.phase == "post_aim_click" then
             local input = game.inputSystem
@@ -335,14 +309,18 @@ function RuntimeSmoke.afterDraw(game)
             local logical = game.world:getComponent(smoke.expectedPlayerId, "Position")
             check(tween and tween.active and rendered and logical,
                 "smoke did not present the re-armed live player tween")
-            check(rendered.x == tween.visualX and rendered.y == tween.visualY,
-                "smoke camera did not present the live tween position")
-            check(math.abs(rendered.x - logical.x) + math.abs(rendered.y - logical.y) > 0.000001,
-                "smoke tween frame camera has no delta from the logical destination")
+            local cameraX, cameraY = Viewport.cameraPosition(logical, tween)
+            check(rendered.x == cameraX and rendered.y == cameraY,
+                "smoke presented camera differs from the shared viewport camera transform")
+            check(math.abs(cameraX - logical.x) > 0.000001 and cameraY == logical.y and
+                tween.visualX ~= logical.x and tween.visualY == logical.y,
+                "horizontal tween frame lost its real shared-camera delta")
             smoke.aimClickPresentedFrame = {
                 tweenActive = tween.active == true,
                 cameraX = rendered.x,
                 cameraY = rendered.y,
+                expectedCameraX = cameraX,
+                expectedCameraY = cameraY,
                 scale = rendered.scale,
                 width = rendered.screenWidth,
                 height = rendered.screenHeight,
@@ -351,10 +329,18 @@ function RuntimeSmoke.afterDraw(game)
                 logicalX = logical.x,
                 logicalY = logical.y,
             }
+            if smoke.captureDir then
+                local hovered = game.hoveredEntity
+                local hoveredId = type(hovered) == "table" and hovered.id or hovered
+                check(hoveredId == smoke.targetId,
+                    "aim-in-motion frame did not preview the actual Orc target")
+                RuntimeSmokeExtended.requestCapture(smoke, "aim_in_motion")
+            end
         elseif smoke.phase == "return_draw" then
             checkDrawCount(game)
             smoke.phase = "post_setup"
         end
+        RuntimeSmokeExtended.finishHoverFrame(game, smoke)
         RuntimeSmokeExtended.afterDraw(game, smoke)
     end)
 
@@ -367,17 +353,7 @@ function RuntimeSmoke.afterUpdate(game)
 
     local ok, message = pcall(function()
         local playerId = game:getPlayerId()
-        if smoke.phase == "viewport_resize_pending" then
-            local target = smoke.resizeTargets[smoke.resizeIndex]
-            check(target, "smoke resize target sequence has no next supported size")
-            smoke.phase = "viewport_resize_draw"
-            RuntimeSmokeExtended.setWindowSize(target.width, target.height, "smoke resize")
-        elseif smoke.phase == "viewport_restore_pending" then
-            local original = smoke.originalWindowSize
-            smoke.phase = "viewport_restore_draw"
-            RuntimeSmokeExtended.setWindowSize(original.width, original.height,
-                "restore original smoke size")
-        elseif smoke.phase == "entry_queued" then
+        if smoke.phase == "entry_queued" then
             check(game.currentMapType == "church", "forest entrance did not load the church")
             local mapRenderer = game:getSystem("MapRenderer")
             check(mapRenderer.isChurchMap, "church map renderer was not loaded")

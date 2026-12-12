@@ -1,6 +1,19 @@
+-- The camera scales map pixels by five. Source sprites have different native
+-- grids: give each an integer screen enlargement and keep the opaque bounds
+-- separate from transparent padding for shadow and overhead placement.
+local worldScale = require("src.ui.viewport").WORLD_SCALE
+local function sprite(index, name, canvas, scale, inkW, inkH)
+    local units = scale / worldScale
+    return {
+        tileIndex = index, sprite = "assets/sprites/" .. name .. ".png",
+        drawWidth = canvas * units, drawHeight = canvas * units,
+        inkWidth = inkW * units, inkHeight = inkH * units,
+    }
+end
+
 return {
     player = {
-        Renderable = {tileIndex = 2, sprite = "assets/sprites/player_greatsword.png", drawWidth = 24, drawHeight = 24},
+        Renderable = sprite(2, "player_greatsword", 32, 3, 23, 29),
         Player = {
             level = 1,
             currentXP = 0,
@@ -62,7 +75,7 @@ return {
     },
 
     goblin = {
-        Renderable = {tileIndex = 3, sprite = "assets/sprites/goblin.png", drawWidth = 24, drawHeight = 24},
+        Renderable = sprite(3, "goblin", 32, 3, 19, 25),
         Actor = {prototypeId = "goblin", displayName = "Goblin", xpReward = 25},
         AIState = {state = "idle", alertedTurn = 0, targetX = nil, targetY = nil},
         Weapon = {weaponId = "shortsword"},
@@ -106,7 +119,7 @@ return {
     },
 
     rat = {
-        Renderable = {tileIndex = 4, sprite = "assets/sprites/rat.png", drawWidth = 16, drawHeight = 16},
+        Renderable = sprite(4, "rat", 24, 3, 22, 19),
         Actor = {prototypeId = "rat", displayName = "Rat", xpReward = 10},
         AIState = {state = "idle", alertedTurn = 0, targetX = nil, targetY = nil},
         Weapon = {weaponId = "fangs"},
@@ -150,7 +163,7 @@ return {
     },
 
     orc = {
-        Renderable = {tileIndex = 5, sprite = "assets/sprites/orc.png", drawWidth = 24, drawHeight = 24},
+        Renderable = sprite(5, "orc", 40, 3, 27, 30),
         Actor = {prototypeId = "orc", displayName = "Orc", xpReward = 45},
         AIState = {state = "idle", alertedTurn = 0, targetX = nil, targetY = nil},
         Weapon = {weaponId = "battle_axe"},
@@ -194,12 +207,7 @@ return {
     },
 
     mad_blue_wolf = {
-        Renderable = {
-            tileIndex = 5,
-            sprite = "assets/sprites/mad_blue_wolf.png",
-            drawWidth = 32,
-            drawHeight = 32,
-        },
+        Renderable = sprite(5, "mad_blue_wolf", 64, 2, 34, 60),
         Actor = {
             prototypeId = "mad_blue_wolf",
             displayName = "The Mad Blue Wolf",

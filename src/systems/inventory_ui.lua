@@ -1,50 +1,18 @@
 local ItemDef = require("src.data.definitions.item")
 local Skin = require("src.ui.skin")
-local Viewport = require("src.ui.viewport")
+local Layout = require("src.ui.layout_2k")
+local Names = require("src.ui.names")
 
--- Every geometry number below is in art pixels. The panel multiplies them by an
--- integer art scale k, so the generated art is never resampled: the same PNG is
--- drawn at exactly 1x, 2x or 3x. `s` exists only for windows too small for `l`.
-local PROFILES = {
-    s = {
-        rail = 6, pad = 4, title = 16, cell = 20, gap = 1,
-        footerGap = 2, footer = 12,
-        socket = 24, socketGap = 4, labelGap = 2, labelH = 11,
-        panelGap = 4,
-        cellInset = 2, socketInset = 4,
-        fontTitle = 12, fontLabel = 9, fontFooter = 9, fontTip = 9,
-    },
-    l = {
-        rail = 8, pad = 8, title = 18, cell = 30, gap = 2,
-        footerGap = 3, footer = 16,
-        socket = 32, socketGap = 6, labelGap = 2, labelH = 12,
-        panelGap = 10,
-        cellInset = 3, socketInset = 4,
-        fontTitle = 14, fontLabel = 10, fontFooter = 11, fontTip = 11,
-    },
-}
-
-local GRID_COLS = 10
-local GRID_ROWS = 8
-local ICON_ART = 16
+local GRID_COLS = Layout.BAG.cols
+local GRID_ROWS = Layout.BAG.rows
+local ICON_ART = Layout.ICON_ART
 
 local InventoryUI = {
     cursorRow = 1,
     cursorCol = 1,
     heldItemKey = nil,
-    heldSource = nil,
     heldItemId = nil,
-    heldSlot = nil,
 }
-
-local function getUIFont(size)
-    size = math.max(8, math.floor(size + 0.5))
-    return Skin.getFont(size) or love.graphics.newFont(size)
-end
-
-local function resetFont()
-    love.graphics.setFont(getUIFont(12))
-end
 
 local function getItemSprite(world, path)
     if type(path) ~= "string" or path == "" or not world
@@ -58,17 +26,25 @@ local function getItemSprite(world, path)
     return nil
 end
 
--- Icons are drawn into a square box that is an integer multiple of their own
--- art size, so an item sprite keeps its native pixels at every window size.
+-- Item icons are 32x32 art drawn at exactly 2x (64 px) inside a 72 px well,
+-- so the art keeps its native pixels and never touches the rim.
 local function drawItemIcon(world, itemDef, x, y, size)
-    local image = itemDef and getItemSprite(world, itemDef.icon)
-    if not image or type(image.getDimensions) ~= "function" then return false end
+    if not itemDef then return false end
+    local image = getItemSprite(world, itemDef.icon)
+    if not image or type(image.getDimensions) ~= "function" then
+        image = getItemSprite(world, itemDef.legacySprite)
+    end
+    if not image or type(image.getDimensions) ~= "function" then
+        Skin.text(love.graphics, "?", x, y + 18, size, 28, Skin.PAL.brassHi, "center")
+        return false
+    end
     local ok, imageWidth, imageHeight = pcall(image.getDimensions, image)
     if not ok or type(imageWidth) ~= "number" or type(imageHeight) ~= "number"
         or imageWidth <= 0 or imageHeight <= 0 or size <= 0 then
         return false
     end
     local scale = math.min(size / imageWidth, size / imageHeight)
+    scale = math.max(1, math.floor(scale + 0.001))
     local drawWidth, drawHeight = imageWidth * scale, imageHeight * scale
     love.graphics.setColor(1, 1, 1, 1)
     love.graphics.draw(image, x + (size - drawWidth) / 2,
@@ -76,9 +52,6 @@ local function drawItemIcon(world, itemDef, x, y, size)
     return true
 end
 
--- Rarity is a translucent wash inside the cell well plus a readable inner rim.
--- The stone rim of the cell stays neutral, so the focus ring owns the rim and
--- the two states never compete.
 local RARITY_STYLES = {
     common = {color = {0.62, 0.64, 0.58}, fillAlpha = 0.14, edgeAlpha = 0.42},
     uncommon = {color = {0.80, 0.66, 0.30}, fillAlpha = 0.26, edgeAlpha = 0.72},
@@ -101,559 +74,275 @@ function InventoryUI.getRarityStyle(itemDef)
 end
 
 local EQUIP_SLOTS = {"main_hand", "off_hand", "armor", "helmet"}
-local EQUIP_LABELS = {
-    main_hand = "主手",
-    off_hand  = "副手",
-    armor     = "护甲",
-    helmet    = "头盔",
-}
 
-local ITEM_NAMES_ZH = {
-    weapon_greatsword = "双手大剑",
-    weapon_shortsword = "短剑",
-    weapon_battle_axe = "战斧",
-    weapon_dagger = "匕首",
-    weapon_spear = "长矛",
-    weapon_mace = "钉锤",
-    weapon_longbow = "长弓",
-    weapon_fire_wand = "火焰法杖",
-    weapon_longsword = "长剑",
-    weapon_iron_sword = "铁剑",
-    consumable_bandage = "绷带",
-    consumable_health_potion = "生命药水",
-    consumable_energy_potion = "能量药水",
-    equipment_leather_armor = "皮甲",
-    equipment_iron_helmet = "铁盔",
-    equipment_chainmail = "锁子甲",
-}
-
-local function truncateToWidth(text, width, font)
-    if font:getWidth(text) <= width then return text end
-    local ellipsis = "…"
-    local result = ""
-    local index = 1
-    while index <= #text do
-        local character = text:sub(index, index + 2)
-        if #character == 3 and character:byte(3) then
-            index = index + 3
-        else
-            character = text:sub(index, index)
-            index = index + 1
-        end
-        if font:getWidth(result .. character .. ellipsis) > width then break end
-        result = result .. character
-    end
-    if font:getWidth(ellipsis) <= width then return result .. ellipsis end
-    return result
-end
-
-local function displayItemName(itemId)
-    return ITEM_NAMES_ZH[itemId] or "物品"
-end
-
--- Layout
-
-local function metrics(profile)
-    local p = PROFILES[profile]
-    local gridWidth = GRID_COLS * p.cell + (GRID_COLS - 1) * p.gap
-    local gridHeight = GRID_ROWS * p.cell + (GRID_ROWS - 1) * p.gap
-    local socketRowHeight = p.socket + p.labelGap + p.labelH
-    return {
-        profile = profile,
-        p = p,
-        gridWidth = gridWidth,
-        gridHeight = gridHeight,
-        bagWidth = p.rail * 2 + p.pad * 2 + gridWidth,
-        bagHeight = p.rail * 2 + p.pad * 2 + p.title + gridHeight + p.footerGap + p.footer,
-        gearWidth = p.rail * 2 + p.pad * 2 + p.socket * 2 + p.socketGap,
-        gearHeight = p.rail * 2 + p.pad * 2 + p.title + socketRowHeight * 2,
-        socketRowHeight = socketRowHeight,
-        totalWidth = 0,
-        totalHeight = 0,
-    }
-end
-
-local function withTotals(m)
-    m.totalWidth = m.bagWidth + m.p.panelGap + m.gearWidth
-    m.totalHeight = math.max(m.bagHeight, m.gearHeight)
-    return m
-end
-
--- Pick the largest integer art scale whose panel fits. The large profile is
--- preferred; the small profile only serves windows it cannot fill. The reserve
--- keeps the panel clear of the HUD's bottom-anchored status bars.
-local function chooseProfile(width, height)
-    local margin = 24
-    local reserve = 24 * Viewport.uiScale(width, height)
-    local large = withTotals(metrics("l"))
-    for k = 3, 1, -1 do
-        if large.totalWidth * k <= width - margin
-            and large.totalHeight * k <= height - reserve then
-            return "l", k
-        end
-    end
-    return "s", 1
-end
-
--- Shared by drawing and hit-testing; this pure layout also supports fast
--- viewport-bounds checks without opening a LÖVE window.
+-- ---------------------------------------------------------------- layout
+-- The backpack is a fixed right-dock panel. Every rectangle comes from
+-- src/ui/layout_2k.lua; there is no adaptive profile and no centring.
 local function getLayoutBounds(width, height)
-    if type(width) ~= "number" or type(height) ~= "number"
-        or width ~= width or height ~= height
-        or width <= 0 or height <= 0 or width == math.huge or height == math.huge then
-        return nil
+    local dock = Layout.DOCK
+    local bag = Layout.BAG
+    local slotSize = Layout.CELL
+    local slotGap = Layout.CELL_GAP
+    local grid = {x = bag.gridOrigin.x, y = bag.gridOrigin.y,
+        w = bag.grid.w, h = bag.grid.h, width = bag.grid.w, height = bag.grid.h}
+    local equipmentSlots = {}
+    local equipmentLabels = {}
+    for _, slotId in ipairs(EQUIP_SLOTS) do
+        local socket = Layout.equipSocket(slotId)
+        equipmentSlots[slotId] = {x = socket.x, y = socket.y, w = socket.w, h = socket.h,
+            width = socket.w, height = socket.h}
+        equipmentLabels[slotId] = {x = socket.x, y = socket.y + socket.h + 6,
+            w = socket.w, h = 28, width = socket.w, height = 28}
     end
-    local profile, k = chooseProfile(width, height)
-    local m = withTotals(metrics(profile))
-    local p = m.p
-
-    local panelWidth = m.totalWidth * k
-    local panelHeight = m.totalHeight * k
-    local x = math.max(0, math.floor((width - panelWidth) / 2))
-    -- Centre above the HUD's status bars; if the panel is taller than that
-    -- area, centre it in the window and let the modal cover the bars.
-    local freeHeight = height - 24 * Viewport.uiScale(width, height)
-    local y
-    if panelHeight <= freeHeight then
-        y = math.floor((freeHeight - panelHeight) / 2)
-    else
-        y = math.floor((height - panelHeight) / 2)
-    end
-    y = math.max(0, y)
-
-    local gridX = x + (p.rail + p.pad) * k
-    local gridY = y + (p.rail + p.pad + p.title) * k
-    local gearX = x + (m.bagWidth + p.panelGap) * k
-
-    local layout = {
-        scale = k,
-        profile = profile,
-        x = x,
-        y = y,
-        width = panelWidth,
-        height = panelHeight,
-        gridPanel = {x = x, y = y, width = m.bagWidth * k, height = m.bagHeight * k},
-        grid = {x = gridX, y = gridY, width = m.gridWidth * k, height = m.gridHeight * k},
-        slotSize = p.cell * k,
-        slotGap = p.gap * k,
-        iconSize = ICON_ART * k,
-        titleBand = {
-            x = gridX,
-            y = y + (p.rail + p.pad) * k,
-            width = m.gridWidth * k,
-            height = p.title * k,
-        },
-        footer = {
-            x = gridX,
-            y = gridY + m.gridHeight * k + p.footerGap * k,
-            width = m.gridWidth * k,
-            height = p.footer * k,
-        },
-        equipment = {x = gearX, y = y, width = m.gearWidth * k, height = m.gearHeight * k},
-        equipmentTitleBand = {
-            x = gearX + (p.rail + p.pad) * k,
-            y = y + (p.rail + p.pad) * k,
-            width = (p.socket * 2 + p.socketGap) * k,
-            height = p.title * k,
-        },
-        equipmentSlots = {},
-        equipmentLabels = {},
+    return {
+        scale = Layout.UI_ART,
+        profile = "2k",
+        x = dock.x,
+        y = dock.y,
+        width = dock.w,
+        height = dock.h,
+        gridPanel = {x = dock.x, y = dock.y, w = dock.w, h = dock.h,
+            width = dock.w, height = dock.h},
+        grid = grid,
+        slotSize = slotSize,
+        slotGap = slotGap,
+        iconSize = ICON_ART * Layout.UI_ART,
+        titleBand = {x = dock.x + Layout.DOCK_PAD, y = dock.y + Layout.DOCK_PAD,
+            w = dock.w - Layout.DOCK_PAD * 2, h = Layout.DOCK_TITLE_H - 8,
+            width = dock.w - Layout.DOCK_PAD * 2, height = Layout.DOCK_TITLE_H - 8},
+        footer = {x = bag.footer.x, y = bag.footer.y, w = bag.footer.w, h = bag.footer.h,
+            width = bag.footer.w, height = bag.footer.h},
+        equipment = {x = bag.socket0.x, y = bag.socket0.y, w = bag.socket0.w, h = bag.socket0.h,
+            width = bag.socket0.w, height = bag.socket0.h},
+        equipmentTitleBand = {x = bag.socket0.x, y = bag.socket0.y - 40,
+            w = bag.socket0.w, h = 28, width = bag.socket0.w, height = 28},
+        equipmentSlots = equipmentSlots,
+        equipmentLabels = equipmentLabels,
+        portrait = bag.portrait,
+        summaryHeader = bag.summaryHeader,
+        summaryRow0 = bag.summaryRow0,
     }
-
-    local socketX = gearX + (p.rail + p.pad) * k
-    local socketY = y + (p.rail + p.pad + p.title) * k
-    for index, slot in ipairs(EQUIP_SLOTS) do
-        local column = (index - 1) % 2
-        local row = math.floor((index - 1) / 2)
-        local sx = socketX + column * (p.socket + p.socketGap) * k
-        local sy = socketY + row * m.socketRowHeight * k
-        layout.equipmentSlots[slot] = {
-            x = sx, y = sy, width = p.socket * k, height = p.socket * k,
-        }
-        layout.equipmentLabels[slot] = {
-            x = sx,
-            y = sy + (p.socket + p.labelGap) * k,
-            width = p.socket * k,
-            height = p.labelH * k,
-        }
-    end
-    return layout
 end
 
 function InventoryUI.getLayoutBounds(width, height)
     return getLayoutBounds(width, height)
 end
 
-local function getFocusedItemId(ui, inv, equip)
-    if ui.heldItemId then return ui.heldItemId end
+--- Drawing helpers
 
-    local function itemIdAt(row, col)
-        local key = inv.slots[row] and inv.slots[row][col]
-        local item = key and inv.items[key]
-        return item and item.itemId or nil
-    end
-
-    local itemId = itemIdAt(ui.cursorRow, ui.cursorCol)
-    if itemId then return itemId end
-
-    local mouseX, mouseY = love.mouse.getPosition()
-    local row, col = ui:_gridPosAt(mouseX, mouseY, inv)
-    if row then
-        itemId = itemIdAt(row, col)
-        if itemId then return itemId end
-    end
-    if equip then
-        local slot = ui:_getEquipSlotAt(mouseX, mouseY, equip)
-        local key = slot and equip.slots[slot]
-        local item = key and inv.items[key]
-        if item then return item.itemId end
-    end
-    return nil
+local function drawText(...)
+    Skin.text(love.graphics, ...)
 end
 
--- Drawing helpers
-
-local function drawTitle(text, band, font)
-    love.graphics.setFont(font)
-    local textHeight = font:getHeight()
-    local textY = band.y + math.max(0, (band.height - textHeight) / 2)
-    love.graphics.setColor(0.07, 0.08, 0.06, 1)
-    love.graphics.printf(text, band.x, textY + math.max(1, math.floor(font:getHeight() / 14)),
-        band.width, "center")
-    love.graphics.setColor(0.86, 0.84, 0.72, 1)
-    love.graphics.printf(text, band.x, textY, band.width, "center")
-end
-
-local function drawBandRule(band, scale)
-    love.graphics.setColor(0.224, 0.227, 0.208, 1)
-    love.graphics.rectangle("fill", band.x, band.y + band.height - scale,
-        band.width, scale)
-    love.graphics.setColor(0.090, 0.098, 0.078, 1)
-    love.graphics.rectangle("fill", band.x, band.y + band.height, band.width, scale)
-end
-
-local function drawRaritySurface(x, y, width, height, itemDef, inset, rim)
+local function drawRaritySurface(x, y, width, height, itemDef)
     local style = rarityStyle(itemDef)
-    Skin.drawRarityTint(x, y, width, height, style.color,
-        style.fillAlpha, style.edgeAlpha, rim)
+    Skin.drawRarityTint(x + 6, y + 6, width - 12, height - 12, style.color,
+        style.fillAlpha, style.edgeAlpha, 2)
 end
-
--- Main draw
 
 function InventoryUI:draw(world)
-    local players = world:query({"Player", "Inventory"})
-    if #players == 0 then return end
-
-    local player = players[1]
-    local invComp = player.components.Inventory
-    local equipComp = player.components.Equipment
-
-    local screenWidth = love.graphics.getWidth()
-    local screenHeight = love.graphics.getHeight()
-    local layout = getLayoutBounds(screenWidth, screenHeight)
-    if not layout then return end
-    local k = layout.scale
-    local profile = layout.profile
-    local p = PROFILES[profile]
-
-    love.graphics.setColor(0.015, 0.02, 0.025, 0.45)
-    love.graphics.rectangle("fill", 0, 0, screenWidth, screenHeight)
-    love.graphics.setColor(1, 1, 1, 1)
-
-    Skin.drawInventoryFrame(layout.gridPanel.x, layout.gridPanel.y,
-        layout.gridPanel.width, layout.gridPanel.height, k, profile, p.rail)
-    drawTitle("背包", layout.titleBand, getUIFont(p.fontTitle * k))
-    drawBandRule(layout.titleBand, k)
-
-    self:_drawGrid(layout, invComp, k, profile, p, world)
-    self:_drawCursor(layout, k)
-
-    if equipComp then
-        Skin.drawInventoryFrame(layout.equipment.x, layout.equipment.y,
-            layout.equipment.width, layout.equipment.height, k, profile, p.rail)
-        drawTitle("装备", layout.equipmentTitleBand, getUIFont(p.fontTitle * k))
-        drawBandRule(layout.equipmentTitleBand, k)
-        self:_drawEquipment(layout, invComp, equipComp, k, profile, p, world)
-    end
-
-    self:_drawFooter(layout, invComp, equipComp, k, p)
-    self:_drawTooltip(layout, invComp, equipComp, k, profile, p)
-    self:_drawHeld(layout, world, k, profile, p)
-
-    love.graphics.setColor(1, 1, 1, 1)
-    resetFont()
-end
-
-function InventoryUI:_drawGrid(layout, invComp, k, profile, p, world)
-    local slotSize = layout.slotSize
-    local pitch = slotSize + layout.slotGap
-    for row = 1, GRID_ROWS do
-        for col = 1, GRID_COLS do
-            Skin.drawInventoryCell(
-                layout.grid.x + (col - 1) * pitch,
-                layout.grid.y + (row - 1) * pitch,
-                slotSize, profile)
+    if not world then return false end
+    local graphics = love and love.graphics
+    if not graphics then return false end
+    local layout = getLayoutBounds()
+    local playerId = self:getPlayerId(world)
+    if not playerId then return false end
+    local inventory = world:getComponent(playerId, "Inventory")
+    local equip = world:getComponent(playerId, "Equipment")
+    if not inventory then return false end
+    local dock = Layout.DOCK
+    Skin.drawPanel(dock.x, dock.y, dock.w, dock.h)
+    local ix, iy, iw = Skin.getPanelInterior(dock.x, dock.y, dock.w, dock.h)
+    Skin.drawArt("engraving", ix, iy)
+    graphics.setColor(Skin.PAL.brass[1], Skin.PAL.brass[2], Skin.PAL.brass[3], 1)
+    graphics.rectangle("fill", ix, iy + Layout.DOCK_TITLE_H - 8, iw, 2)
+    drawText("行囊与装备", ix + 16, iy + 12, 300, 30, Skin.PAL.text, "left")
+    local used = 0
+    for _, row in pairs(inventory.slots) do
+        for _, key in pairs(row) do
+            if key then used = used + 1 end
         end
     end
+    drawText(string.format("背包占用　%d / %d", used, GRID_COLS * GRID_ROWS),
+        ix + 16, iy + 16, iw - 32, 22, Skin.PAL.brassHi, "right")
+    self:_drawEquipment(layout, inventory, equip, world)
+    self:_drawGrid(layout, inventory, world)
+    self:_drawSummary(layout, Names.combatStats(world, playerId))
+    self:_drawCursor(inventory)
+    self:_drawFooter(layout)
+    self:_drawTooltip(layout, inventory, equip, world)
+    self:_drawHeld(layout, world)
+    return true
+end
 
-    local inset = p.cellInset * k
-    for key, item in pairs(invComp.items) do
-        if key ~= self.heldItemKey and item.row > 0 then
-            local itemDef = ItemDef.builtin[item.itemId]
-            if itemDef then
-                local x = layout.grid.x + (item.col - 1) * pitch
-                local y = layout.grid.y + (item.row - 1) * pitch
-                local width = itemDef.gridWidth * pitch - layout.slotGap
-                local height = itemDef.gridHeight * pitch - layout.slotGap
-                drawRaritySurface(x + inset, y + inset,
-                    width - inset * 2, height - inset * 2, itemDef, inset, k)
-                local iconSize = math.min(layout.iconSize, width, height)
-                drawItemIcon(world, itemDef,
-                    x + (width - iconSize) / 2,
-                    y + (height - iconSize) / 2, iconSize)
+function InventoryUI:getPlayerId(world)
+    if not world or type(world.query) ~= "function" then return nil end
+    local ok, players = pcall(world.query, world, {"Player", "Position"})
+    if not ok or type(players) ~= "table" or not players[1] then return nil end
+    return players[1].id or players[1].entityId
+end
+
+local function footprint(inv, row, col)
+    local key = inv.slots[row] and inv.slots[row][col]
+    local item = key and inv.items[key]
+    local def = item and ItemDef.builtin[item.itemId]
+    if not def then return Layout.bagCell(row, col) end
+    local r, c = item.row or row, item.col or col
+    local first = Layout.bagCell(r, c)
+    local last = Layout.bagCell(r + def.gridHeight - 1, c + def.gridWidth - 1)
+    return {x = first.x, y = first.y, w = last.x + last.w - first.x, h = last.y + last.h - first.y}
+end
+
+function InventoryUI:_drawGrid(layout, invComp, world)
+    local slots = invComp and invComp.slots or {}
+    local items = invComp and invComp.items or {}
+    for row = 1, GRID_ROWS do
+        for col = 1, GRID_COLS do
+            local cell = Layout.bagCell(row, col)
+            Skin.drawCell(cell.x, cell.y, cell.w)
+        end
+    end
+    -- An item may own several cells. Wash its complete footprint once,
+    -- including the inside seams, and centre ONE glyph on that footprint.
+    local seen = {}
+    for row = 1, GRID_ROWS do
+        for col = 1, GRID_COLS do
+            local key = slots[row] and slots[row][col]
+            local item = key and items[key]
+            local def = item and ItemDef.builtin[item.itemId]
+            if def and key ~= self.heldItemKey and not seen[key] then
+                seen[key] = true
+                local box = footprint(invComp, row, col)
+                if def.gridWidth > 1 or def.gridHeight > 1 then
+                    Skin.drawCell(box.x, box.y, box.w, box.h)
+                end
+                drawRaritySurface(box.x, box.y, box.w, box.h, def)
+                drawItemIcon(world, def, box.x + (box.w - 64) / 2, box.y + (box.h - 64) / 2, 64)
             end
         end
     end
+end
 
-    local mouseX, mouseY = love.mouse.getPosition()
-    local hoverRow, hoverCol = self:_gridPosAt(mouseX, mouseY, invComp)
-    if hoverRow and (self.heldItemKey
-        or hoverRow ~= self.cursorRow or hoverCol ~= self.cursorCol) then
-        local pitch2 = layout.slotSize + layout.slotGap
-        Skin.drawFocusRing(
-            layout.grid.x + (hoverCol - 1) * pitch2,
-            layout.grid.y + (hoverRow - 1) * pitch2,
-            layout.slotSize, k, "hover")
+function InventoryUI:_drawCursor(inv)
+    local cell = self.heldItemKey and Layout.bagCell(self.cursorRow, self.cursorCol)
+        or footprint(inv, self.cursorRow, self.cursorCol)
+    Skin.drawFocusRing(cell.x, cell.y, cell.w, "cursor", cell.h)
+end
+
+function InventoryUI:_drawEquipment(layout, invComp, equipComp, world)
+    local portrait = Layout.BAG.portrait
+    Skin.drawCell(portrait.x, portrait.y, portrait.w)
+    local sprite = getItemSprite(world, "assets/sprites/player_greatsword.png")
+    if sprite and type(sprite.getDimensions) == "function" then
+        local ok, w, h = pcall(sprite.getDimensions, sprite)
+        if ok and type(w) == "number" and w > 0 then
+            love.graphics.setColor(1, 1, 1, 1)
+            love.graphics.draw(sprite, portrait.x + (portrait.w - w * 4) / 2,
+                portrait.y + (portrait.h - h * 4) / 2, 0, 4, 4)
+        end
     end
-end
-
-function InventoryUI:_drawCursor(layout, k)
-    if self.heldItemKey then return end
-    local pitch = layout.slotSize + layout.slotGap
-    Skin.drawFocusRing(
-        layout.grid.x + (self.cursorCol - 1) * pitch,
-        layout.grid.y + (self.cursorRow - 1) * pitch,
-        layout.slotSize, k, "cursor")
-end
-
-function InventoryUI:_drawEquipment(layout, invComp, equipComp, k, profile, p, world)
-    local labelFont = getUIFont(p.fontLabel * k)
-    local inset = p.socketInset * k
-    local mouseX, mouseY = love.mouse.getPosition()
-    local hoveredSlot = self:_getEquipSlotAt(mouseX, mouseY, equipComp)
-
-    for _, slot in ipairs(EQUIP_SLOTS) do
-        local bounds = layout.equipmentSlots[slot]
-        local sx, sy, size = bounds.x, bounds.y, bounds.width
-        Skin.drawGearSocket(sx, sy, size, profile)
-
-        local itemKey = equipComp.slots[slot]
-        local item = itemKey and itemKey ~= self.heldItemKey and invComp.items[itemKey]
-        local itemDef = item and ItemDef.builtin[item.itemId]
-        if itemDef then
-            drawRaritySurface(sx + inset, sy + inset,
-                size - inset * 2, size - inset * 2, itemDef, inset, k)
-            local iconSize = math.min(layout.iconSize, size - inset * 2)
-            drawItemIcon(world, itemDef,
-                sx + (size - iconSize) / 2, sy + (size - iconSize) / 2, iconSize)
+    local slots = equipComp and equipComp.slots or {}
+    local items = invComp and invComp.items or {}
+    drawText("穿戴中", 1920, 117, 300, 22, Skin.PAL.brassHi)
+    drawText("点击装备槽卸下", 2252, 117, 246, 20, Skin.PAL.textDim, "right")
+    for _, slotId in ipairs(EQUIP_SLOTS) do
+        local socket = Layout.equipSocket(slotId)
+        Skin.drawSocket(socket.x, socket.y, socket.w)
+        local key = slots[slotId]
+        local item = key and items[key]
+        local def = item and ItemDef.builtin[item.itemId]
+        if def then
+            drawRaritySurface(socket.x, socket.y, socket.w, socket.h, def)
+            drawItemIcon(world, def, socket.x + 4, socket.y + 4, socket.w - 8)
         else
-            local ghostSize = math.min(layout.iconSize, size - inset * 2)
-            Skin.drawSlotGhost(slot,
-                sx + (size - ghostSize) / 2, sy + (size - ghostSize) / 2, ghostSize)
+            Skin.drawArt("empty_" .. slotId, socket.x + 12, socket.y + 12)
         end
-
-        local label = layout.equipmentLabels[slot]
-        love.graphics.setFont(labelFont)
-        local textY = label.y + math.max(0, (label.height - labelFont:getHeight()) / 2)
-        love.graphics.setColor(0.07, 0.08, 0.06, 1)
-        love.graphics.printf(EQUIP_LABELS[slot], label.x, textY + math.max(1, k),
-            label.width, "center")
-        love.graphics.setColor(0.72, 0.71, 0.62, 1)
-        love.graphics.printf(EQUIP_LABELS[slot], label.x, textY, label.width, "center")
-
-        if slot == hoveredSlot then
-            Skin.drawFocusRing(sx, sy, size, k, "hover")
-        end
+        drawText(Names.SLOT[slotId], socket.x, socket.y + socket.h + 6, socket.w, 20,
+            Skin.PAL.textDim, "center")
     end
 end
 
-function InventoryUI:_drawFooter(layout, invComp, equipComp, k, p)
-    local selectedItemId = getFocusedItemId(self, invComp, equipComp)
-    local selectedDef = selectedItemId and ItemDef.builtin[selectedItemId]
-    local footerFont = getUIFont(p.fontFooter * k)
-
-    local name = nil
-    local hint
-    if selectedDef then
-        if self.heldItemKey then
-            hint = "Enter放置  D丢"
-        elseif selectedDef.type == ItemDef.ItemType.CONSUMABLE then
-            hint = "E使用  D丢"
-        elseif selectedDef.equipSlot then
-            hint = "E装备  D丢"
-        else
-            hint = "E用/装  D丢"
-        end
-        name = displayItemName(selectedItemId)
-    else
-        hint = "方向键选  Enter拿放  E用/装  D丢"
+function InventoryUI:_drawSummary(layout, stats)
+    local header = Layout.BAG.summaryHeader
+    drawText("装备属性", header.x, header.y + 4, header.w, 24, Skin.PAL.brassHi, "left")
+    local keys = {"damage", "defense", "hitRate", "dodge", "critChance", "blockChance"}
+    for index, id in ipairs(keys) do
+        local x = header.x + (index - 1) % 3 * 268
+        local y = Layout.BAG.summaryRow0.y + math.floor((index - 1) / 3) * 44
+        drawText(Names.DERIVED[id], x, y + 8, 94, 22, Skin.PAL.textDim)
+        drawText(stats[id], x, y + 8, 222, 22, Skin.PAL.text, "right")
     end
-
-    local band = layout.footer
-    local gap = math.max(2, 2 * k)
-    local nameText = name and ("选中 " .. name) or nil
-    local nameWidth = nameText and footerFont:getWidth(nameText) or 0
-    local hintWidth = footerFont:getWidth(hint)
-    local total = nameWidth + (nameText and gap or 0) + hintWidth
-    local available = band.width
-    if total > available then
-        hint = truncateToWidth(hint, math.max(1, available - nameWidth - gap), footerFont)
-        hintWidth = footerFont:getWidth(hint)
-        total = nameWidth + (nameText and gap or 0) + hintWidth
-    end
-
-    love.graphics.setFont(footerFont)
-    local textY = band.y + math.max(0, (band.height - footerFont:getHeight()) / 2)
-    local cursorX = band.x + math.max(0, (available - total) / 2)
-    if nameText then
-        love.graphics.setColor(0.07, 0.08, 0.06, 1)
-        love.graphics.print(nameText, cursorX, textY + math.max(1, k))
-        love.graphics.setColor(0.96, 0.92, 0.76, 1)
-        love.graphics.print(nameText, cursorX, textY)
-        cursorX = cursorX + nameWidth + gap
-    end
-    love.graphics.setColor(0.07, 0.08, 0.06, 1)
-    love.graphics.print(hint, cursorX, textY + math.max(1, k))
-    love.graphics.setColor(0.66, 0.65, 0.57, 1)
-    love.graphics.print(hint, cursorX, textY)
 end
 
-function InventoryUI:_drawTooltip(layout, invComp, equipComp, k, profile, p)
+function InventoryUI:_drawFooter(layout)
+    local footer = Layout.BAG.footer
+    love.graphics.setColor(Skin.PAL.brass[1], Skin.PAL.brass[2], Skin.PAL.brass[3], 1)
+    love.graphics.rectangle("fill", footer.x, footer.y - 8, footer.w, 2)
+    local message = self.heldItemId and "手持 " .. Names.item(self.heldItemId) .. "　Enter / 左键 放下　D 丢弃"
+        or "方向键选择　E 使用或装备　Enter 拿起　D 丢弃"
+    drawText(message, footer.x, footer.y + 12, footer.w, 21, Skin.PAL.textDim)
+    drawText("I / Esc 关闭", footer.x, footer.y + 12, footer.w, 21, Skin.PAL.text, "right")
+end
+
+-- Reserve the bottom of the dock for contextual inspection. Following the
+-- pointer with a floating window would obscure a tactical tile or the item.
+function InventoryUI:_drawTooltip(layout, inv, equip, world)
     local mx, my = love.mouse.getPosition()
-    local row, col = self:_gridPosAt(mx, my, invComp)
-    local itemId
-    if row and invComp.slots[row] and invComp.slots[row][col] then
-        local key = invComp.slots[row][col]
-        local item = invComp.items[key]
-        if item and key ~= self.heldItemKey then itemId = item.itemId end
+    local kind, a, b = Layout.hitTest(mx, my, "bag")
+    local key, hover
+    if kind == "bag_cell" then
+        hover = self.heldItemKey and Layout.bagCell(a, b) or footprint(inv, a, b)
+        key = inv.slots[a] and inv.slots[a][b]
+    elseif kind == "equip_socket" then
+        hover = Layout.equipSocket(a)
+        key = equip and equip.slots and equip.slots[a]
     end
-    if not itemId and equipComp then
-        local slot = self:_getEquipSlotAt(mx, my, equipComp)
-        local itemKey = slot and equipComp.slots[slot]
-        local item = itemKey and itemKey ~= self.heldItemKey and invComp.items[itemKey]
-        if item then itemId = item.itemId end
+    local cursor = self.heldItemKey and Layout.bagCell(self.cursorRow, self.cursorCol)
+        or footprint(inv, self.cursorRow, self.cursorCol)
+    if hover and (hover.x ~= cursor.x or hover.y ~= cursor.y) then
+        Skin.drawFocusRing(hover.x, hover.y, hover.w, "hover", hover.h)
     end
-    if itemId then
-        self:_showTooltip(itemId, mx, my, k, profile, p)
+    if not hover then key = inv.slots[self.cursorRow] and inv.slots[self.cursorRow][self.cursorCol] end
+    local item = key and inv.items[key]
+    local def = ItemDef.builtin[self.heldItemId or (item and item.itemId)]
+    local x, y, w = layout.grid.x, 1090, layout.grid.w
+    if not def then
+        drawText("将鼠标移到物品上查看属性", x, y + 45, w, 21, Skin.PAL.textDim)
+        drawText("左键拿取或放回，右键丢弃背包中的物品", x, y + 80, w, 20, Skin.PAL.textDim)
+        return
     end
+    Skin.drawSoftPlate(x - 14, y - 12, w + 28, 156, 0.96)
+    drawItemIcon(world, def, x + 16, y + 29, 64)
+    drawText(Names.item(def.id), x + 104, y + 14, 340, 26, Skin.PAL.text)
+    local rarity = Names.RARITY[def.rarity] or "物品"
+    drawText(string.format("%s　%d × %d", rarity, def.gridWidth, def.gridHeight),
+        x + 350, y + 17, w - 370, 21, Skin.PAL.brassHi, "right")
+    drawText(Names.itemInfo(def), x + 104, y + 59, w - 124, 22, Skin.PAL.text)
+    local source = self.heldItemId and "正在移动" or (kind == "equip_socket" and "已装备 · 点击卸下"
+        or (hover and "鼠标检视" or "键盘选中"))
+    drawText(source, x + 104, y + 98, w - 124, 20, Skin.PAL.textDim)
 end
 
-function InventoryUI:_showTooltip(itemId, mx, my, k, profile, p)
-    local itemDef = ItemDef.builtin[itemId]
-    if not itemDef then return end
-
-    local typeNames = {
-        weapon = "武器",
-        consumable = "消耗品",
-        equipment = "装备",
-    }
-    local rarityNames = {common = "普通", uncommon = "精良", rare = "稀有"}
-    local lines = {displayItemName(itemId)}
-    local detail = {"类型: " .. (typeNames[itemDef.type] or itemDef.type)}
-    if itemDef.gridWidth > 1 or itemDef.gridHeight > 1 then
-        table.insert(detail, string.format("尺寸: %dx%d", itemDef.gridWidth, itemDef.gridHeight))
-    end
-    if itemDef.rarity then
-        table.insert(detail, "品质: " .. (rarityNames[itemDef.rarity] or itemDef.rarity))
-    end
-    if itemDef.description and itemDef.description ~= "" then
-        table.insert(detail, itemDef.description)
-    end
-    if itemDef.weaponId then
-        table.insert(detail, "武器: " .. itemDef.weaponId)
-    end
-
-    local tooltipFont = getUIFont(p.fontTip * k)
-    local lineHeight = math.max(tooltipFont:getHeight(), math.floor(14 * k))
-    local pad = math.max(4, 6 * k)
-    local screenWidth = love.graphics.getWidth()
-    local screenHeight = love.graphics.getHeight()
-    local maxTextWidth = math.max(1, screenWidth - pad * 4)
-    local wrapped = {}
-    local maxWidth = 0
-    for index, line in ipairs(lines) do
-        local parts = {line}
-        if type(tooltipFont.getWrap) == "function" then
-            local ok, _, result = pcall(tooltipFont.getWrap, tooltipFont, line, maxTextWidth)
-            if ok and type(result) == "table" and #result > 0 then parts = result end
-        end
-        for _, part in ipairs(parts) do
-            wrapped[#wrapped + 1] = {text = part, title = index == 1}
-            maxWidth = math.max(maxWidth, math.min(tooltipFont:getWidth(part), maxTextWidth))
-        end
-    end
-    for _, line in ipairs(detail) do
-        local parts = {line}
-        if type(tooltipFont.getWrap) == "function" then
-            local ok, _, result = pcall(tooltipFont.getWrap, tooltipFont, line, maxTextWidth)
-            if ok and type(result) == "table" and #result > 0 then parts = result end
-        end
-        for _, part in ipairs(parts) do
-            wrapped[#wrapped + 1] = {text = part, title = false}
-            maxWidth = math.max(maxWidth, math.min(tooltipFont:getWidth(part), maxTextWidth))
-        end
-    end
-
-    local rail = p.rail * k
-    local width = math.min(maxWidth + pad * 2 + rail * 2, screenWidth - 4)
-    local height = #wrapped * lineHeight + pad * 2 + rail * 2
-    local tx = math.max(2, math.min(mx + 12 * k, screenWidth - width - 2))
-    local ty = math.max(2, math.min(my - height - 4 * k, screenHeight - height - 2))
-
-    Skin.drawInventoryFrame(tx, ty, width, height, k, profile, p.rail)
-    love.graphics.setFont(tooltipFont)
-    for index, entry in ipairs(wrapped) do
-        local textY = ty + rail + pad + (index - 1) * lineHeight
-        love.graphics.setColor(0.07, 0.08, 0.06, 1)
-        love.graphics.print(entry.text, tx + rail + pad, textY + math.max(1, k))
-        if entry.title then
-            love.graphics.setColor(0.96, 0.92, 0.76, 1)
-        else
-            love.graphics.setColor(0.74, 0.73, 0.64, 1)
-        end
-        love.graphics.print(entry.text, tx + rail + pad, textY)
-    end
-end
-
-function InventoryUI:_drawHeld(layout, world, k, profile, p)
-    if not self.heldItemKey then return end
+function InventoryUI:_drawHeld(layout, world)
+    if not self.heldItemId then return end
+    local def = ItemDef.builtin[self.heldItemId]
+    if not def then return end
     local mx, my = love.mouse.getPosition()
-    local itemDef = ItemDef.builtin[self.heldItemId]
-    if not itemDef then return end
-    local pitch = layout.slotSize + layout.slotGap
-    local width = itemDef.gridWidth * pitch - layout.slotGap
-    local height = itemDef.gridHeight * pitch - layout.slotGap
-    local x = mx - width / 2
-    local y = my - height / 2
-    local inset = p.cellInset * k
-    for row = 0, itemDef.gridHeight - 1 do
-        for col = 0, itemDef.gridWidth - 1 do
-            Skin.drawInventoryCell(x + col * pitch, y + row * pitch,
-                layout.slotSize, profile)
-        end
+    if self.keyboardDrag then
+        local cell = Layout.bagCell(self.cursorRow, self.cursorCol)
+        mx, my = cell.x + cell.w / 2, cell.y + cell.h / 2
     end
-    drawRaritySurface(x + inset, y + inset,
-        width - inset * 2, height - inset * 2, itemDef, inset, k)
-    local iconSize = math.min(layout.iconSize, width, height)
-    drawItemIcon(world, itemDef, x + (width - iconSize) / 2,
-        y + (height - iconSize) / 2, iconSize)
+    drawItemIcon(world, def, math.max(0, math.min(Layout.W - 64, mx - 32)),
+        math.max(0, math.min(Layout.H - 64, my - 32)), 64)
 end
-
--- Keyboard handling
 
 function InventoryUI:handleKey(key, world)
     if key == "tab" or key == "i" or key == "escape" then
+        self:resetCursor()
         return
+    end
+    if self.heldItemKey and (key == "up" or key == "down" or key == "left" or key == "right") then
+        self.keyboardDrag = true
     end
     if key == "up" then
         self.cursorRow = math.max(1, self.cursorRow - 1)
@@ -672,6 +361,15 @@ function InventoryUI:handleKey(key, world)
     end
 end
 
+-- Pickup is a visual transaction, not a temporary unequip. The item owns its
+-- cells until a valid placement commits. Closing the modal cancels without
+-- needing to find another free rectangle or copy the item.
+local function lift(self, inv, row, col)
+    local key = inv.slots[row] and inv.slots[row][col]
+    local item = key and inv.items[key]
+    if item then self.heldItemKey, self.heldItemId = key, item.itemId end
+end
+
 function InventoryUI:_keySelect(world)
     local players = world:query({"Player", "Inventory"})
     if #players == 0 then return end
@@ -679,18 +377,10 @@ function InventoryUI:_keySelect(world)
     local inv = players[1].components.Inventory
 
     if self.heldItemKey then
-        self:_tryPlaceHeld(inv, world, playerId)
+        self:_tryPlaceHeld(inv, world, playerId, self.cursorRow, self.cursorCol)
     else
-        if inv.slots[self.cursorRow] and inv.slots[self.cursorRow][self.cursorCol] then
-            local key = inv.slots[self.cursorRow][self.cursorCol]
-            local item = inv.items[key]
-            if item then
-                self.heldItemKey = key
-                self.heldItemId = item.itemId
-                self.heldSource = "inv"
-                self:_removeFromGrid(inv, key)
-            end
-        end
+        lift(self, inv, self.cursorRow, self.cursorCol)
+        self.keyboardDrag = self.heldItemKey ~= nil
     end
 end
 
@@ -758,34 +448,6 @@ function InventoryUI:_keyDrop(world)
     end
 end
 
-function InventoryUI:_keyUse(world)
-    local players = world:query({"Player", "Inventory", "Equipment"})
-    if #players == 0 then return end
-    local playerId = players[1].id
-    local inv = players[1].components.Inventory
-
-    if self.heldItemKey then return end
-
-    local cursorKey
-    if inv.slots[self.cursorRow] and inv.slots[self.cursorRow][self.cursorCol] then
-        cursorKey = inv.slots[self.cursorRow][self.cursorCol]
-    end
-    if cursorKey then
-        local item = inv.items[cursorKey]
-        if item then
-            local itemDef = ItemDef.builtin[item.itemId]
-            if itemDef and itemDef.type == ItemDef.ItemType.CONSUMABLE then
-                if world.eventBus then
-                    world.eventBus:emit("InventoryUseItem", {
-                        entity = playerId,
-                        itemKey = cursorKey,
-                    })
-                end
-            end
-        end
-    end
-end
-
 -- Mouse handling
 
 function InventoryUI:handleMouse(x, y, button, world)
@@ -825,7 +487,9 @@ function InventoryUI:_mouseLeft(mx, my, world, playerId, inv, equip)
     -- Check grid
     local row, col = self:_gridPosAt(mx, my, inv)
     if not row then
-        -- Click outside grid: drop held item
+        -- No accidental discard on grid gutters, margins or the details
+        -- region. An explicit click in the world still drops the held item.
+        if Layout.inside(Layout.DOCK, mx, my) then return end
         if self.heldItemKey then
             if world.eventBus then
                 world.eventBus:emit("InventoryDropItem", {
@@ -841,20 +505,12 @@ function InventoryUI:_mouseLeft(mx, my, world, playerId, inv, equip)
     if self.heldItemKey then
         self:_tryPlaceHeld(inv, world, playerId, row, col)
     else
-        if inv.slots[row] and inv.slots[row][col] then
-            local key = inv.slots[row][col]
-            local item = inv.items[key]
-            if item then
-                self.heldItemKey = key
-                self.heldItemId = item.itemId
-                self.heldSource = "inv"
-                self:_removeFromGrid(inv, key)
-            end
-        end
+        lift(self, inv, row, col)
     end
 end
 
 function InventoryUI:_mouseRight(mx, my, world, playerId, inv, equip)
+    if self.heldItemKey then return end
     if equip then
         local eSlot = self:_getEquipSlotAt(mx, my, equip)
         if eSlot and equip.slots[eSlot] then
@@ -883,50 +539,29 @@ end
 -- Helpers
 
 function InventoryUI:_gridPosAt(mx, my, inv)
-    local layout = getLayoutBounds(love.graphics.getWidth(), love.graphics.getHeight())
-    if not layout then return nil, nil end
-    local grid = layout.grid
-    if mx < grid.x or my < grid.y then return nil, nil end
-
-    local pitch = layout.slotSize + layout.slotGap
-    local col = math.floor((mx - grid.x) / pitch) + 1
-    local row = math.floor((my - grid.y) / pitch) + 1
-    if col < 1 or col > inv.gridCols or row < 1 or row > inv.gridRows then
-        return nil, nil
-    end
-    local cellX = grid.x + (col - 1) * pitch
-    local cellY = grid.y + (row - 1) * pitch
-    if mx >= cellX + layout.slotSize or my >= cellY + layout.slotSize then
-        return nil, nil
-    end
-    return row, col
+    local kind, row, col = Layout.hitTest(mx, my, "bag")
+    if kind == "bag_cell" and row <= inv.gridRows and col <= inv.gridCols then return row, col end
 end
 
 function InventoryUI:_getEquipSlotAt(mx, my, equip)
     if not equip then return nil end
-    local layout = getLayoutBounds(love.graphics.getWidth(), love.graphics.getHeight())
-    if not layout then return nil end
-    for _, slot in ipairs(EQUIP_SLOTS) do
-        local bounds = layout.equipmentSlots[slot]
-        if mx >= bounds.x and mx < bounds.x + bounds.width
-            and my >= bounds.y and my < bounds.y + bounds.height then
-            return slot
-        end
-    end
-    return nil
+    local kind, slot = Layout.hitTest(mx, my, "bag")
+    if kind == "equip_socket" then return slot end
 end
 
 function InventoryUI:_tryPlaceHeld(inv, world, playerId, row, col)
     if not self.heldItemKey or not self.heldItemId then return end
 
     local itemDef = ItemDef.builtin[self.heldItemId]
-    if not itemDef then
+    local current = inv.items[self.heldItemKey]
+    if not itemDef or not current or current.itemId ~= self.heldItemId or current.row < 1 then
         self:_clearHeld()
         return
     end
 
     local w, h = itemDef.gridWidth, itemDef.gridHeight
     if self:localCanPlace(inv, row, col, w, h) then
+        self:_removeFromGrid(inv, self.heldItemKey)
         self:localPlace(inv, self.heldItemKey, row, col, w, h)
         self:_clearHeld()
     end
@@ -956,8 +591,7 @@ function InventoryUI:localCanPlace(inv, row, col, w, h)
     end
     for r = row, row + h - 1 do
         for c = col, col + w - 1 do
-            if not inv.slots[r] then inv.slots[r] = {} end
-            if inv.slots[r][c] and inv.slots[r][c] ~= self.heldItemKey then
+            if inv.slots[r] and inv.slots[r][c] and inv.slots[r][c] ~= self.heldItemKey then
                 return false
             end
         end
@@ -978,14 +612,8 @@ end
 
 function InventoryUI:_clearHeld()
     self.heldItemKey = nil
-    self.heldSource = nil
+    self.keyboardDrag = nil
     self.heldItemId = nil
-    self.heldSlot = nil
-end
-
-function InventoryUI:_shortName(name)
-    if #name <= 8 then return name end
-    return name:sub(1, 7) .. "."
 end
 
 function InventoryUI:resetCursor()

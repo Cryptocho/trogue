@@ -15,17 +15,34 @@ local function worldToTile(wx, wy)
            math.floor(wy / TILE_SIZE) + 1
 end
 
-local function screenToTile(screenX, screenY, cameraX, cameraY, screenWidth, screenHeight, scale)
-    local offsetX = screenWidth / 2 / scale - cameraX * TILE_SIZE - TILE_SIZE / 2
-    local offsetY = screenHeight / 2 / scale - cameraY * TILE_SIZE - TILE_SIZE / 2
+local function cameraOffsets(cameraX, cameraY, screenWidth, screenHeight, scale)
+    -- cameraX/Y point to 1-based tile centres, matching tileToWorld().
+    local offsetX = screenWidth / 2 / scale - (cameraX - 1) * TILE_SIZE - TILE_SIZE / 2
+    local offsetY = screenHeight / 2 / scale - (cameraY - 1) * TILE_SIZE - TILE_SIZE / 2
+    return offsetX, offsetY
+end
+
+local function screenToTile(
+    screenX, screenY, cameraX, cameraY, screenWidth, screenHeight, scale, offsetX, offsetY
+)
+    if offsetX == nil or offsetY == nil then
+        offsetX, offsetY = cameraOffsets(cameraX, cameraY, screenWidth, screenHeight, scale)
+    end
     return worldToTile(screenX / scale - offsetX, screenY / scale - offsetY)
 end
 
-local function tileToScreen(tx, ty, cameraX, cameraY, screenWidth, screenHeight, scale)
-    local offsetX = screenWidth / 2 / scale - cameraX * TILE_SIZE - TILE_SIZE / 2
-    local offsetY = screenHeight / 2 / scale - cameraY * TILE_SIZE - TILE_SIZE / 2
+local function tileToScreen(
+    tx, ty, cameraX, cameraY, screenWidth, screenHeight, scale, offsetX, offsetY
+)
+    if offsetX == nil or offsetY == nil then
+        offsetX, offsetY = cameraOffsets(cameraX, cameraY, screenWidth, screenHeight, scale)
+    end
     local wx, wy = tileToWorld(tx, ty)
     return wx + offsetX, wy + offsetY
+end
+
+local function projectWorldPoint(worldX, worldY, offsetX, offsetY, scale)
+    return (worldX + offsetX) * scale, (worldY + offsetY) * scale
 end
 
 local function isInBounds(tx, ty, width, height)
@@ -220,8 +237,10 @@ return {
     TILE_SIZE = TILE_SIZE,
     tileToWorld = tileToWorld,
     worldToTile = worldToTile,
+    cameraOffsets = cameraOffsets,
     screenToTile = screenToTile,
     tileToScreen = tileToScreen,
+    projectWorldPoint = projectWorldPoint,
     isInBounds = isInBounds,
     manhattanDistance = manhattanDistance,
     chebyshevDistance = chebyshevDistance,
