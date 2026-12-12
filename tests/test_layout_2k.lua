@@ -1,4 +1,4 @@
--- Fixed 2560x1440 composition rules. Pure data: no window, no love.
+-- Fixed 2560x1440 geometry and headless LÖVE callback tests.
 local Layout = require("src.ui.layout_2k")
 
 local function assertTrue(value, message)
@@ -21,7 +21,47 @@ local function insideCanvas(r)
 end
 
 local PERSISTENT = {"CONSOLE", "STATUS", "VITALS", "HP_BAR", "MP_BAR", "HOTBAR",
-    "HOTBAR_LABEL", "BADGE", "BOSS", "OBJECTIVE", "LOG", "INSPECT"}
+    "HOTBAR_LABEL", "BADGE", "BAG_HINT", "BOSS", "OBJECTIVE", "LOG", "INSPECT"}
+
+local function makeHud()
+    local env = {}
+    for key, value in pairs(_G) do env[key] = value end
+    env.love = {}
+    local bag = assert(loadfile("src/systems/inventory_ui.lua", "t", env))()
+    env.require = function(name)
+        if name == "src.systems.inventory_ui" then return bag end
+        return require(name)
+    end
+    local game = assert(loadfile("src/main.lua", "t", env))()
+    local world = require("src.core.ecs").createWorld()
+    world.eventBus = require("src.core.events").createEventBus()
+    local prototypes = require("src.utils.prototype").createPrototypeManager(world)
+    prototypes:load("src.data.prototypes.entities")
+    game.world = world
+    game.playerId = prototypes:spawn("player", {Position = {x = 4, y = 4}})
+    game.characterModal = require("src.ui.character_modal").create()
+    local input = assert(loadfile("src/systems/input.lua", "t", env))()
+    world:addSystem(input)
+    game.inputSystem = input
+    input:setRuleEngine({
+        canUse = function() return true end,
+        getAbilityDef = function(_, id) return require("src.data.definitions.ability").builtin[id] end,
+    })
+    local trace = {keys = {}, worldClicks = 0, drops = 0, casts = 0}
+    local handleKey = input.handleKey
+    function input:handleKey(key, ...)
+        table.insert(trace.keys, key)
+        handleKey(self, key, ...)
+    end
+    function input:handleClick() trace.worldClicks = trace.worldClicks + 1 end
+    input.handleAimClick = input.handleClick
+    world.eventBus:on("InventoryDropItem", function() trace.drops = trace.drops + 1 end)
+    world.eventBus:on("AbilityUse", function() trace.casts = trace.casts + 1 end)
+    local function click(box, button)
+        env.love.mousepressed(box.x + box.w / 2, box.y + box.h / 2, button or 1)
+    end
+    return game, env.love, click, bag, trace
+end
 
 return function(register)
     register("2K layout is the single native canvas", function()
@@ -145,5 +185,102 @@ return function(register)
         assertEqual(skillKind, "skill_action", "skill hit kind")
         assertEqual(skillIndex, 5, "skill hit index")
         assertEqual(Layout.hitTest(1280, 720, "hud"), nil, "world centre is not a HUD target")
+    end)
+
+    register("console wells and number labels use the same key dispatch without world clicks", function()
+        local game, callbacks, click, _, trace = makeHud()
+        local ability = game.world:getComponent(game.playerId, "Ability")
+        for index, id in ipairs(ability.hotbar) do
+            ability.abilities[id] = true
+            local slot = Layout.hotbarSlot(index)
+            click(slot)
+            assertEqual(trace.keys[#trace.keys], tostring(index))
+            if id == "gs_stance" then
+                assertEqual(trace.casts, 1, "self-cast must fire once without entering aim")
+                assertEqual(game.selectedAbility, nil)
+            else
+                assertEqual(game.selectedAbility, id)
+            end
+            callbacks.mousepressed(slot.x + slot.w / 2, Layout.HOTBAR_LABEL.y + 10, 1)
+            assertEqual(game.selectedAbility, nil, "the same number toggles aim off")
+            assertEqual(#trace.keys, 2 * index)
+            assertEqual(trace.keys[#trace.keys], tostring(index))
+            callbacks.mousepressed(slot.x + slot.w, Layout.HOTBAR_LABEL.y, 1)
+            callbacks.mousepressed(slot.x + slot.w, slot.y, 1)
+            assertEqual(#trace.keys, 2 * index, "gutters are not skill buttons")
+        end
+        assertEqual(trace.casts, 2)
+        callbacks.keypressed("1")
+        ability.abilities.gs_heavy_cleave = nil
+        click(Layout.hotbarSlot(3))
+        click(Layout.hotbarSlot(1), 2)
+        click(Layout.VITALS)
+        click(Layout.STATUS)
+        assertEqual(game.selectedAbility, "basic_attack", "locked and inert clicks must not consume aim")
+        assertEqual(trace.worldClicks, 0)
+    end)
+
+    register("visible console toggles either dock and never drops the held item through it", function()
+        local game, callbacks, click, bag, trace = makeHud()
+        local cell = Layout.bagCell(1, 2)
+        local x, y = cell.x + 8, cell.y + 8
+        callbacks.mousemoved(x, y)
+        assertEqual(bag.cursorCol, 1)
+        click(Layout.BAG_HINT, 2)
+        assertTrue(not game.inventoryVisible)
+        click(Layout.BAG_HINT)
+        assertTrue(game.inventoryVisible and game.inputSystem.showInventoryUI)
+        callbacks.mousemoved(x, y)
+        assertEqual(bag.cursorCol, 2)
+        callbacks.keypressed("right")
+        callbacks.mousemoved(x, y)
+        assertEqual(bag.cursorCol, 3, "stationary pointer must not reclaim keyboard focus")
+        click(cell)
+        assertTrue(bag:isHolding())
+        click(Layout.hotbarSlot(1))
+        click(Layout.VITALS)
+        click(Layout.BAG_HINT, 2)
+        assertTrue(bag:isHolding() and game.inventoryVisible)
+        click(Layout.BADGE)
+        assertTrue(not game.inventoryVisible and not bag:isHolding() and game.characterModal:isOpen())
+        click(Layout.hotbarSlot(2))
+        click(Layout.PLAYER_TILE)
+        click(Layout.BADGE, 2)
+        assertTrue(game.characterModal:isOpen())
+        click(Layout.BAG_HINT)
+        assertTrue(game.inventoryVisible and not game.characterModal:isOpen())
+        click(cell)
+        assertTrue(bag:isHolding())
+        click(Layout.BAG_HINT)
+        assertTrue(not game.inventoryVisible and not bag:isHolding())
+        click(Layout.BADGE)
+        assertTrue(game.characterModal:isOpen())
+        click(Layout.BADGE)
+        assertTrue(not game.characterModal:isOpen())
+        assertEqual(#trace.keys, 0)
+        assertEqual(trace.worldClicks, 0)
+        assertEqual(trace.drops, 0)
+        click(cell)
+        assertEqual(trace.worldClicks, 1, "closed dock must leave world clicks alone")
+    end)
+
+    register("terminal states reject console, world and inventory pointer events", function()
+        for _, state in ipairs({"gameover", "victory"}) do
+            local game, callbacks, click, bag, trace = makeHud()
+            game.gameState = state
+            click(Layout.hotbarSlot(1))
+            click(Layout.BADGE)
+            click(Layout.BAG_HINT)
+            click(Layout.PLAYER_TILE)
+            assertTrue(not game.inventoryVisible and not game.characterModal:isOpen())
+            assertEqual(#trace.keys, 0)
+            assertEqual(trace.worldClicks, 0)
+            game.inventoryVisible = true -- terminal callback before the next cleanup update
+            local cell = Layout.bagCell(1, 2)
+            callbacks.mousemoved(cell.x + 1, cell.y + 1)
+            click(cell)
+            assertEqual(bag.cursorCol, 1)
+            assertTrue(not bag:isHolding())
+        end
     end)
 end

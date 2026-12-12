@@ -294,6 +294,89 @@ return function(register)
         end
     end)
 
+    register("stunned potion use skips exactly one turn before any consumable effect", function()
+        local world, events, _, system = createFixture()
+        world:addSystem(copyMethods(require("src.systems.turn")))
+        local id = spawnPlayer(world, {
+            Stats = createStats(40),
+            Buffs = {activeBuffs = {stunned = {duration = 1}}},
+        })
+        local inv = world:getComponent(id, "Inventory")
+        local hp = world:getComponent(id, "Stats").current
+        local key = addItem(system, inv, "consumable_health_potion", 1, 1)
+        local request = {entity = id, itemKey = key}
+        local item = inv.items[key]
+        local controls, effects, uses, ends = {}, 0, 0, 0
+        events:on("ActionControlResolved", function(data) controls[#controls + 1] = data end)
+        events:on("ConsumableEffectRequest", function() effects = effects + 1 end)
+        events:on("ItemUsed", function() uses = uses + 1 end)
+        events:on("PlayerTurnEnd", function() ends = ends + 1 end)
+
+        events:emit("InventoryUseItem", request)
+        events:emit("InventoryUseItem", request) -- another input before the enemy turn runs
+        assertEqual(#controls, 1)
+        assertEqual(controls[1].isPlayerTurn, true)
+        assertEqual(controls[1].actionType, "item_use")
+        assertEqual(controls[1].reason, "stunned")
+        assertEqual(ends, 1)
+        assertEqual(effects, 0)
+        assertEqual(uses, 0)
+        assertEqual(hp.hp, 40)
+        assertEqual(inv.slots[1][1], key)
+        assertEqual(inv.items[key], item)
+
+        events:emit("TurnEnd", {})
+        assertEqual(world:getComponent(id, "Buffs").activeBuffs.stunned, nil)
+        events:emit("InventoryUseItem", request)
+        assertEqual(#controls, 2)
+        assertEqual(effects, 1)
+        assertEqual(uses, 1)
+        assertEqual(ends, 2)
+        assertEqual(hp.hp, 75)
+        assertEqual(inv.items[key], nil)
+
+        system:init(ECS.createWorld())
+        assertEqual(system.ruleEngine, nil, "a new world must not inherit the previous run's engine")
+    end)
+
+    register("stun ignores invalid uses and gear; a cure at full HP is still actionable", function()
+        local world, events, _, system = createFixture()
+        local id = spawnPlayer(world)
+        local buffs = world:getComponent(id, "Buffs").activeBuffs
+        local inv = world:getComponent(id, "Inventory")
+        local potion = addItem(system, inv, "consumable_health_potion", 1, 1)
+        local energy = addItem(system, inv, "consumable_energy_potion", 1, 2)
+        local bandage = addItem(system, inv, "consumable_bandage", 1, 3)
+        local armor = addItem(system, inv, "equipment_leather_armor", 2, 1)
+        local checks, turns, failure = 0, 0
+        events:on("ActionControlResolved", function() checks = checks + 1 end)
+        events:on("PlayerTurnEnd", function() turns = turns + 1 end)
+        events:on("InventoryUseFailed", function(data) failure = data.reason end)
+        buffs.stunned = {duration = 1}
+        events:emit("InventoryEquipItem", {entity = id, itemKey = armor})
+        assertEqual(world:getComponent(id, "Equipment").slots.armor, armor)
+        for _, key in ipairs({9999, armor, potion, energy, bandage}) do
+            events:emit("InventoryUseItem", {entity = id, itemKey = key})
+        end
+        assertEqual(failure, "at_max")
+        assertEqual(turns, 0)
+        assertEqual(checks, 0)
+        assertEqual(countItems(inv), 4)
+
+        buffs.bleeding = {duration = 3}
+        events:emit("InventoryUseItem", {entity = id, itemKey = bandage})
+        assertEqual(checks, 1)
+        assertEqual(turns, 1)
+        assertEqual(inv.slots[1][3], bandage)
+        assert(buffs.bleeding, "a blocked bandage must not remove bleeding")
+        events:emit("TurnEnd", {})
+        events:emit("InventoryUseItem", {entity = id, itemKey = bandage})
+        assertEqual(checks, 2)
+        assertEqual(turns, 2)
+        assertEqual(buffs.bleeding, nil)
+        assertEqual(inv.items[bandage], nil)
+    end)
+
     register("consumables resolve through RuleEngine and consume one turn only on success", function()
         local world, events, _, inventorySystem = createFixture()
         local playerId = spawnPlayer(world, {

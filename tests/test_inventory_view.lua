@@ -115,7 +115,9 @@ local function withLove(fn)
     local previous = rawget(_G, "love")
     _G.love = {graphics = graphics, mouse = {getPosition = function() return 1280, 720 end}}
     Skin.resetCachesForTests()
+    InventoryUI:resetCursor()
     local ok, err = pcall(fn, graphics, calls)
+    InventoryUI:resetCursor()
     Skin.resetCachesForTests()
     _G.love = previous
     if not ok then error(err, 0) end
@@ -141,7 +143,7 @@ local function realBag()
     local key = inventorySystem:placeItem(inv, "equipment_leather_armor", 3, 2, 2, 2)
     assert(key)
     InventoryUI:resetCursor()
-    return world, id, inv, key
+    return world, id, inv, key, inventorySystem
 end
 
 local function assertFootprint(inv, key, row, col)
@@ -164,6 +166,22 @@ end
 local function clickBag(world, row, col, button)
     local b = Layout.bagCell(row, col)
     InventoryUI:handleMouse(b.x + 20, b.y + 20, button or 1, world)
+end
+
+local function clickSocket(world, slot, button)
+    local socket = Layout.equipSocket(slot)
+    InventoryUI:handleMouse(socket.x + 20, socket.y + 20, button or 1, world)
+end
+
+local function hover(rect)
+    InventoryUI:handleMouseMoved(rect.x + 20, rect.y + 20)
+end
+
+local function printed(calls, text)
+    for _, call in ipairs(calls.prints) do
+        if call.text == text then return true end
+    end
+    return false
 end
 
 return function(register)
@@ -248,6 +266,175 @@ return function(register)
         InventoryUI:resetCursor()
     end)
 
+    register("a held item equips only in its matching socket; quick clicks never discard it", function()
+        local world, id, inv, key = realBag()
+        local equip = world:getComponent(id, "Equipment")
+        local item = inv.items[key]
+        local equips, drops, turns = 0, 0, 0
+        world.eventBus:on("InventoryEquipItem", function() equips = equips + 1 end)
+        world.eventBus:on("InventoryDropItem", function() drops = drops + 1 end)
+        world.eventBus:on("PlayerTurnEnd", function() turns = turns + 1 end)
+        clickBag(world, 4, 3)
+        clickSocket(world, "main_hand")
+        clickSocket(world, "armor", 2)
+        assertEqual(equips, 0)
+        assertEqual(equip.slots.main_hand, 1)
+        assertEqual(InventoryUI.heldItemKey, key)
+        assertFootprint(inv, key, 3, 2)
+        clickSocket(world, "armor")
+        assertTrue(not InventoryUI:isHolding())
+        assertEqual(equip.slots.armor, key)
+        assertEqual(inv.items[key], item)
+        assertEqual(item.row, 0)
+        assertFootprint(inv, key)
+        clickSocket(world, "armor", 2)
+        assertEqual(equip.slots.armor, nil)
+        assertFootprint(inv, key, item.row, item.col)
+        clickBag(world, item.row + 1, item.col + 1, 2)
+        assertEqual(equip.slots.armor, key)
+        assertEqual(equips, 2)
+        assertFootprint(inv, key)
+        assertEqual(drops, 0)
+        assertEqual(turns, 0)
+        assertEqual(#world:query({"InventoryItem"}), 0)
+    end)
+
+    register("a full bag rejects socket removal and quick or held swaps without losing gear", function()
+        local world, id, inv, _, system = realBag()
+        local equip = world:getComponent(id, "Equipment")
+        for row = 1, inv.gridRows do
+            for col = 1, inv.gridCols do
+                if not (inv.slots[row] and inv.slots[row][col]) then
+                    assert(system:placeItem(inv, "weapon_dagger", row, col, 1, 1))
+                end
+            end
+        end
+        local key = inv.slots[6][5]
+        local dagger, sword = inv.items[key], inv.items[1]
+        clickSocket(world, "main_hand", 2)
+        clickBag(world, 6, 5, 2)
+        clickBag(world, 6, 5)
+        clickSocket(world, "main_hand")
+        assertEqual(InventoryUI.heldItemKey, key)
+        assertEqual(equip.slots.main_hand, 1)
+        assertEqual(world:getComponent(id, "Weapon").weaponId, "greatsword")
+        assertEqual(inv.items[1], sword)
+        assertEqual(sword.row, 0)
+        assertEqual(inv.slots[6][5], key)
+        assertEqual(inv.items[key], dagger)
+        assertEqual(dagger.row, 6)
+        assertEqual(dagger.col, 5)
+        assertEqual(#world:query({"InventoryItem"}), 0)
+        -- A free neighbour now lets the old 2x1 sword fit. Retry the same drag.
+        system:removeItem(inv, inv.slots[6][6])
+        clickSocket(world, "main_hand")
+        assertTrue(not InventoryUI:isHolding())
+        assertEqual(equip.slots.main_hand, key)
+        assertEqual(world:getComponent(id, "Weapon").weaponId, "dagger")
+        assertEqual(inv.slots[6][5], 1)
+        assertEqual(inv.slots[6][6], 1)
+    end)
+
+    register("right click uses the pointed potion like E, including ineffective and stunned uses", function()
+        local world, id, inv = realBag()
+        local hp = world:getComponent(id, "Stats").current
+        local buffs = world:getComponent(id, "Buffs").activeBuffs
+        local turns, uses, drops = 0, 0, 0
+        world.eventBus:on("PlayerTurnEnd", function() turns = turns + 1 end)
+        world.eventBus:on("ItemUsed", function() uses = uses + 1 end)
+        world.eventBus:on("InventoryDropItem", function() drops = drops + 1 end)
+        clickBag(world, 1, 2, 2)
+        assertEqual(turns, 0)
+        assertEqual(InventoryUI.cursorCol, 2)
+        hp.hp = 30
+        for action = 1, 2 do
+            buffs.stunned = {duration = 1}
+            if action == 1 then InventoryUI:handleKey("e", world) else clickBag(world, 1, 2, 2) end
+            assertEqual(turns, action)
+            assertEqual(uses, 0)
+            assertEqual(hp.hp, 30)
+            assertEqual(inv.slots[1][2], 2)
+            world.eventBus:emit("TurnEnd", {})
+        end
+        clickBag(world, 1, 2, 2)
+        clickBag(world, 1, 2, 2)
+        assertEqual(turns, 3)
+        assertEqual(uses, 1)
+        assertEqual(hp.hp, 65)
+        assertEqual(inv.items[2], nil)
+        assertEqual(drops, 0)
+        assertEqual(#world:query({"InventoryItem"}), 0)
+    end)
+
+    register("only explicit D or a held left click in the world discards an item", function()
+        local world, _, inv, key = realBag()
+        clickBag(world, 3, 2)
+        for _, rect in ipairs({Layout.BAG_HINT, Layout.HOTBAR, Layout.CONSOLE, Layout.OBJECTIVE,
+                Layout.LOG, Layout.BOSS, Layout.BAG.footer}) do
+            InventoryUI:handleMouse(rect.x + 2, rect.y + 2, 1, world)
+        end
+        InventoryUI:handleMouse(1280, 720, 2, world)
+        assertEqual(InventoryUI.heldItemKey, key)
+        assertFootprint(inv, key, 3, 2)
+        assertEqual(#world:query({"InventoryItem"}), 0)
+        InventoryUI:handleMouse(1280, 720, 1, world)
+        assertTrue(not InventoryUI:isHolding())
+        assertEqual(inv.items[key], nil)
+        assertEqual(#world:query({"InventoryItem"}), 1)
+        hover(Layout.bagCell(1, 3))
+        InventoryUI:handleKey("d", world)
+        assertEqual(inv.items[3], nil)
+        assertEqual(inv.slots[1][2], 2)
+        assertEqual(#world:query({"InventoryItem"}), 2)
+    end)
+
+    register("empty cells, sockets, footer and outside never act on a stale bag selection", function()
+        local world, id, inv = realBag()
+        local hp = world:getComponent(id, "Stats").current
+        hp.hp = 20
+        for _, target in ipairs({Layout.bagCell(8, 10), Layout.equipSocket("main_hand"),
+                Layout.equipSocket("armor"), Layout.BAG.footer, Layout.PLAYER_TILE}) do
+            hover(Layout.bagCell(1, 2))
+            hover(target)
+            InventoryUI:handleKey("e", world)
+            InventoryUI:handleKey("return", world)
+            InventoryUI:handleKey("d", world)
+            assertTrue(not InventoryUI:isHolding())
+            assertEqual(inv.slots[1][2], 2)
+            assertEqual(hp.hp, 20)
+        end
+        assertEqual(#world:query({"InventoryItem"}), 0)
+        assertEqual(world:getComponent(id, "Equipment").slots.main_hand, 1)
+    end)
+
+    register("first key before draw and mixed mouse-keyboard drags use the pointed cell", function()
+        withLove(function(_, calls)
+            local world, id, inv, key = realBag()
+            local origin = Layout.bagCell(4, 3)
+            love.mouse.getPosition = function() return origin.x + 20, origin.y + 20 end
+            InventoryUI:handleKey("return", world)
+            assertEqual(InventoryUI.heldItemKey, key)
+            hover(Layout.bagCell(1, 2))
+            InventoryUI:draw(world)
+            assertTrue(printed(calls, "皮甲"))
+            assertTrue(not printed(calls, "生命药水"))
+            local hp = world:getComponent(id, "Stats").current
+            hp.hp = 20
+            InventoryUI:handleKey("e", world)
+            clickBag(world, 1, 2, 2)
+            assertEqual(hp.hp, 20)
+            assertEqual(inv.slots[1][2], 2)
+            assertFootprint(inv, key, 3, 2)
+            hover(Layout.bagCell(6, 7))
+            InventoryUI:handleKey("return", world)
+            assertTrue(not InventoryUI:isHolding())
+            assertFootprint(inv, key, 6, 7)
+            hover(Layout.bagCell(7, 8))
+            InventoryUI:handleKey("e", world)
+            assertEqual(world:getComponent(id, "Equipment").slots.armor, key)
+        end)
+    end)
+
     register("backpack draws on the fixed right dock without error", function()
         withLove(function(_, calls)
             local ui = InventoryUI
@@ -322,19 +509,46 @@ return function(register)
         end)
     end)
 
-    register("cursor and hover focus kinds stay distinct", function()
+    register("hover on open, stationary mouse and keyboard share one tooltip and action target", function()
         withLove(function(_, calls)
-            InventoryUI.cursorRow, InventoryUI.cursorCol = 2, 3
-            InventoryUI:draw(makeWorld(ITEMS))
-            local cell = Layout.bagCell(2, 3)
-            local ring = false
-            for _, rect in ipairs(calls.rects) do
-                if rect.x >= cell.x - 4 and rect.x <= cell.x + 4
-                    and rect.y >= cell.y - 4 and rect.y <= cell.y + 4 then
-                    ring = true
+            local world, id, inv = realBag()
+            local potion = Layout.bagCell(1, 2)
+            love.mouse.getPosition = function() return potion.x + 20, potion.y + 20 end
+            local function checkFocus(cell, text, thickness)
+                calls.prints, calls.rects = {}, {}
+                InventoryUI:draw(world)
+                assertTrue(printed(calls, text), "tooltip must name " .. text)
+                for _, rect in ipairs(calls.rects) do
+                    if rect.x == cell.x and rect.y == cell.y and rect.w == cell.w and rect.h == thickness then
+                        return
+                    end
                 end
+                error("missing focus ring for " .. text)
             end
-            assertTrue(ring, "the keyboard cursor must be drawn at its cell")
+            checkFocus(potion, "生命药水", 2)
+            assertEqual(InventoryUI.cursorCol, 2)
+            InventoryUI:handleKey("right", world)
+            hover(potion) -- a duplicate motion event at the same coordinates
+            checkFocus(Layout.bagCell(1, 3), "绷带", 3)
+            assertTrue(not printed(calls, "生命药水"))
+            local hp = world:getComponent(id, "Stats").current
+            hp.hp = 30
+            InventoryUI:handleKey("e", world)
+            assertEqual(hp.hp, 40)
+            assertEqual(inv.items[3], nil)
+            assertEqual(inv.slots[1][2], 2)
+            -- An explicit click at that same point does take focus back.
+            clickBag(world, 1, 2)
+            assertEqual(InventoryUI.heldItemKey, 2)
+            clickSocket(world, "main_hand")
+            assertEqual(InventoryUI.heldItemKey, 2)
+            assertEqual(world:getComponent(id, "Equipment").slots.main_hand, 1)
+            hover(potion)
+            InventoryUI:handleKey("return", world)
+            assertEqual(inv.slots[1][2], 2)
+            local main = Layout.equipSocket("main_hand")
+            hover(main)
+            checkFocus(main, "双手大剑", 2)
         end)
     end)
 
@@ -370,6 +584,8 @@ return function(register)
             drawnAt(dest.x + 4, dest.y + 4)
             InventoryUI:resetCursor()
             clickBag(world, 4, 6)
+            drawnAt(origin.x + 20 - 32, origin.y + 20 - 32)
+            InventoryUI:handleMouseMoved(1280, 720)
             drawnAt(1280 - 32, 720 - 32)
             InventoryUI:resetCursor()
         end)

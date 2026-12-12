@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 底部操作台、背包键鼠与消耗品
+
+- 影响的文件: `src/main.lua`, `src/ui/layout_2k.lua`, `src/systems/inventory_ui.lua`, `src/systems/inventory_system.lua`, `src/runtime_smoke_extended.lua`, `tests/test_layout_2k.lua`, `tests/test_inventory_view.lua`, `tests/test_equipment.lua`
+- 左键点击技能图标或编号即可选择、切换和取消瞄准；点击角色或背包按钮开关面板，操作台点击不再传给地图或丢弃手持物品。
+- 左键拿起后点对应装备槽穿戴，右键直接装备或使用，空手点击装备槽卸下。背包放不下换回的装备时保留原状。悬停、提示与快捷键使用同一个焦点，方向键接管后静止鼠标不抢回焦点。
+- 眩晕时尝试使用有效消耗品只跳过一次行动，不扣物品、不触发疗效。满资源且没有可解除状态的无效尝试不耗回合。
+
 ### 教堂入口与森林实体恢复
 
 - 影响的文件: `src/core/forest_passage.lua`, `src/main.lua`, `src/runtime_smoke.lua`, `tests/test_boss_spawn.lua`, `tests/test_run_lifecycle.lua`

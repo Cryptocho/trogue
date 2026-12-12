@@ -11,7 +11,7 @@ function InventorySystem:init(world)
     self.events = world.eventBus
     self.itemDefs = ItemDef.builtin
     self.enabled = true
-    if world.ruleEngine then self.ruleEngine = world.ruleEngine end
+    self.ruleEngine = world.ruleEngine
 
     if self.events then
         self.events:on("PickupRequest", function(data)
@@ -401,11 +401,43 @@ function InventorySystem:_handleUse(data)
     if not inv then return false end
 
     local item = inv.items[data.itemKey]
-    if not item then return false end
+    if not item or not inv.slots[item.row] or inv.slots[item.row][item.col] ~= data.itemKey then
+        return false
+    end
 
     local itemDef = self.itemDefs[item.itemId]
     if not itemDef or itemDef.type ~= ItemDef.ItemType.CONSUMABLE or not itemDef.effectId then
         return false
+    end
+
+    local turn = self.world:getSystem("TurnSystem")
+    if turn and not turn:isInputAllowed() then return false end
+
+    local function fail(reason)
+        self.events:emit("InventoryUseFailed", {
+            entity = data.entity,
+            itemId = item.itemId,
+            reason = reason,
+        })
+        return false
+    end
+
+    -- Only a usable item attempts an action. A stun spends that action instead
+    -- of applying the effect, consuming the item or ending the turn twice.
+    local engine = self.ruleEngine
+    local value = itemDef.effectValue or 0
+    if engine and engine.canUseConsumable then
+        local usable, reason = engine:canUseConsumable(data.entity, itemDef.effectId, value)
+        if not usable then return fail(reason) end
+    end
+    if engine and engine.checkActionControl then
+        local allowed, reason, control = engine:checkActionControl(data.entity, "item_use", {isPlayerTurn = true})
+        if not allowed then
+            if control and control.consumesTurn then
+                self.events:emit("PlayerTurnEnd", {entity = data.entity, action = "skip", reason = reason})
+            end
+            return false
+        end
     end
 
     local result = {}
@@ -413,18 +445,11 @@ function InventorySystem:_handleUse(data)
         source = data.entity,
         target = data.entity,
         effectId = itemDef.effectId,
-        baseValue = itemDef.effectValue or 0,
+        baseValue = value,
         result = result,
     })
 
-    if result.success ~= true then
-        self.events:emit("InventoryUseFailed", {
-            entity = data.entity,
-            itemId = item.itemId,
-            reason = result.reason,
-        })
-        return false
-    end
+    if result.success ~= true then return fail(result.reason) end
 
     local itemId = self:removeItem(inv, data.itemKey)
     if not itemId then return false end
@@ -531,13 +556,10 @@ function InventorySystem:_handleUnequip(data, deferMainHandPassiveRefresh)
         h = itemDef.gridHeight
     end
     local row, col
-    local pos
     if item then
         row, col = self:findFreeSlot(inv, w, h)
-        if not row then
-            pos = self.world:getComponent(data.entity, "Position")
-            if not pos then return false end
-        end
+        -- Unequipping (also during a swap) must never discard the old gear.
+        if not row then return false end
     end
 
     if data.slot == "main_hand" and not deferMainHandPassiveRefresh then
@@ -551,24 +573,6 @@ function InventorySystem:_handleUnequip(data, deferMainHandPassiveRefresh)
             self.events:emit("ItemUnequipped", {
                 entity = data.entity,
                 slot = data.slot,
-            })
-        end
-        return true
-    end
-
-    if not row then
-        inv.items[itemKey] = nil
-        self.world:spawn({
-            Position = {x = pos.x, y = pos.y},
-            InventoryItem = {itemId = itemId},
-            Renderable = {tileIndex = 9},
-        })
-        if self.events then
-            self.events:emit("ItemUnequipped", {
-                entity = data.entity,
-                itemId = itemId,
-                slot = data.slot,
-                dropped = true,
             })
         end
         return true

@@ -193,12 +193,16 @@ function Layout.hitTest(x, y, state)
         return "dock"
     end
     if inside(Layout.CONSOLE, x, y) then
-        for index = 1, 5 do
-            if inside(Layout.hotbarSlot(index), x, y) then return "hotbar", index end
+        if inside(Layout.HOTBAR, x, y) or inside(Layout.HOTBAR_LABEL, x, y) then
+            for index = 1, 5 do
+                local slot = Layout.hotbarSlot(index)
+                if x >= slot.x and x < slot.x + slot.w then return "hotbar", index end
+            end
         end
         if inside(Layout.STATUS, x, y) then return "status" end
         if inside(Layout.VITALS, x, y) then return "vitals" end
         if inside(Layout.BADGE, x, y) then return "badge" end
+        if inside(Layout.BAG_HINT, x, y) then return "bag_hint" end
         return "console"
     end
     if inside(Layout.BOSS, x, y) then return "boss" end

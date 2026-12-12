@@ -60,8 +60,10 @@ local function feedbackOf(game)
 end
 
 local function key(keyName)
-    check(type(love.keypressed) == "function", "LÖVE key callback is unavailable")
+    check(type(love.keypressed) == "function" and type(love.keyreleased) == "function",
+        "LÖVE key callbacks are unavailable")
     love.keypressed(keyName, keyName, false)
+    love.keyreleased(keyName, keyName)
 end
 
 local function mouse(x, y, button)
@@ -839,6 +841,7 @@ local function setPointerToLayoutRect(rect, state, expectedKind, expectedA, expe
     check(actualX == x and actualY == y,
         string.format("%s pointer moved to %s,%s instead of its designed target",
             context or "native UI hover", tostring(actualX), tostring(actualY)))
+    if type(love.mousemoved) == "function" then love.mousemoved(x, y, 0, 0) end
     return x, y
 end
 
@@ -1364,11 +1367,17 @@ function RuntimeSmokeExtended.afterUpdate(game, smoke)
         game.world:despawn(smoke.missingSpriteId, "isolated smoke fallback verified")
         game.world:processDespawns()
         check(isInputAllowed(game), "player turn did not return after real movement")
-        key("1")
         local input = game.inputSystem
+        clickLayoutTarget(Layout.hotbarSlot(1), "hud", "hotbar", 1, "basic attack HUD aim toggle")
+        check(input.aimMode and input:getPendingAbility() == "basic_attack",
+            "mouse hotbar click did not enter basic-attack aim mode")
+        clickLayoutTarget(Layout.hotbarSlot(1), "hud", "hotbar", 1, "basic attack HUD aim cancel")
+        check(not input.aimMode and not input:getPendingAbility(),
+            "second mouse hotbar click did not cancel aim mode")
+        key("1")
         check(game.selectedAbility == "basic_attack" and input.aimMode and
             input:getPendingAbility() == "basic_attack",
-            "starter hotbar callback did not focus basic attack and enter aim mode")
+            "keyboard hotbar callback did not focus basic attack and enter aim mode")
         local tweenSystem = game.world:getSystem("TweenSystem")
         local startPosition = smoke.positionBeforeMove
         check(tweenSystem and type(tweenSystem.startTween) == "function" and startPosition,
@@ -1552,7 +1561,6 @@ function RuntimeSmokeExtended.afterUpdate(game, smoke)
                     "leather armor does not occupy its actual 2x2 bag footprint")
             end
         end
-        smoke.bagKeyboardCursor = {row = InventoryUI.cursorRow, col = InventoryUI.cursorCol}
         local bagCell = Layout.bagCell(smoke.armorCell.row, smoke.armorCell.col)
         setPointerToLayoutRect(bagCell, "bag", "bag_cell",
             smoke.armorCell.row, smoke.armorCell.col, "real leather-armor tooltip target")
@@ -1567,18 +1575,21 @@ function RuntimeSmokeExtended.afterUpdate(game, smoke)
         check(Layout.inside(expected, mx, my) and
             inventory.slots[smoke.armorCell.row][smoke.armorCell.col] == smoke.armorKey,
             "bag tooltip frame is not hovering the real 2x2 leather armor")
-        check(InventoryUI.cursorRow == smoke.bagKeyboardCursor.row and
-            InventoryUI.cursorCol == smoke.bagKeyboardCursor.col and
-            InventoryUI.cursorRow == 1 and InventoryUI.cursorCol == 1,
-            "leather-armor mouse hover displaced the independent first-cell keyboard cursor")
+        check(InventoryUI.cursorRow == smoke.armorCell.row and
+            InventoryUI.cursorCol == smoke.armorCell.col,
+            "real mousemoved callback did not select hovered leather armor")
+        mouse(mx, my, 1)
+        check(InventoryUI:isHolding() and InventoryUI.heldItemKey == smoke.armorKey,
+            "left-click did not lift the hovered leather armor")
+        mouse(mx, my, 1)
+        check(not InventoryUI:isHolding() and inventory.items[smoke.armorKey] and
+            inventory.slots[smoke.armorCell.row][smoke.armorCell.col] == smoke.armorKey,
+            "left-click did not place the leather armor back into its original bag cells")
         local posBefore = copy(getPosition(game, smoke.playerId))
-        navigateInventoryCursor(game, smoke.potionCell.row, smoke.potionCell.col)
-        local potion = inventory.items[smoke.potionKey]
-        check(potion and InventoryUI.cursorRow == potion.row and InventoryUI.cursorCol == potion.col,
-            "real inventory cursor did not select the health potion")
-        key("e")
+        local potionCell = Layout.bagCell(smoke.potionCell.row, smoke.potionCell.col)
+        mouse(potionCell.x + potionCell.w / 2, potionCell.y + potionCell.h / 2, 2)
         local stats = game.world:getComponent(smoke.playerId, "Stats")
-        check(inventory.items[smoke.potionKey] == nil, "selected real health potion was not consumed")
+        check(inventory.items[smoke.potionKey] == nil, "right-click did not consume the real health potion")
         check(stats.current.hp > smoke.hpBeforePotion, "real health potion did not heal the player")
         check(containsLog(feedbackOf(game), "恢复"), "CombatFeedback did not record the real consumable healing")
 
@@ -1587,6 +1598,14 @@ function RuntimeSmokeExtended.afterUpdate(game, smoke)
         local equipment = game.world:getComponent(smoke.playerId, "Equipment")
         check(equipment.slots.armor == smoke.armorKey and inventory.items[smoke.armorKey],
             "real inventory selection did not equip the fixture leather armor")
+        local socket = Layout.equipSocket("armor")
+        clickLayoutTarget(socket, "bag", "equip_socket", "armor", "mouse unequip")
+        check(not equipment.slots.armor, "left-click on the armor socket did not unequip")
+        local armor = inventory.items[smoke.armorKey]
+        clickLayoutTarget(Layout.bagCell(armor.row, armor.col), "bag", "bag_cell", armor.row, "mouse lift armor")
+        clickLayoutTarget(socket, "bag", "equip_socket", "armor", "mouse equip")
+        check(equipment.slots.armor == smoke.armorKey and not InventoryUI:isHolding(),
+            "left-clicking the matching socket did not equip the held leather armor")
         check(getPosition(game, smoke.playerId).x == posBefore.x and
             getPosition(game, smoke.playerId).y == posBefore.y,
             "gameplay movement was not blocked while inventory was open")
@@ -1597,6 +1616,10 @@ function RuntimeSmokeExtended.afterUpdate(game, smoke)
 
     elseif smoke.phase == "post_inventory_i_closed" then
         check(game.inventoryVisible == false, "inventory did not stay closed between real I presses")
+        clickLayoutTarget(Layout.BAG_HINT, "hud", "bag_hint", nil, "I HUD reopen")
+        check(game.inventoryVisible == true, "backpack HUD click did not reopen the inventory panel")
+        key("i")
+        check(game.inventoryVisible == false, "I callback did not close the inventory panel")
         key("i")
         check(game.inventoryVisible == true, "I callback did not reopen the inventory panel")
         smoke.phase = "post_inventory_i_opened"
@@ -1665,8 +1688,13 @@ function RuntimeSmokeExtended.afterUpdate(game, smoke)
     elseif smoke.phase == "post_modal_unlock_capture" then
         check(game.characterModal:isOpen(),
             "K modal closed before its allocated-skill frame was captured")
+        clickLayoutTarget(Layout.BADGE, "hud", "badge", nil, "K HUD close")
+        check(not game.characterModal:isOpen(), "K badge click did not close the character modal")
+        key("k")
+        check(game.characterModal:isOpen(), "K callback did not reopen the character modal")
         key("k")
         check(not game.characterModal:isOpen(), "K callback did not close the character modal")
+        print("Runtime smoke: boss ID restore, HUD mouse toggles, aim cancel, bag lift/place, quick use and socket equip verified")
         if smoke.captureDir then
             local slot = Layout.hotbarSlot(3)
             setPointerToLayoutRect(slot, "hud", "hotbar", 3, nil, "unlocked Greatsword hotbar slot 3")

@@ -8,6 +8,7 @@ local GRID_ROWS = Layout.BAG.rows
 local ICON_ART = Layout.ICON_ART
 
 local InventoryUI = {
+    cursorKind = "bag_cell",
     cursorRow = 1,
     cursorCol = 1,
     heldItemKey = nil,
@@ -128,6 +129,39 @@ function InventoryUI.getLayoutBounds(width, height)
     return getLayoutBounds(width, height)
 end
 
+-- The last input owns a single focus. Remember the grid position while over
+-- a socket or outside the grid, but never act on it until navigation resumes.
+local function focusMouse(self, x, y)
+    local kind, a, b = Layout.hitTest(x, y, "bag")
+    self.mouseX, self.mouseY = x, y
+    self.mouseFocus = true
+    self.cursorKind = kind
+    self.cursorSlot = kind == "equip_socket" and a or nil
+    if kind == "bag_cell" then self.cursorRow, self.cursorCol = a, b end
+end
+
+function InventoryUI:handleMouseMoved(x, y)
+    if x ~= self.mouseX or y ~= self.mouseY then focusMouse(self, x, y) end
+end
+
+-- The pointer may already be over the bag when it opens, even before the
+-- first frame. Otherwise start with the usual first-cell keyboard cursor.
+local function seedPointer(self)
+    if self.mouseX or not (love and love.mouse and love.mouse.getPosition) then return end
+    local x, y = love.mouse.getPosition()
+    if Layout.inside(Layout.DOCK, x, y) then
+        focusMouse(self, x, y)
+    else
+        self.mouseX, self.mouseY = x, y
+    end
+end
+
+local function selectedKey(self, inv)
+    if self.cursorKind ~= "bag_cell" then return nil end
+    local row = inv.slots[self.cursorRow]
+    return row and row[self.cursorCol]
+end
+
 --- Drawing helpers
 
 local function drawText(...)
@@ -150,6 +184,7 @@ function InventoryUI:draw(world)
     local inventory = world:getComponent(playerId, "Inventory")
     local equip = world:getComponent(playerId, "Equipment")
     if not inventory then return false end
+    seedPointer(self)
     local dock = Layout.DOCK
     Skin.drawPanel(dock.x, dock.y, dock.w, dock.h)
     local ix, iy, iw = Skin.getPanelInterior(dock.x, dock.y, dock.w, dock.h)
@@ -224,9 +259,16 @@ function InventoryUI:_drawGrid(layout, invComp, world)
 end
 
 function InventoryUI:_drawCursor(inv)
-    local cell = self.heldItemKey and Layout.bagCell(self.cursorRow, self.cursorCol)
-        or footprint(inv, self.cursorRow, self.cursorCol)
-    Skin.drawFocusRing(cell.x, cell.y, cell.w, "cursor", cell.h)
+    local cell
+    if self.cursorKind == "bag_cell" then
+        cell = self.heldItemKey and Layout.bagCell(self.cursorRow, self.cursorCol)
+            or footprint(inv, self.cursorRow, self.cursorCol)
+    elseif self.cursorSlot then
+        cell = Layout.equipSocket(self.cursorSlot)
+    end
+    if cell then
+        Skin.drawFocusRing(cell.x, cell.y, cell.w, self.mouseFocus and "hover" or "cursor", cell.h)
+    end
 end
 
 function InventoryUI:_drawEquipment(layout, invComp, equipComp, world)
@@ -244,7 +286,7 @@ function InventoryUI:_drawEquipment(layout, invComp, equipComp, world)
     local slots = equipComp and equipComp.slots or {}
     local items = invComp and invComp.items or {}
     drawText("穿戴中", 1920, 117, 300, 22, Skin.PAL.brassHi)
-    drawText("点击装备槽卸下", 2252, 117, 246, 20, Skin.PAL.textDim, "right")
+    drawText("左键或右键点击卸下", 2252, 117, 246, 20, Skin.PAL.textDim, "right")
     for _, slotId in ipairs(EQUIP_SLOTS) do
         local socket = Layout.equipSocket(slotId)
         Skin.drawSocket(socket.x, socket.y, socket.w)
@@ -278,8 +320,8 @@ function InventoryUI:_drawFooter(layout)
     local footer = Layout.BAG.footer
     love.graphics.setColor(Skin.PAL.brass[1], Skin.PAL.brass[2], Skin.PAL.brass[3], 1)
     love.graphics.rectangle("fill", footer.x, footer.y - 8, footer.w, 2)
-    local message = self.heldItemId and "手持 " .. Names.item(self.heldItemId) .. "　Enter / 左键 放下　D 丢弃"
-        or "方向键选择　E 使用或装备　Enter 拿起　D 丢弃"
+    local message = self.heldItemId and "手持 " .. Names.item(self.heldItemId) .. "　左键/Enter 放下　D 或点地面丢弃"
+        or "方向键选择　左键/Enter 拿起　右键/E 使用或装备　D 丢弃"
     drawText(message, footer.x, footer.y + 12, footer.w, 21, Skin.PAL.textDim)
     drawText("I / Esc 关闭", footer.x, footer.y + 12, footer.w, 21, Skin.PAL.text, "right")
 end
@@ -287,28 +329,14 @@ end
 -- Reserve the bottom of the dock for contextual inspection. Following the
 -- pointer with a floating window would obscure a tactical tile or the item.
 function InventoryUI:_drawTooltip(layout, inv, equip, world)
-    local mx, my = love.mouse.getPosition()
-    local kind, a, b = Layout.hitTest(mx, my, "bag")
-    local key, hover
-    if kind == "bag_cell" then
-        hover = self.heldItemKey and Layout.bagCell(a, b) or footprint(inv, a, b)
-        key = inv.slots[a] and inv.slots[a][b]
-    elseif kind == "equip_socket" then
-        hover = Layout.equipSocket(a)
-        key = equip and equip.slots and equip.slots[a]
-    end
-    local cursor = self.heldItemKey and Layout.bagCell(self.cursorRow, self.cursorCol)
-        or footprint(inv, self.cursorRow, self.cursorCol)
-    if hover and (hover.x ~= cursor.x or hover.y ~= cursor.y) then
-        Skin.drawFocusRing(hover.x, hover.y, hover.w, "hover", hover.h)
-    end
-    if not hover then key = inv.slots[self.cursorRow] and inv.slots[self.cursorRow][self.cursorCol] end
+    local key = selectedKey(self, inv)
+    if self.cursorSlot and equip and equip.slots then key = equip.slots[self.cursorSlot] end
     local item = key and inv.items[key]
     local def = ItemDef.builtin[self.heldItemId or (item and item.itemId)]
     local x, y, w = layout.grid.x, 1090, layout.grid.w
     if not def then
         drawText("将鼠标移到物品上查看属性", x, y + 45, w, 21, Skin.PAL.textDim)
-        drawText("左键拿取或放回，右键丢弃背包中的物品", x, y + 80, w, 20, Skin.PAL.textDim)
+        drawText("左键拿起后点击对应装备槽穿戴，右键直接使用或装备", x, y + 80, w, 20, Skin.PAL.textDim)
         return
     end
     Skin.drawSoftPlate(x - 14, y - 12, w + 28, 156, 0.96)
@@ -318,8 +346,13 @@ function InventoryUI:_drawTooltip(layout, inv, equip, world)
     drawText(string.format("%s　%d × %d", rarity, def.gridWidth, def.gridHeight),
         x + 350, y + 17, w - 370, 21, Skin.PAL.brassHi, "right")
     drawText(Names.itemInfo(def), x + 104, y + 59, w - 124, 22, Skin.PAL.text)
-    local source = self.heldItemId and "正在移动" or (kind == "equip_socket" and "已装备 · 点击卸下"
-        or (hover and "鼠标检视" or "键盘选中"))
+    local source = self.mouseFocus and "鼠标选中" or "键盘选中"
+    if self.heldItemId then
+        source = def.equipSlot and "左键点击「" .. Names.SLOT[def.equipSlot] .. "」穿戴，或放回背包"
+            or "放回背包后可右键使用"
+    elseif self.cursorSlot then
+        source = "已装备 · 左键或右键卸下"
+    end
     drawText(source, x + 104, y + 98, w - 124, 20, Skin.PAL.textDim)
 end
 
@@ -327,8 +360,8 @@ function InventoryUI:_drawHeld(layout, world)
     if not self.heldItemId then return end
     local def = ItemDef.builtin[self.heldItemId]
     if not def then return end
-    local mx, my = love.mouse.getPosition()
-    if self.keyboardDrag then
+    local mx, my = self.mouseX, self.mouseY
+    if not self.mouseFocus then
         local cell = Layout.bagCell(self.cursorRow, self.cursorCol)
         mx, my = cell.x + cell.w / 2, cell.y + cell.h / 2
     end
@@ -341,8 +374,10 @@ function InventoryUI:handleKey(key, world)
         self:resetCursor()
         return
     end
-    if self.heldItemKey and (key == "up" or key == "down" or key == "left" or key == "right") then
-        self.keyboardDrag = true
+    seedPointer(self)
+    if key == "up" or key == "down" or key == "left" or key == "right" then
+        self.cursorKind, self.cursorSlot = "bag_cell", nil
+        self.mouseFocus = false
     end
     if key == "up" then
         self.cursorRow = math.max(1, self.cursorRow - 1)
@@ -353,203 +388,96 @@ function InventoryUI:handleKey(key, world)
     elseif key == "right" then
         self.cursorCol = math.min(GRID_COLS, self.cursorCol + 1)
     elseif key == "return" then
-        self:_keySelect(world)
+        if self.cursorKind == "bag_cell" then
+            self.mouseFocus = false
+            self:_selectCell(world)
+        end
     elseif key == "e" then
-        self:_keyEquip(world)
+        self:_useOrEquip(world)
     elseif key == "d" then
-        self:_keyDrop(world)
+        self:_drop(world)
     end
 end
 
 -- Pickup is a visual transaction, not a temporary unequip. The item owns its
 -- cells until a valid placement commits. Closing the modal cancels without
 -- needing to find another free rectangle or copy the item.
-local function lift(self, inv, row, col)
-    local key = inv.slots[row] and inv.slots[row][col]
+function InventoryUI:_selectCell(world)
+    local player = world:query({"Player", "Inventory"})[1]
+    if not player then return end
+    local inv = player.components.Inventory
+    if self.heldItemKey then
+        self:_tryPlaceHeld(inv, self.cursorRow, self.cursorCol)
+        return
+    end
+    local key = selectedKey(self, inv)
     local item = key and inv.items[key]
     if item then self.heldItemKey, self.heldItemId = key, item.itemId end
 end
 
-function InventoryUI:_keySelect(world)
-    local players = world:query({"Player", "Inventory"})
-    if #players == 0 then return end
-    local playerId = players[1].id
-    local inv = players[1].components.Inventory
-
-    if self.heldItemKey then
-        self:_tryPlaceHeld(inv, world, playerId, self.cursorRow, self.cursorCol)
-    else
-        lift(self, inv, self.cursorRow, self.cursorCol)
-        self.keyboardDrag = self.heldItemKey ~= nil
+function InventoryUI:_useOrEquip(world)
+    if self.heldItemKey or not world.eventBus then return end
+    local player = world:query({"Player", "Inventory", "Equipment"})[1]
+    if not player then return end
+    local inv = player.components.Inventory
+    local key = selectedKey(self, inv)
+    local item = key and inv.items[key]
+    local def = item and ItemDef.builtin[item.itemId]
+    if not def then return end
+    if def.type == ItemDef.ItemType.CONSUMABLE then
+        world.eventBus:emit("InventoryUseItem", {entity = player.id, itemKey = key})
+    elseif def.equipSlot then
+        world.eventBus:emit("InventoryEquipItem", {entity = player.id, itemKey = key})
     end
 end
 
-function InventoryUI:_keyEquip(world)
-    local players = world:query({"Player", "Inventory", "Equipment"})
-    if #players == 0 then return end
-    local playerId = players[1].id
-    local inv = players[1].components.Inventory
-
-    local cursorKey
-    if inv.slots[self.cursorRow] and inv.slots[self.cursorRow][self.cursorCol] then
-        cursorKey = inv.slots[self.cursorRow][self.cursorCol]
-    end
-    if cursorKey and not self.heldItemKey then
-        local item = inv.items[cursorKey]
-        if item then
-            local itemDef = ItemDef.builtin[item.itemId]
-            if itemDef then
-                if itemDef.type == ItemDef.ItemType.CONSUMABLE then
-                    if world.eventBus then
-                        world.eventBus:emit("InventoryUseItem", {
-                            entity = playerId,
-                            itemKey = cursorKey,
-                        })
-                    end
-                elseif itemDef.equipSlot then
-                    if world.eventBus then
-                        world.eventBus:emit("InventoryEquipItem", {
-                            entity = playerId,
-                            itemKey = cursorKey,
-                        })
-                    end
-                end
-            end
-        end
-    end
+function InventoryUI:_drop(world)
+    if not world.eventBus then return end
+    local player = world:query({"Player", "Inventory"})[1]
+    if not player then return end
+    local inv = player.components.Inventory
+    local key = self.heldItemKey or selectedKey(self, inv)
+    if not key then return end
+    world.eventBus:emit("InventoryDropItem", {entity = player.id, itemKey = key})
+    if not inv.items[key] then self:_clearHeld() end
 end
 
-function InventoryUI:_keyDrop(world)
-    local players = world:query({"Player", "Inventory"})
-    if #players == 0 then return end
-    local playerId = players[1].id
-    local inv = players[1].components.Inventory
-
-    local cursorKey
-    if inv.slots[self.cursorRow] and inv.slots[self.cursorRow][self.cursorCol] then
-        cursorKey = inv.slots[self.cursorRow][self.cursorCol]
-    end
-
-    if self.heldItemKey then
-        if world.eventBus then
-            world.eventBus:emit("InventoryDropItem", {
-                entity = playerId,
-                itemKey = self.heldItemKey,
-            })
-        end
-        self:_clearHeld()
-    elseif cursorKey then
-        if world.eventBus then
-            world.eventBus:emit("InventoryDropItem", {
-                entity = playerId,
-                itemKey = cursorKey,
-            })
-        end
+function InventoryUI:_selectSocket(world, button)
+    if not world.eventBus or (self.heldItemKey and button ~= 1) then return end
+    local player = world:query({"Player", "Inventory", "Equipment"})[1]
+    if not player then return end
+    local slot, key = self.cursorSlot, self.heldItemKey
+    local equip = player.components.Equipment
+    if key then
+        local item = player.components.Inventory.items[key]
+        local def = item and ItemDef.builtin[item.itemId]
+        if not def or item.itemId ~= self.heldItemId or def.equipSlot ~= slot then return end
+        world.eventBus:emit("InventoryEquipItem", {entity = player.id, itemKey = key})
+        -- The bus is synchronous. Only release the drag if the swap committed.
+        if equip.slots[slot] == key then self:_clearHeld() end
+    elseif equip.slots[slot] then
+        world.eventBus:emit("InventoryUnequipItem", {entity = player.id, slot = slot})
     end
 end
 
 -- Mouse handling
 
 function InventoryUI:handleMouse(x, y, button, world)
-    local players = world:query({"Player", "Inventory", "Equipment"})
-    if #players == 0 then return end
-    local playerId = players[1].id
-    local inv = players[1].components.Inventory
-    local equip = players[1].components.Equipment
-
-    if button == 1 then
-        self:_mouseLeft(x, y, world, playerId, inv, equip)
-    elseif button == 2 then
-        self:_mouseRight(x, y, world, playerId, inv, equip)
-    end
-end
-
-function InventoryUI:_mouseLeft(mx, my, world, playerId, inv, equip)
-    -- Check equipment slots first
-    if equip then
-        local eSlot = self:_getEquipSlotAt(mx, my, equip)
-        if eSlot then
-            local itemKey = equip.slots[eSlot]
-            if self.heldItemKey then
-                return
-            elseif itemKey then
-                if world.eventBus then
-                    world.eventBus:emit("InventoryUnequipItem", {
-                        entity = playerId,
-                        slot = eSlot,
-                    })
-                end
-            end
-            return
-        end
-    end
-
-    -- Check grid
-    local row, col = self:_gridPosAt(mx, my, inv)
-    if not row then
-        -- No accidental discard on grid gutters, margins or the details
-        -- region. An explicit click in the world still drops the held item.
-        if Layout.inside(Layout.DOCK, mx, my) then return end
-        if self.heldItemKey then
-            if world.eventBus then
-                world.eventBus:emit("InventoryDropItem", {
-                    entity = playerId,
-                    itemKey = self.heldItemKey,
-                })
-            end
-            self:_clearHeld()
-        end
-        return
-    end
-
-    if self.heldItemKey then
-        self:_tryPlaceHeld(inv, world, playerId, row, col)
-    else
-        lift(self, inv, row, col)
-    end
-end
-
-function InventoryUI:_mouseRight(mx, my, world, playerId, inv, equip)
-    if self.heldItemKey then return end
-    if equip then
-        local eSlot = self:_getEquipSlotAt(mx, my, equip)
-        if eSlot and equip.slots[eSlot] then
-            if world.eventBus then
-                world.eventBus:emit("InventoryUnequipItem", {
-                    entity = playerId,
-                    slot = eSlot,
-                })
-            end
-            return
-        end
-    end
-
-    local row, col = self:_gridPosAt(mx, my, inv)
-    if row and inv.slots[row] and inv.slots[row][col] then
-        local key = inv.slots[row][col]
-        if world.eventBus then
-            world.eventBus:emit("InventoryDropItem", {
-                entity = playerId,
-                itemKey = key,
-            })
-        end
+    if button ~= 1 and button ~= 2 then return end
+    focusMouse(self, x, y)
+    if self.cursorSlot then
+        self:_selectSocket(world, button)
+    elseif self.cursorKind == "bag_cell" then
+        if button == 1 then self:_selectCell(world) else self:_useOrEquip(world) end
+    elseif button == 1 and self.heldItemKey and not self.cursorKind and not Layout.hitTest(x, y, "hud") then
+        -- Deliberate world click only: no discard on the dock or passive HUD.
+        self:_drop(world)
     end
 end
 
 -- Helpers
 
-function InventoryUI:_gridPosAt(mx, my, inv)
-    local kind, row, col = Layout.hitTest(mx, my, "bag")
-    if kind == "bag_cell" and row <= inv.gridRows and col <= inv.gridCols then return row, col end
-end
-
-function InventoryUI:_getEquipSlotAt(mx, my, equip)
-    if not equip then return nil end
-    local kind, slot = Layout.hitTest(mx, my, "bag")
-    if kind == "equip_socket" then return slot end
-end
-
-function InventoryUI:_tryPlaceHeld(inv, world, playerId, row, col)
+function InventoryUI:_tryPlaceHeld(inv, row, col)
     if not self.heldItemKey or not self.heldItemId then return end
 
     local itemDef = ItemDef.builtin[self.heldItemId]
@@ -612,11 +540,13 @@ end
 
 function InventoryUI:_clearHeld()
     self.heldItemKey = nil
-    self.keyboardDrag = nil
     self.heldItemId = nil
 end
 
 function InventoryUI:resetCursor()
+    self.cursorKind, self.cursorSlot = "bag_cell", nil
+    self.mouseX, self.mouseY = nil, nil
+    self.mouseFocus = false
     self.cursorRow = 1
     self.cursorCol = 1
     self:_clearHeld()

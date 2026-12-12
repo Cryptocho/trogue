@@ -821,6 +821,13 @@ function game:getPlayerId()
     return players[1].id
 end
 
+local function handleWorldKey(key, scancode, isrepeat)
+    if game.inputSystem then
+        game.inputSystem:handleKey(key, scancode, isrepeat)
+        game.selectedAbility = game.inputSystem:getPendingAbility()
+    end
+end
+
 function love.keypressed(key, scancode, isrepeat)
     if key == "tab" or key == "i" then
         local latch = "_down_" .. key
@@ -878,10 +885,7 @@ function love.keypressed(key, scancode, isrepeat)
         game.selectedAbility = nil
         return
     end
-    if game.inputSystem then
-        game.inputSystem:handleKey(key, scancode, isrepeat)
-        game.selectedAbility = game.inputSystem:getPendingAbility()
-    end
+    handleWorldKey(key, scancode, isrepeat)
 end
 
 function love.keyreleased(key)
@@ -898,9 +902,30 @@ function love.wheelmoved(x, y)
     end
 end
 
+function love.mousemoved(x, y)
+    if isGameplayAllowed() and game.inventoryVisible then
+        InventoryUI:handleMouseMoved(x, y)
+    end
+end
+
 function love.mousepressed(x, y, button)
     if not isGameplayAllowed() then return end
-    if game.characterModal and game.characterModal:isOpen() then
+    local characterOpen = game.characterModal and game.characterModal:isOpen()
+    -- The console stays visible below both docks. Consume even inert clicks
+    -- here, before the backpack can treat an outside click as a held drop.
+    if isWorldPointerBlocked(x, y) then
+        if button ~= 1 then return end
+        local kind, index = Layout2K.hitTest(x, y, "hud")
+        if kind == "badge" then
+            if characterOpen then game.characterModal:close() else game:openCharacterModal() end
+        elseif kind == "bag_hint" then
+            game:setInventoryVisible(not game.inventoryVisible)
+        elseif kind == "hotbar" and not characterOpen and not game.inventoryVisible then
+            handleWorldKey(tostring(index), nil, false)
+        end
+        return
+    end
+    if characterOpen then
         game.characterModal:handleMouse(x, y, button, game, game.progression)
         return
     end
@@ -908,7 +933,6 @@ function love.mousepressed(x, y, button)
         InventoryUI:handleMouse(x, y, button, game.world)
         return
     end
-    if isWorldPointerBlocked(x, y) then return end
     if game.inputSystem then
         if button == 1 then
             if game.inputSystem:isInAimMode() then
