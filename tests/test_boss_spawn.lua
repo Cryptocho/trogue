@@ -1,5 +1,6 @@
 local BossPlacement = require("src.core.boss_placement")
 local Coordinates = require("src.core.coordinates")
+local ForestPassage = require("src.core.forest_passage")
 local MapGenerator = require("src.utils.map_generator")
 
 local function assertEqual(actual, expected, message)
@@ -45,31 +46,6 @@ local function findPlayerSpawn(mapData)
     return {x = bestX, y = bestY}
 end
 
-local function placeForestEntrance(mapData)
-    local function hasAdjacentFloor(x, y)
-        for _, direction in ipairs({{0, -1}, {1, 0}, {0, 1}, {-1, 0}}) do
-            local nx, ny = x + direction[1], y + direction[2]
-            local row = mapData[ny]
-            if row and (row:sub(nx, nx) == "." or row:sub(nx, nx) == ",") then return true end
-        end
-        return false
-    end
-
-    local entranceX, entranceY
-    for y = 20, 40 do
-        for x = 20, 40 do
-            if mapData[y]:sub(x, x) == "." and hasAdjacentFloor(x, y) then
-                entranceX, entranceY = x, y
-                break
-            end
-        end
-        if entranceX then break end
-    end
-    if not entranceX then error("test map has no safe entrance") end
-    setTile(mapData, entranceX, entranceY, "E")
-    return {x = entranceX, y = entranceY}
-end
-
 local function assertAStarReachable(mapData, player, result, enemySpawns)
     local blockers = {}
     for _, spawn in ipairs(enemySpawns or {}) do
@@ -84,6 +60,7 @@ end
 local function assertNoOverlap(result, enemySpawns, entrance)
     assertTrue(result.x ~= entrance.x or result.y ~= entrance.y, "boss tile must not be the entrance")
     for _, spawn in ipairs(enemySpawns or {}) do
+        assertTrue(spawn.x ~= entrance.x or spawn.y ~= entrance.y, "ordinary monster spawned on the entrance")
         assertTrue(result.x ~= spawn.x or result.y ~= spawn.y, "boss tile overlaps an actor spawn")
     end
 end
@@ -107,7 +84,7 @@ return function(register)
             math.randomseed(seed)
             options.poissonSeed = seed * 7919
             local mapData, enemySpawns = MapGenerator.generateMap("forest", 60, 60, options)
-            local entrance = placeForestEntrance(mapData)
+            local entrance = assert(ForestPassage.placeEntrance(mapData, enemySpawns))
             local player = findPlayerSpawn(mapData)
             local result, err = BossPlacement.select(mapData, player, {occupiedPositions = enemySpawns})
             assertTrue(result ~= nil, "seed " .. seed .. " has no boss tile: " .. tostring(err))
@@ -126,6 +103,50 @@ return function(register)
                     end
                 end
             end
+        end
+    end)
+
+    register("fresh forest reserves the entrance without losing or changing monster spawns", function()
+        local mapData = makeMap(60, 60, ".")
+        local spawns = {
+            {x = 20, y = 20, type = "rat"}, {x = 21, y = 20, type = "goblin"},
+            {x = 22, y = 20, type = "orc"},
+        }
+        -- Run real initialization, supplying a collision at the first three
+        -- entrance candidates and skipping only graphics resource loading.
+        local env = {}
+        for key, value in pairs(_G) do env[key] = value end
+        env.love = {}
+        env.require = function(name)
+            if name == "src.utils.map_generator" then
+                return {generateMap = function() return mapData, spawns end}
+            elseif name == "src.systems.map_renderer" or name == "src.systems.render" then
+                local system = assert(loadfile(name:gsub("%.", "/") .. ".lua", "t", env))()
+                system.init = nil
+                return system
+            end
+            return require(name)
+        end
+        local game = assert(loadfile("src/main.lua", "t", env))()
+        game.smokeMode = true
+        assert(game:initializeFreshRun())
+        local entrance = game.churchEntrancePos
+        assertEqual(mapData[entrance.y]:sub(entrance.x, entrance.x), "E")
+        assertEqual(#game.lastEnemySpawns, 3)
+        assertNoOverlap(game.bossSpawn, game.lastEnemySpawns, entrance)
+        local actors = game.world:query({"Actor", "Position"})
+        assertEqual(#actors, 4)
+        local at = {}
+        for _, actor in ipairs(actors) do
+            local pos = actor.components.Position
+            local key = pos.x .. "," .. pos.y
+            assertEqual(at[key], nil, "actor spawns overlap")
+            at[key] = actor.components.Actor.prototypeId
+        end
+        assertEqual(at[entrance.x .. "," .. entrance.y], nil)
+        assertEqual(at[game.bossSpawn.x .. "," .. game.bossSpawn.y], "mad_blue_wolf")
+        for _, spawn in ipairs(game.lastEnemySpawns) do
+            assertEqual(at[spawn.x .. "," .. spawn.y], spawn.type, "spawn record differs from ECS")
         end
     end)
 

@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 教堂入口与森林实体恢复
+
+- 影响的文件: `src/core/forest_passage.lua`, `src/main.lua`, `src/runtime_smoke.lua`, `tests/test_boss_spawn.lua`, `tests/test_run_lifecycle.lua`
+- 入口选址避开已选定的敌人。进教堂前优先预留四邻地板，四邻都被占用时改选最近的空闲地板；整张地图都无处落脚时保留森林，不销毁实体或逐帧重试。
+- 回到森林后更新首领的两个实体引用，以及玩家和恢复实体身上残留效果的来源。
+
 ### 行动提交、韧性与掉落物占格
 
 - 影响的文件: `src/components/stats.lua`, `src/core/rule_engine.lua`, `src/core/occupancy.lua`, `src/core/greatsword.lua`, `src/core/wolf_abilities.lua`, `src/systems/input.lua`, `tests/test_combat.lua`, `tests/test_controls.lua`, `tests/test_greatsword.lua`, `tests/test_wolf_abilities.lua`

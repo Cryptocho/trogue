@@ -19,6 +19,8 @@ local FogOfWar = require("src.systems.fog_of_war")
 local Greatsword = require("src.core.greatsword")
 local WolfAbilities = require("src.core.wolf_abilities")
 local BossPlacement = require("src.core.boss_placement")
+local ForestPassage = require("src.core.forest_passage")
+local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
 local Progression = require("src.core.progression")
 local Recovery = require("src.systems.recovery")
 local CombatFeedback = require("src.systems.combat_feedback")
@@ -44,13 +46,6 @@ local FOREST_ITEM_TYPES = {
     "consumable_energy_potion",
 }
 
-local ADJACENT_FOREST_DIRECTIONS = {
-    {dx = 0, dy = -1},
-    {dx = 1, dy = 0},
-    {dx = 0, dy = 1},
-    {dx = -1, dy = 0},
-}
-
 local function copyTable(value, seen)
     if type(value) ~= "table" then return value end
     seen = seen or {}
@@ -69,21 +64,6 @@ local function copyMapData(mapData)
     local result = {}
     for y, row in ipairs(mapData) do result[y] = row end
     return result
-end
-
-local function findAdjacentForestReturnTile(mapData, entrancePos, blockedPositions)
-    if not mapData or not entrancePos then return nil end
-    for _, direction in ipairs(ADJACENT_FOREST_DIRECTIONS) do
-        local x = entrancePos.x + direction.dx
-        local y = entrancePos.y + direction.dy
-        local row = mapData[y]
-        local key = x .. "," .. y
-        if row and (row:sub(x, x) == "." or row:sub(x, x) == ",") and
-           not (blockedPositions and blockedPositions[key]) then
-            return {x = x, y = y}
-        end
-    end
-    return nil
 end
 
 local function hasCommandLineFlag(flag, args)
@@ -131,7 +111,7 @@ local RUN_STATE_FIELDS = {
     "bossSighted", "currentMapType", "churchEntrancePos", "playerReturnPos",
     "lastMapData", "lastEnemySpawns", "forestState", "initialItemSpawnCount",
     "lastCameraX", "lastCameraY", "lastWorldScale", "lastWorldWidth", "lastWorldHeight", "playerId",
-    "hoveredTile", "hoveredEntity",
+    "hoveredTile", "hoveredEntity", "_blockedChurchEntry",
 }
 
 local game = {
@@ -219,6 +199,7 @@ end
 function game:_clearTransitionTransients()
     self:cancelWorldInput()
     self.inventoryVisible = false
+    self._blockedChurchEntry = false
     self._down_p = false
     self._down_tab = false
     self._down_i = false
@@ -246,6 +227,8 @@ function game:_captureForestState(mapRenderer, fogOfWar, playerId)
         bushVariantMap = copyTable(mapRenderer.bushVariantMap),
         explored = fogOfWar and copyTable(fogOfWar.explored) or nil,
         entities = {},
+        entityIds = {}, -- Parallel array: entities stays a list of plain component tables.
+        bossId = self.bossSpawn and (self.bossSpawn.entity or self.bossSpawn.entityId),
     }
     if not state.mapData then return nil end
 
@@ -258,12 +241,32 @@ function game:_captureForestState(mapRenderer, fogOfWar, playerId)
                 snapshot.PositionTween = nil
                 snapshot.ShouldDespawn = nil
                 state.entities[#state.entities + 1] = snapshot
+                state.entityIds[#state.entities] = result.id
                 self.world:despawn(result.id, "map_switch")
             end
         end
     end
     self.world:processDespawns()
     return state
+end
+
+function game:_restoreForestEntities(state)
+    local restored = {}
+    for index, components in ipairs(state.entities) do
+        restored[state.entityIds[index]] = self.world:spawn(copyTable(components))
+    end
+    if self.bossSpawn then
+        self.bossSpawn.entity = restored[state.bossId]
+        self.bossSpawn.entityId = restored[state.bossId]
+    end
+
+    -- Resolve references only once every source exists, including self-buffs,
+    -- cross-actor buffs and effects still ticking on the persistent player.
+    for _, buffs in pairs(self.world:getComponentStorage("Buffs") or {}) do
+        for _, buff in pairs(buffs.activeBuffs or {}) do
+            if restored[buff.source] then buff.source = restored[buff.source] end
+        end
+    end
 end
 
 function game:failRuntimeSmoke(message)
@@ -478,7 +481,9 @@ function love.update(dt)
                 if game.currentMapType == "forest" then
                     if mapRenderer.entrancePos and pos.x == mapRenderer.entrancePos.x and
                        pos.y == mapRenderer.entrancePos.y then
-                        game:loadChurchMap()
+                        if not game._blockedChurchEntry then game:loadChurchMap() end
+                    else
+                        game._blockedChurchEntry = false
                     end
                 elseif game.currentMapType == "church" then
                     local exitPos = mapRenderer.exitPos
@@ -523,28 +528,28 @@ function game:loadChurchMap()
 
     local mapRenderer = self:getSystem("MapRenderer")
     if not mapRenderer then return end
+    -- The forest is frozen inside the church. Reserve a landing before
+    -- despawning anything, while the live spatial index can check blockers.
+    local safeReturnPos = ForestPassage.findReturnTile(
+        mapRenderer.savedMapData, mapRenderer.entrancePos or self.churchEntrancePos,
+        function(x, y) return tileHasBlocker(self.world, players[1].id, x, y) end)
+    if not safeReturnPos then
+        -- Stay in the intact forest; retry only after stepping off and back on.
+        self._blockedChurchEntry = true
+        return false
+    end
+
     local fogOfWar = self:getSystem("FogOfWar")
     local forestState = self:_captureForestState(mapRenderer, fogOfWar, players[1].id)
     if not forestState then return end
-    local blockedReturnTiles = {}
-    for _, components in ipairs(forestState.entities) do
-        local position = components.Position
-        if position and (components.Actor or components.Solid) then
-            blockedReturnTiles[position.x .. "," .. position.y] = true
-        end
-    end
-    local safeReturnPos = findAdjacentForestReturnTile(
-        forestState.mapData, self.churchEntrancePos, blockedReturnTiles)
-    if not safeReturnPos then
-        for _, components in ipairs(forestState.entities) do
-            self.world:spawn(copyTable(components))
-        end
-        error("Forest church entrance has no safe adjacent return tile")
-    end
 
     self.playerReturnPos = safeReturnPos
     self.forestState = forestState
     self.lastMapData = copyMapData(forestState.mapData)
+    self.visibleBoss = nil
+    if self.bossSpawn then
+        self.bossSpawn.entity, self.bossSpawn.entityId = nil, nil
+    end
 
     local mapData = MapGenerator.generateMap("church", 30, 32)
     local spawnX, spawnY = 15, 28
@@ -585,11 +590,6 @@ function game:returnFromChurch()
     local state = self.forestState
     local mapData = copyMapData(state.mapData)
     local returnPos = copyTable(self.playerReturnPos)
-    local returnRow = mapData[returnPos.y]
-    if not returnRow or (returnRow:sub(returnPos.x, returnPos.x) ~= "." and
-                         returnRow:sub(returnPos.x, returnPos.x) ~= ",") then
-        error("Saved forest return tile is no longer passable")
-    end
 
     mapRenderer:loadMap(mapData)
     mapRenderer.savedMapData = copyMapData(mapData)
@@ -597,9 +597,7 @@ function game:returnFromChurch()
     mapRenderer.grassVariantMap = copyTable(state.grassVariantMap)
     mapRenderer.bushVariantMap = copyTable(state.bushVariantMap)
 
-    for _, components in ipairs(state.entities) do
-        self.world:spawn(copyTable(components))
-    end
+    self:_restoreForestEntities(state)
 
     self.world:setComponent(players[1].id, "Position", returnPos)
     self:_clearTransitionTransients()
@@ -613,6 +611,7 @@ function game:returnFromChurch()
         fogOfWar.explored = copyTable(state.explored or fogOfWar.explored)
         fogOfWar:update(self.world, 0)
     end
+    self:updateVisibleBoss()
 
     self.forestState = nil
     self.playerReturnPos = nil
@@ -941,34 +940,8 @@ function initGameWorld(runId)
         poissonSeed = game.smokeMode and 1337 or nil,
     })
 
-    -- Choose an entrance with a safe adjacent forest tile so a return cannot trap the player.
-    local entranceX, entranceY = nil, nil
-    for y = 20, 40 do
-        for x = 20, 40 do
-            if mapData[y]:sub(x, x) == "." and
-               findAdjacentForestReturnTile(mapData, {x = x, y = y}) then
-                entranceX, entranceY = x, y
-                break
-            end
-        end
-        if entranceX then break end
-    end
-    if not entranceX then
-        for y = 1, #mapData do
-            for x = 1, #mapData[y] do
-                if mapData[y]:sub(x, x) == "." and
-                   findAdjacentForestReturnTile(mapData, {x = x, y = y}) then
-                    entranceX, entranceY = x, y
-                    break
-                end
-            end
-            if entranceX then break end
-        end
-    end
-    if not entranceX then error("Generated forest has no safe church entrance") end
-    game.churchEntrancePos = {x = entranceX, y = entranceY}
-    mapData[entranceY] = mapData[entranceY]:sub(1, entranceX - 1) ..
-        "E" .. mapData[entranceY]:sub(entranceX + 1)
+    game.churchEntrancePos = ForestPassage.placeEntrance(mapData, enemySpawns)
+    if not game.churchEntrancePos then error("Generated forest has no safe church entrance") end
 
     -- Select the actual player tile before choosing the distant boss tile.
     local centerX, centerY = 30, 30

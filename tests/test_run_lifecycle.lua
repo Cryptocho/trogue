@@ -40,6 +40,46 @@ local function makeLifecycle(options)
     return game, lifecycle
 end
 
+-- Run the real update and map-switch callbacks without loading graphics.
+local function makeForest(rows)
+    local env = {}
+    for key, value in pairs(_G) do env[key] = value end
+    env.love = {keyboard = {isDown = function() return false end}}
+    local game = assert(loadfile("src/main.lua", "t", env))()
+    local map = assert(loadfile("src/systems/map_renderer.lua", "t", env))()
+    local fog = assert(loadfile("src/systems/fog_of_war.lua", "t", env))()
+    map.init = nil
+    map:loadMap(rows)
+    map.savedMapData = rows
+    local world = require("src.core.ecs").createWorld()
+    world.eventBus = Events.createEventBus()
+    world:addSystem(map)
+    world:addSystem(fog)
+    fog.viewRange = 2
+    fog:loadMap(map.width, map.height)
+    game.world, game.events = world, world.eventBus
+    game.churchEntrancePos = assert(map.entrancePos)
+    game.playerId = world:spawn({
+        Player = {level = 3}, Position = {x = map.entrancePos.x, y = map.entrancePos.y},
+        Stats = {current = {hp = 42}}, Buffs = {activeBuffs = {}}, PositionTween = {active = true},
+    })
+    fog:update(world, 0)
+    return game, env.love, map, fog
+end
+
+local function leaveChurch(game, callbacks, map)
+    equal(game.currentMapType, "church")
+    game.world:setComponent(game.playerId, "Position", {x = map.exitPos.x, y = map.exitPos.y})
+    callbacks.update(0)
+    equal(game.currentMapType, "forest")
+    equal(game.forestState, nil)
+    local position = game.world:getComponent(game.playerId, "Position")
+    equal(map:isSolid(position.x, position.y), false)
+    callbacks.update(0)
+    equal(game.currentMapType, "forest", "return must not immediately re-enter the church")
+    return position
+end
+
 return function(register)
     register("player death is idempotent and summary survives missing player components", function()
         local game, lifecycle = makeLifecycle()
@@ -141,5 +181,124 @@ return function(register)
         equal(secondGame.gameState, "gameover")
         equal(secondLifecycle:getSummary().bossDefeated, true)
         equal(secondLifecycle:getSummary().enemiesSlain, 1)
+    end)
+
+    register("church return prefers an adjacent grass tile even with loose loot on it", function()
+        local game, callbacks, map = makeForest({".,.", ".E.", "..."})
+        local world = game.world
+        world:spawn({Position = {x = 2, y = 1}, InventoryItem = {itemId = "consumable_bandage", quantity = 2}})
+        callbacks.update(0)
+        equal(#world:query({"InventoryItem"}), 0)
+        local pos = leaveChurch(game, callbacks, map)
+        equal(pos.x, 2)
+        equal(pos.y, 1)
+        equal(#world:getSpatialHash():getAt(pos.x, pos.y), 2, "loot remains under the player")
+        equal(world:query({"InventoryItem"})[1].components.InventoryItem.quantity, 2)
+    end)
+
+    register("blocked church return restores forest actors, fog and all buff source identities", function()
+        local rows = {".......", ".......", "...^,..", "...E...", "...+...", ".......", "......."}
+        local game, callbacks, map, fog = makeForest(rows)
+        local world, player = game.world, game.playerId
+        fog.explored[7][1] = true
+        map.treeVariantMap[3] = {[4] = 7}
+        local boss = world:spawn({
+            Position = {x = 5, y = 4}, Actor = {isBoss = true, prototypeId = "mad_blue_wolf"},
+            Stats = {current = {hp = 73}}, Ability = {cooldowns = {wolf_pounce = 2}},
+            Buffs = {activeBuffs = {}},
+        })
+        local rat = world:spawn({
+            Position = {x = 3, y = 4}, Actor = {prototypeId = "rat"}, AIState = {state = "alert"},
+            Buffs = {activeBuffs = {bleeding = {source = boss, duration = 3, stacks = 2}}},
+        })
+        -- Northwest is occupied, so northeast grass is the first free diagonal.
+        world:spawn({Position = {x = 3, y = 3}, Solid = {}, InventoryItem = {itemId = "blocked"},
+            Buffs = {activeBuffs = {test = {source = rat}}}})
+        world:getComponent(boss, "Buffs").activeBuffs = {
+            self = {source = boss}, other = {source = rat}, attacker = {source = player},
+        }
+        local playerBuffs = world:getComponent(player, "Buffs").activeBuffs
+        playerBuffs.bleeding = {source = boss, duration = 4}
+        playerBuffs.self = {source = player}
+        game.bossSpawn = {entity = boss, entityId = boss, direction = "e", x = 5, y = 4}
+        equal(game:updateVisibleBoss().id, boss)
+
+        for round = 1, 2 do
+            world:setComponent(player, "Position", {x = 4, y = 4})
+            callbacks.update(0)
+            equal(game.currentMapType, "church")
+            equal(game.visibleBoss, nil)
+            equal(#world:query({"Position"}), 1, "forest entities leaked into the church")
+            local state = game.forestState
+            equal(#state.entities, 3)
+            for index, components in ipairs(state.entities) do
+                assert(components.Position and not components.id, "snapshot must remain plain components")
+                if components.Actor and components.Actor.isBoss then equal(state.entityIds[index], boss) end
+            end
+            playerBuffs.bleeding.duration = 4 - round
+            local pos = leaveChurch(game, callbacks, map)
+            equal(pos.x, 5)
+            equal(pos.y, 3)
+            equal(#world:getSpatialHash():getAt(pos.x, pos.y), 1)
+            equal(game:getPlayerId(), player)
+            equal(world:getComponent(player, "Stats").current.hp, 42)
+            equal(world:getComponent(player, "PositionTween").active, false)
+            equal(table.concat(map.savedMapData), table.concat(rows))
+            equal(map.treeVariantMap[3][4], 7)
+            equal(fog.explored[7][1], true)
+            equal(fog:isVisible(5, 3), true)
+            equal(#world:query({"Actor"}), 2)
+            equal(world:getComponent(boss, "Actor"), nil)
+            equal(world:getComponent(rat, "Actor"), nil)
+            boss = assert(game.bossSpawn.entity)
+            rat = world:getSpatialHash():getAt(3, 4)[1]
+            equal(game.bossSpawn.entityId, boss)
+            equal(game.bossSpawn.direction, "e")
+            equal(game.visibleBoss.id, boss)
+            equal(game.visibleBoss.entityId, boss)
+            equal(game.visibleBoss.entity, boss)
+            equal(world:getComponent(boss, "Stats").current.hp, 73)
+            equal(world:getComponent(boss, "Ability").cooldowns.wolf_pounce, 2)
+            equal(world:getComponent(rat, "AIState").state, "alert")
+            local bossBuffs = world:getComponent(boss, "Buffs").activeBuffs
+            equal(bossBuffs.self.source, boss)
+            equal(bossBuffs.other.source, rat)
+            equal(bossBuffs.attacker.source, player)
+            local bleeding = world:getComponent(rat, "Buffs").activeBuffs.bleeding
+            equal(bleeding.source, boss)
+            equal(bleeding.stacks, 2)
+            equal(world:query({"Solid"})[1].components.Buffs.activeBuffs.test.source, rat)
+            equal(playerBuffs.bleeding.source, boss)
+            equal(playerBuffs.bleeding.duration, 4 - round)
+            equal(playerBuffs.self.source, player)
+        end
+    end)
+
+    register("no legal forest return leaves live IDs intact and retries only on re-entry", function()
+        local game, callbacks, map = makeForest({"^^^", "^E.", "^^^"})
+        local world = game.world
+        local rat = world:spawn({Position = {x = 3, y = 2}, Actor = {prototypeId = "rat"}})
+        local nextId, attempts, enter = world.nextEntityId, 0, game.loadChurchMap
+        function game:loadChurchMap()
+            attempts = attempts + 1
+            return enter(self)
+        end
+        for _ = 1, 3 do callbacks.update(0) end
+        equal(attempts, 1)
+        equal(game.currentMapType, "forest")
+        equal(game.forestState, nil)
+        equal(game.playerReturnPos, nil)
+        equal(world.nextEntityId, nextId)
+        equal(world:getComponent(rat, "Actor").prototypeId, "rat")
+        equal(world:getSpatialHash():getAt(3, 2)[1], rat)
+        world:despawn(rat, "test")
+        world:setComponent(game.playerId, "Position", {x = 3, y = 2})
+        callbacks.update(0)
+        world:setComponent(game.playerId, "Position", {x = 2, y = 2})
+        callbacks.update(0)
+        equal(attempts, 2)
+        local pos = leaveChurch(game, callbacks, map)
+        equal(pos.x, 3)
+        equal(pos.y, 2)
     end)
 end

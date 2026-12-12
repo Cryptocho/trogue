@@ -373,6 +373,9 @@ function RuntimeSmoke.afterUpdate(game)
             smoke.bushVariantMap = copy(state.bushVariantMap)
             smoke.actors = stashedEntitySignatures(state.entities, {"Actor", "Position"})
             smoke.items = stashedEntitySignatures(state.entities, {"Position", "InventoryItem"})
+            smoke.bossIdBeforeChurch = state.bossId
+            check(smoke.bossIdBeforeChurch,
+                "forest transition did not preserve its boss entity ID")
             smoke.playerStats = canonical(game.world:getComponent(playerId, "Stats"))
             smoke.actorComponents = copy(state.entities)
             smoke.exploredAtEntry = copy(state.explored)
@@ -405,6 +408,15 @@ function RuntimeSmoke.afterUpdate(game)
                 "forest actor ECS state changed during the church round trip: " ..
                 actorStateDifferences(smoke.actorComponents, game.world) ..
                 "; " .. actorSignatureEvidence)
+            local restoredBossId = game.bossSpawn and game.bossSpawn.entity
+            check(smoke.bossIdBeforeChurch and restoredBossId and
+                restoredBossId ~= smoke.bossIdBeforeChurch and
+                game.bossSpawn.entityId == restoredBossId,
+                "church return did not replace both stored boss references with a new entity ID")
+            local restoredBoss = game.world:getComponent(restoredBossId, "Actor")
+            check(restoredBoss and restoredBoss.isBoss == true and
+                game.world:getComponent(restoredBossId, "Position"),
+                "stored restored boss ID does not resolve to its live boss actor")
             local actualItems = entitySignatures(game.world, {"Position", "InventoryItem"})
             local sameItems, itemSignatureEvidence = signaturesEqual(actualItems, smoke.items)
             check(sameItems, "forest ground item ECS state changed during the church round trip: " ..
