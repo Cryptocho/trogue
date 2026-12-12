@@ -22,7 +22,7 @@ Implement in five cohesive milestones (can be delivered sequentially or in logic
 
 - **M0 — Pre-Flight Defect Fixes:** Resolve 5 verified bugs currently blocking exploration, loot visibility, and safe map transitions.
 - **M1 — Combat Pipeline, Greatsword Kit, Status Effects & Gear Wiring:** Real tactical combat math (hit/dodge/block/crit/defense/armor-pen), bump/click basic attack, 5 Greatsword active skills + 1 passive, 4 core statuses (`bleeding`, `stunned`, `knockback` collision, `confused`), and working armor/consumable effects.
-- **M2 — Combat Feedback, Recovery, Progression & Run Lifecycle:** World-space floating combat text, bottom-left combat log, active buff/debuff HUD, energy regen & out-of-combat rest, XP/leveling with Character/Skill modal (`K`), and Game Over / Boss Victory + Restart (`R`).
+- **M2 — Combat Feedback, Recovery, Progression & Run Lifecycle:** World-anchored, screen-rendered floating combat text, bottom-left combat log, active buff/debuff HUD, energy regen & out-of-combat rest, XP/leveling with Character/Skill modal (`K`), and Game Over / Boss Victory + Restart (`R`).
 - **M3 — Mini-Boss Encounter (The Mad Blue Wolf):** Guaranteed far-clearing forest boss spawn, Boss HUD bar, 3 signature boss abilities (`wolf_claw`, `wolf_pounce`, `wolf_howl`), and multi-range `AISystem` ability selection.
 - **M4 — Pixel Art & UI Asset Upgrade:** Cohesive replacement sprites for player, enemies, boss, ground drops, skill icons, and status icons with strict `pixellab` vs `generate_image` tool separation and safe fallbacks.
 
@@ -40,12 +40,12 @@ All changes **must** follow `AGENTS.md`:
 
 1. **No OOP / Metatables in Gameplay or Components:** Components are pure data tables (`src/components/*.lua`). Definitions use factory functions (`src/data/definitions/*.lua`). Core modules use factory functions. Systems use `function SystemName:method(...)`. Only `World:query()` read-only proxies may use metatables.
 2. **Event-Driven Rule Pipeline:** Combat mutations flow through `RuleEngine` and `EventBus` (`AbilityUse` → `DamageRequest` / `HealRequest` / `BuffApplyRequest` / `KnockbackRequest` → `DamageDealt` / `AttackMissed` / `HealingApplied` / `BuffAdded` / `EntityDied`). Do not scatter damage math into `InputSystem`, `MovementSystem`, or `AISystem`.
-3. **1-Based Tile Coordinates:** Keep `Config.TILE_SIZE = 16`, `Config.SCALE = 2`, and `Coordinates` pure functions consistent.
+3. **1-Based Tile Coordinates:** Keep `Config.TILE_SIZE = 16`, a fixed integer world scale of 5, and `Coordinates` pure functions consistent. The only product canvas is native 2560×1440 fullscreen; HUD and Chinese text use screen-space coordinates and are not magnified with the world.
 4. **LÖVE2D File I/O:** Use `love.filesystem.read(...)` / `love.graphics.newImage(...)` relative to `src/` (never `io.open("src/...")`).
 5. **No Keybinding Collisions:** Existing keys are `w/a/s/d` + arrows + `q/e/z/c` (movement/diagonals), `space` (wait), `1`–`5` (skills), `tab`/`i` (inventory), `p` (pickup), `escape` (cancel/close). Use **`k`** for Character/Skill modal and **`r`** for Run Restart (only when dead or after victory).
-6. **Testing Rule (Headless Unit + LÖVE `--smoke` Under Xvfb):** Verify gameplay logic using headless LuaJIT unit tests (`luajit tests/run_tests.lua`). For full LÖVE2D asset/render/integration verification, support a CLI test flag in `love.load(arg)` (e.g. `--smoke` or `--test=<script>`) that runs scripted frames/input/event assertions and exits deterministically via `love.event.quit(0)` (or `1` on failure), invoked under `Xvfb` with Wayland environment variables cleared:
+6. **Testing Rule (Headless Unit + Guarded Fullscreen Smoke):** Run `luajit tests/run_tests.lua` for the rules. Run real graphical smoke only through the reviewed private Xvfb launcher below; confirm the actual fullscreen flag and native 2560×1440 drawable, then run scripted input, draw and application assertions. Exit via `love.event.quit(0/1)`; no windowed or smaller smoke variants.
    ```bash
-   env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE SDL_VIDEODRIVER=x11 xvfb-run -a love src --smoke
+   tests/run_isolated_smoke.sh --artifacts-dir="$PWD/artifacts/.smoke-2k" --smoke
    ```
 7. **Preserve Existing Working Systems:** Keep AutoTile terrain, Y-sorted tree/bush occlusion transparency, FogOfWar, auto-move with enemy-in-sight stop, and 10×8 grid inventory intact.
 
@@ -191,7 +191,7 @@ Implement these four statuses in `src/data/definitions/buff.lua`, `effect.lua`, 
 
 1. **Floating Combat Text (`src/systems/floating_text.lua` or integrated renderer module):**
    - Event-driven subscriber (`DamageDealt`, `AttackMissed`, `HealingApplied`, `BuffAdded`, `XPGained`, `LevelUp`).
-   - Spawns short world-space rising/fading labels above the target tile (duration `0.9s`, upward drift `18px`, outlined/shadowed for readability):
+   - Anchor brief rising/fading labels to the affected entity, but render at native screen resolution after the world transform. Stagger overlapping feedback and keep it legible against both canopy and grass. Example events and colors:
      - Normal hit: red `-18` (or white for player dealing damage, red for player taking damage)
      - Crit: gold/orange `CRIT -34!`
      - Blocked: steel-blue `BLOCK -9`
@@ -203,7 +203,7 @@ Implement these four statuses in `src/data/definitions/buff.lua`, `effect.lua`, 
    - Compact semi-transparent panel anchored bottom-left (above Turn/Mouse debug lines or replacing/incorporating them neatly), showing the most recent **6–7 lines** with color-coded entries.
    - Logs attacks (with crit/block/miss), status ticks/expirations, kills, XP gained, loot picked up, and boss sightings (`"The Mad Blue Wolf spots you!"`).
 3. **Active Status Bar & Energy Recovery:**
-   - Render active player buffs/debuffs as compact labeled chips/icons above the skill hotbar showing remaining turns (e.g., `[Stance 8]`, `[Bleed 2]`).
+   - Use distinct player status icons and remaining-turn numbers in the action console. Keep additional details accessible without obscuring the combat tiles.
    - On `TurnEnd`: regenerate `+2` Energy for all living actors (capped at `max.energy`).
    - **Out-of-Combat Rest (`Space`):** Pressing `Space` advances 1 turn. If no hostile enemy is within sight (`not inputSystem:hasEnemyInSight()`), restore `+5 HP` and `+5 Energy` (if player is not `bleeding`). If an enemy is in sight, restore `+3 Energy` only.
 4. **XP, Leveling & Character Modal (`K` key):**
@@ -223,7 +223,7 @@ Implement these four statuses in `src/data/definitions/buff.lua`, `effect.lua`, 
    - **Character / Skill Modal (`K` key, closes on `K` or `Escape`):**
      - Pause world input while open (same pattern as `InventoryUI`).
      - Left column: Base stats (`Strength`, `Agility`, `Sensing`, `Spirit`, `Magic`) with `[+]` buttons (or keyboard shortcuts) to spend `attributePoints`, plus live derived stats summary (`HP`, `Energy`, `Damage`, `Defense`, `Hit`, `Dodge`, `Crit`, `Block`).
-     - Right column: Greatsword skill list (`Step Slash`, `Heavy Cleave`, `Greatsword Stance`, `Wolf Leap`, `Brutal Training`) showing unlocked status, description, and `[Unlock (1 SP)]` button. Unlocking an active skill appends it to `Ability.hotbar`; unlocking `Brutal Training` immediately applies its passive buff via `RuleEngine:applyPassiveAbilities(playerId)`.
+     - Right column: show the entire six-entry Greatsword kit including the basic strike, costs, descriptions and unlocks. Unlocking an active skill enables its fixed `Ability.hotbar` slot without moving other keys; unlocking `Brutal Training` immediately applies its conditional passive via `RuleEngine:applyPassiveAbilities(playerId)`.
 5. **Death, Victory & Restart (`R` key):**
    - Track run stats on `game`: `enemiesKilled`, `bossDefeated`, `gameState` (`"playing"` | `"gameover"` | `"victory"`).
    - When player dies (`EntityDied` for player): do **not** crash camera/UI; set `game.gameState = "gameover"`, disable `InputSystem` movement/skills, display centered dark overlay with summary (`Turns Survived`, `Level Reached`, `Enemies Slain`, `Press [R] to Restart`).
@@ -269,48 +269,20 @@ Adapted from `doc/Story/story.md`:
 
 ---
 
-### 4.7 M4 — Pixel Art & UI Asset Upgrade (`pixellab` MCP + `generate_image`)
+### 4.7 M4 — Native 2K Visual Redesign (`pixellab` + `generate_image`)
 
-#### Visual Style & Cohesiveness Baseline
-- **Art direction:** Dark medieval low-fantasy pixel art matching *Stoneshard* and the existing `src/assets/TopDownFantasy-Forest/Tiles/Tileset.png` + `src/assets/church/` palette (muted forest greens, weathered iron, dark leather, muted crimson/cobalt accents, crisp dark outlines or soft pixel shading, zero neon/anime glow).
-- **Rendering:** `love.graphics.setDefaultFilter("nearest", "nearest")`. World grid is `16×16` pixels per tile at `SCALE = 2`.
+#### Fixed Composition
 
-#### Tool Workflow & Division
+- The product and its visual acceptance use exactly **2560×1440 fullscreen**. Author the layout at that size; there are no responsive/small-screen presentation modes. Use 16 px tiles at 5× nearest-neighbor and preserve fog, line-of-sight and tactical controls. Keep floating Chinese labels and all UI typography in native screen space, even when following moving world entities.
+- Use official *Stoneshard* screenshots as references for combat information hierarchy and contextual panels, not as source art. Keep the world and actors as the visual focus. Use a single stable bottom action console with safe margins, a subordinate log, contextual details, and a high-contrast boss-only HP strip with no duplicate world bar.
+- Use a right-docked character/skill panel and inventory pane that preserve the central combat area. The initial 2K skill view shows the five numbered Greatsword skills and Brutal Training without scrolling. Preserve the 10×8 inventory, four equip slots, translucent rarity and separate focus treatment. Frame edges must be fully closed wherever a control uses a border; avoid stretching decoration or letting borders compete with icons and type.
 
-| Tool / Pipeline | Recommended For | Notes |
-|-----------------|-----------------|-------|
-| **`generate_image` (gpt-image) + Python downscaling** | Character/enemy sprites (`player`, `rat`, `goblin`, `orc`, `mad_blue_wolf`) AND all HUD icons / portraits (`64×64` skill icons, `24×24`/`32×32` status icons, boss portrait) | Generate a clean high-res pixel-art-styled sprite on a transparent/solid background, then downscale in Python (e.g., `PIL` `NEAREST` / `BOX` + alpha threshold cleanup) to exact target pixel dimensions (`16×16` / `24×24` / `32×32` / `48×48` / `64×64`). Produces crisp silhouettes and cohesive dark-fantasy style. |
-| **PixelLab MCP (`pixellab`)** | Grid-aligned world props, ground pickups, or alternative character/monster sprites (`drop_*`, `broken_cart`, or any sprite where native PixelLab generation/animation is preferred) | Enforces true pixel grid, consistent high top-down perspective, and clean alpha transparency. |
+#### Art Scope and Workflow
 
-#### Concrete Asset Manifest & Paths
-
-1. **World Sprites via `generate_image` + Python downscaling or PixelLab MCP** (`src/assets/sprites/`):
-   - `src/assets/sprites/player_greatsword.png` — `32×32` (high top-down armored mercenary holding a greatsword, transparent bg).
-   - `src/assets/sprites/rat.png` — `16×16` or `24×24` (high top-down dark forest giant rat, transparent bg).
-   - `src/assets/sprites/goblin.png` — `24×24` or `32×32` (high top-down ragged forest goblin with shortsword, transparent bg).
-   - `src/assets/sprites/orc.png` — `32×32` (high top-down hulking orc raider with battle axe, transparent bg).
-   - `src/assets/sprites/mad_blue_wolf.png` — `48×48` (high top-down large eerie dark-blue/slate rabid wolf with glowing pale eyes, visibly larger than standard enemies, transparent bg).
-   - `src/assets/sprites/drop_weapon.png`, `drop_armor.png`, `drop_potion.png`, `drop_bandage.png` — `16×16` ground pickup sprites (transparent bg).
-   - *(Optional landmark)* `src/assets/sprites/broken_cart.png` — `48×48` or `64×64` wrecked wooden timber cart prop placed near the wolf's clearing.
-
-2. **HUD Icons via `generate_image`** (`src/assets/icons/`):
-   - **Skill icons (`64×64` RGBA PNG, matching existing `src/assets/hit.png`):**
-     - `skill_basic_attack.png` (steel greatsword slash)
-     - `skill_step_slash.png` (wide sweeping greatsword arc)
-     - `skill_heavy_cleave.png` (crushing overhead greatsword cleave with red glint)
-     - `skill_gs_stance.png` (defensive greatsword guard stance emblem)
-     - `skill_wolf_leap.png` (agile backward leap / wolf silhouette)
-     - `skill_brutal_training.png` (crossed greatsword / iron gauntlet passive emblem)
-   - **Status icons (`24×24` or `32×32` RGBA PNG):**
-     - `status_bleed.png`, `status_stun.png`, `status_confused.png`, `status_stance.png`
-   - **Boss emblem/portrait (`64×64` RGBA PNG, optional for boss bar):**
-     - `portrait_mad_blue_wolf.png`
-
-3. **Renderer Support (`src/components/renderable.lua` & `src/systems/render.lua`):**
-   - Extend pure-data `Renderable` with optional `sprite` (string path relative to `src/`, e.g. `"assets/sprites/goblin.png"`), `drawWidth`, `drawHeight` (optional explicit world-pixel draw box; default: keep aspect ratio anchored **bottom-center** on the `16×16` tile, e.g., `24×24` for player/goblin/orc, `16×16` for rat/drops, `32×32` for `mad_blue_wolf`).
-   - Cache loaded images in `RenderSystem.spriteCache[path]` via `pcall(love.graphics.newImage, path)` with `nearest` filter.
-   - If any sprite or icon fails to load, fall back cleanly to the existing `tileset` quad or colored primitive shape — **never crash on a missing image**.
-   - Wire `ItemDefinition.icon` / `dropSprite` so `InventoryUI` can also draw item icons if available, falling back to its existing colored boxes.
+- The visual designer personally uses both PixelLab and `generate_image` to produce actual shipped art. Cropping, alpha cleanup, palette normalization and nearest-neighbor resizing are permitted. Review stochastic candidates at their real displayed sizes, on forest grass and around foliage where applicable. Reject and regenerate any candidate that fails silhouette, camera, color, transparency, frame continuity, or legibility checks.
+- Redo the five world actors (`player_greatsword`, `rat`, `goblin`, `orc`, `mad_blue_wolf`) and the four ground category fallback sprites (`drop_weapon`, `drop_armor`, `drop_potion`, `drop_bandage`). Keep existing world terrain, collision, and fog rules. Use distinct readable pixel silhouettes with transparent edges, bottom-centered on the tile; use the nearest filter and integer enlargement. Optional landmark or portrait art is only needed if used in the chosen composition.
+- Provide distinct transparent icons for all six Greatsword abilities, eleven canonical statuses and sixteen built-in items/equipment. Use them in the actual HUD and inventory; item-specific icons also identify world drops. Keep category art and a safe primitive fallback for missing/corrupt resources. Rebuild active UI surfaces (action slots, borders, inspection, character sheet, inventory/equipment, boss strip and end screens) as one visual system rather than enlarging the old ornamental frames.
+- The implementing designer vets the result in the real guarded 2K game. A separate visual designer who did not make the assets reviews native screenshots and 1:1 crops of exploration, combat, states, character/skills, inventory and terminal screens. Unclear text, half frames, poor actor focus, obscured tactical tiles, mismatched candidate art or non-distinct icons block visual acceptance. A green technical test run is not a visual sign-off.
 
 ---
 
@@ -351,16 +323,16 @@ Create a lightweight headless test runner `tests/run_tests.lua` runnable via:
 ```bash
 luajit tests/run_tests.lua
 ```
-And add a `--smoke` (or `--test`) CLI mode in `src/main.lua` (`love.load(arg)`) that exercises real LÖVE2D initialization (`love.filesystem.read`, `love.graphics.newImage`, `MapRenderer`, `RenderSystem`, `FogOfWar`), runs a few update/draw frames and basic scripted actions (e.g., movement, church map round-trip, skill hotbar), and exits cleanly with `love.event.quit(0)` on pass or `love.event.quit(1)` on error:
+Run the `--smoke` path on the sole native 2K fullscreen mode. It exercises real LÖVE2D resources, fullscreen/display assertions, screen-space UI and capture, church round-trip, actual keyboard/mouse callbacks, aiming, inventory and run reset. Failure exits nonzero:
 ```bash
-env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE SDL_VIDEODRIVER=x11 xvfb-run -a love src --smoke
+tests/run_isolated_smoke.sh --artifacts-dir="$PWD/artifacts/.smoke-2k" --smoke
 ```
 Tests must cover at minimum:
 - `WeaponSystem:getResolvedStats` with and without a `Weapon` component.
 - `RuleEngine` deterministic combat math (mocking `math.random` for hit, miss, block, crit, armor pen, shield absorb, bleed tick, stun skip, knockback wall collision damage).
 - Greatsword skills (`basic_attack`, `gs_step_slash` 3-tile arc + step, `gs_heavy_cleave`, `gs_stance` armor-weight branching & 3rd-hit cleave, `gs_wolf_leap` no opportunity attack, `gs_brutal_training` passive).
 - Equipment equip/unequip stat modifier symmetry (`defense`, `dodge`, reverting to `fists` on unequip) and consumable effects (HP potion, Energy potion, Bandage bleed-cure).
-- XP accumulation, multi-level rollover, attribute allocation stat recalculation, and skill unlock appending to `Ability.hotbar`.
+- XP accumulation, multi-level rollover, attribute allocation stat recalculation, and skill unlock enabling the correct fixed `Ability.hotbar` slot.
 - `MapGenerator` forest boss placement (distance & reachability) and `AISystem` multi-range boss ability selection.
 - Church map snapshot/restore round-trip.
 

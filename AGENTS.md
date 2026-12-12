@@ -80,7 +80,7 @@ RuleEngine 是核心，通过事件驱动处理战斗逻辑：
 ```
 src/
 ├── main.lua              # LÖVE 入口，委托模式
-├── config.lua             # 全局常量 (TILE_SIZE=16, SCALE=2)
+├── config.lua             # 全局常量 (TILE_SIZE=16；固定绘制倍率见 ui/viewport.lua)
 ├── conf.lua               # LÖVE 窗口配置
 ├── core/
 │   ├── ecs.lua           # World 类 (spawn/despawn/query)，SpatialHash 空间查询
@@ -178,11 +178,24 @@ TurnEnd (priority=100)
 love src
 ```
 
-### 运行测试
-如需自行启动 `love src` 进行启动冒烟或端到端测试，必须使用 `Xvfb` 并清理 Wayland 相关环境变量（避免直接弹出到桌面或走 Wayland 后端），并优先通过游戏内置测试参数（如 `--smoke` / `--test`）在 Lua 脚本完成帧更新与断言后调用 `love.event.quit(0/1)` 自动退出：
+### 2K 全屏与运行测试
+
+- 唯一产品画布是原生 **2560×1440 全屏**。HUD 和模态面板按固定 2K 坐标设计；不保留 640 快速窗口、其余分辨率模式或小窗美术验收。地图用整数倍缩放，中文文字按 2K 屏幕坐标绘制，不随世界变换放大。
+- 自动启动游戏只能走 `tests/run_isolated_smoke.sh`：使用干净环境和私有 Xvfb，确认虚拟屏为 2560×1440、认证隔离且 SDL 强制 X11 后才启动 LÖVE。不要在桌面会话直接执行 `love`（也不要直接调用 `love --help` 或 `--version`）。
 ```bash
-env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE SDL_VIDEODRIVER=x11 xvfb-run -a love src --smoke
+tests/run_isolated_smoke.sh --artifacts-dir="$PWD/artifacts/.smoke-2k" --smoke
 ```
+
+### 美术制作与独立评审
+
+- 先由视觉设计师定原生 2K 的信息层级与固定版式，再由其亲自使用 PixelLab、`generate_image` 制作要采用的素材。生成结果随机，逐张检查实际大小、轮廓、透明边缘和画面中的对比度；不符合方向即退回或重新生成。
+- 制作人实机定稿后，由未参与制作的视觉设计师检查原生全屏图和 1:1 局部。粗框抢焦点、槽位边沿不完整、头顶中文模糊、角色或战斗格被 UI 遮住都不能通过。截图与视觉审查不能由功能测试替代。
+
+### Git 与交付
+
+- 按可验证的功能或里程碑积极提交；不能把已完成的工作留在工作区或暂存区后宣告交付。
+- 交付前提交本轮全部必要改动，并运行 `git status --porcelain=v1 --untracked-files=all`，确认输出为空；同时汇报相关提交号及验证结果。
+- 不得靠新增忽略规则、暂存后不提交、隐藏变更或清除来源不明的文件来达成干净状态。发现非本轮且归属不明的变更时，保留并说明，不覆盖或擅自提交。
 
 ### CHANGELOG 格式规范
 在 `## [Unreleased]` 下按功能模块组织变更，每个模块使用 `### 功能描述` 标题。
@@ -265,13 +278,12 @@ local function tileToWorld(tx, ty) return (tx - 1) * TILE_SIZE, (ty - 1) * TILE_
 | 常量 | 值 | 位置 | 说明 |
 |------|-----|------|------|
 | `TILE_SIZE` | 16 | `src/config.lua` | 像素每 tile |
-| `SCALE` | 2 | `src/config.lua` | 窗口缩放因子 |
+| 世界整数缩放 | 5 | `src/ui/viewport.lua` | 每个 16 px 瓦片绘制为 80 px |
 | `TILES_PER_ROW` | 8 | `src/config.lua` | 瓦片图布局 (每行 8 个 tile) |
 | `MOVE_DURATION` | 0.12 | `src/config.lua` | 移动动画时长 (秒) |
-| `window.width` | 640 | `src/conf.lua` | 窗口宽度 |
-| `window.height` | 480 | `src/conf.lua` | 窗口高度 |
-| `window.resizable` | true | `src/conf.lua` | 可调整大小 |
-| `window.minwidth/minheight` | 320/240 | `src/conf.lua` | 最小窗口尺寸 |
+| `window.width` | 2560 | `src/conf.lua` | 唯一产品宽度 |
+| `window.height` | 1440 | `src/conf.lua` | 唯一产品高度 |
+| `window.fullscreen` | true | `src/conf.lua` | 原生 2K 全屏 |
 | `modules.audio` | false | `src/conf.lua` | 禁用音频 |
 
 ---
