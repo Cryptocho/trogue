@@ -7,6 +7,7 @@ local EffectDef = require("src.data.definitions.effect")
 local BuffDef = require("src.data.definitions.buff")
 local WeaponDef = require("src.data.definitions.weapon")
 local Coordinates = require("src.core.coordinates")
+local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
 
 local DEBUG = false
 local function debugPrint(...)
@@ -36,6 +37,9 @@ local function createRuleEngine(world, eventBus)
 
     instance.canUse = function(self, entityId, abilityId)
         return _ruleEngineCanUse(self, entityId, abilityId)
+    end
+    instance.canUseConsumable = function(self, entityId, effectId, baseValue)
+        return _ruleEngineCanUseConsumable(self, entityId, effectId, baseValue)
     end
     instance.tryUseAbility = function(self, entityId, abilityId, targetX, targetY, actionToken)
         return _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, actionToken)
@@ -214,7 +218,7 @@ end
 function _ruleEngineCanUse(self, entityId, abilityId)
     local ability = self.abilities[abilityId]
     if not ability then
-        return false, "Ability not found: " .. abilityId
+        return false, "Ability not found: " .. tostring(abilityId)
     end
 
     if ability.mode == AbilityDef.Mode.PASSIVE then
@@ -260,7 +264,8 @@ local function _ruleEngineActionIsConfused(actionType)
 end
 
 local function _ruleEngineCanMoveTo(self, entityId, x, y, context)
-    if context and context.canMoveTo then return context.canMoveTo(x, y) == true end
+    -- A movement-system veto is additional to the landing and corner rules.
+    if context and context.canMoveTo and not context.canMoveTo(x, y) then return false end
     if x < 1 or y < 1 then return false end
     local mapRenderer = self.world:getSystem("MapRenderer")
     if mapRenderer then
@@ -269,18 +274,12 @@ local function _ruleEngineCanMoveTo(self, entityId, x, y, context)
         end
         if mapRenderer:isSolid(x, y) then return false end
     end
-    local spatialHash = self.world:getSpatialHash()
-    for _, otherId in ipairs(spatialHash:getAt(x, y) or {}) do
-        if otherId ~= entityId then return false end
-    end
+    if tileHasBlocker(self.world, entityId, x, y) then return false end
     local position = self.world.components.Position and self.world.components.Position[entityId]
     if position and x ~= position.x and y ~= position.y then
         local function isBlocked(px, py)
             if mapRenderer and mapRenderer:isSolid(px, py) then return true end
-            for _, otherId in ipairs(spatialHash:getAt(px, py) or {}) do
-                if otherId ~= entityId then return true end
-            end
-            return false
+            return tileHasBlocker(self.world, entityId, px, py)
         end
         if isBlocked(x, position.y) and isBlocked(position.x, y) then return false end
     end
@@ -352,6 +351,7 @@ function _ruleEngineCheckActionControl(self, entityId, actionType, context)
         local eventData = {
             entity = entityId,
             actionType = actionType,
+            abilityId = context.abilityId,
             allowed = result.allowed,
             outcome = result.outcome,
             reason = result.reason,
@@ -419,41 +419,27 @@ local function _ruleEngineNormalizeAbilityTargets(self, entries)
         end
     end
     local normalized = {}
-    for entityId in pairs(found) do normalized[#normalized + 1] = entityId end
+    for entityId in pairs(found) do
+        local stats = _ruleEngineGetStatsComponent(self, entityId)
+        if not self.world:hasComponent(entityId, "ShouldDespawn")
+            and stats.current and (stats.current.hp or 0) > 0 then
+            normalized[#normalized + 1] = entityId
+        end
+    end
     table.sort(normalized)
     return normalized
 end
 
 function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, actionToken)
-    local ability = self.abilities[abilityId]
-    local actionType = ability and _ruleEngineAbilityActionType(self, ability) or "ability"
-    local isPlayer = self.world.components.Player and self.world.components.Player[entityId] ~= nil
-    local allowed, controlReason, control = _ruleEngineCheckActionControl(self, entityId, actionType, {
-        actionToken = actionToken,
-        isPlayerTurn = isPlayer,
-    })
-    if not allowed then
-        if control and control.outcome == "stumble" and control.stumbleX and control.stumbleY then
-            _ruleEngineRelocateEntity(self, entityId, control.stumbleX, control.stumbleY, {
-                skipOpportunityAttack = true,
-            })
-        end
-        _ruleEngineEmitAbilityFailed(self, entityId, abilityId, controlReason, {
-            consumesTurn = control and control.consumesTurn or false,
-            outcome = control and control.outcome,
-            control = control and control.control,
-        })
-        if actionToken then self._actionControlTokens[actionToken] = nil end
-        return false, controlReason, control
-    end
-
-    local canUse, reason = _ruleEngineCanUse(self, entityId, abilityId)
+    local canUse, reason = self:canUse(entityId, abilityId)
     if not canUse then
         _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason, {consumesTurn = false})
         if actionToken then self._actionControlTokens[actionToken] = nil end
         return false, reason
     end
 
+    local ability = self.abilities[abilityId]
+    local actionType = _ruleEngineAbilityActionType(self, ability)
     local hooks = self.abilityHooks[abilityId] or {}
     local position = self.world.components.Position and self.world.components.Position[entityId]
     if not position then
@@ -463,12 +449,9 @@ function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, a
         return false, reason
     end
 
-    local castId = self._nextCastId
-    self._nextCastId = castId + 1
     local mapRenderer = self.world:getSystem("MapRenderer")
     local context = {
         engine = self,
-        castId = castId,
         abilityId = abilityId,
         ability = ability,
         source = entityId,
@@ -519,6 +502,32 @@ function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, a
         return false, reason
     end
 
+    -- Only a legal cast is an action. Resolve control once, before any costs,
+    -- cooldowns, preparation (which can relocate the caster), or effects.
+    local isPlayer = self.world.components.Player and self.world.components.Player[entityId] ~= nil
+    local allowed, controlReason, control = self:checkActionControl(entityId, actionType, {
+        abilityId = abilityId,
+        actionToken = actionToken,
+        isPlayerTurn = isPlayer,
+    })
+    if not allowed then
+        if control and control.outcome == "stumble" and control.stumbleX and control.stumbleY then
+            _ruleEngineRelocateEntity(self, entityId, control.stumbleX, control.stumbleY, {
+                skipOpportunityAttack = true,
+            })
+        end
+        _ruleEngineEmitAbilityFailed(self, entityId, abilityId, controlReason, {
+            consumesTurn = control and control.consumesTurn or false,
+            outcome = control and control.outcome,
+            control = control and control.control,
+        })
+        if actionToken then self._actionControlTokens[actionToken] = nil end
+        return false, controlReason, control
+    end
+
+    local castId = self._nextCastId
+    self._nextCastId = castId + 1
+    context.castId = castId
     local stats = _ruleEngineGetStatsComponent(self, entityId)
     for resource, cost in pairs(ability.cost or {}) do
         if stats then stats.current[resource] = stats.current[resource] - cost end
@@ -1122,7 +1131,7 @@ function _ruleEngineRecalculateStats(self, entityId, progressionDelta)
     local sensing = math.max(0, stats.base.sensing or 0)
     local spirit = math.max(0, stats.base.spirit or 0)
     local magic = math.max(0, stats.base.magic or 0)
-    local tenacity = math.max(0, stats.base.tenacity or 0)
+    stats.computed.tenacity = stats.base.tenacity or 0
     stats.computed.weaponDamagePercent = (stats.computed.weaponDamagePercent or 0) + strength * 0.01
     stats.computed.blockChance = (stats.computed.blockChance or 0) + strength * 1.5
     stats.computed.blockPower = (stats.computed.blockPower or 0) + strength
@@ -1134,7 +1143,6 @@ function _ruleEngineRecalculateStats(self, entityId, progressionDelta)
     stats.computed.fieldOfView = math.min(20, (stats.computed.fieldOfView or 0) + math.floor(sensing * 0.1))
     stats.computed.naturalResistance = (stats.computed.naturalResistance or 0) + spirit * 0.01
     stats.computed.magicPower = (stats.computed.magicPower or 0) + magic * 0.01
-    stats.computed.controlResistance = (stats.computed.controlResistance or 0) + tenacity * 0.01
 
     local maxHp = stats._baseMaxHp + ((stats.base.spirit or 0) - (stats._baseAttributes.spirit or 0)) * 2
         + stats._progressionDeltas.maxHp
@@ -1152,6 +1160,8 @@ function _ruleEngineRecalculateStats(self, entityId, progressionDelta)
             end
         end
     end
+    stats.computed.tenacity = math.max(0, stats.computed.tenacity)
+    stats.computed.controlResistance = (stats.computed.controlResistance or 0) + stats.computed.tenacity * 0.01
     stats.max.hp = math.max(1, maxHp)
     stats.max.energy = math.max(0, maxEnergy)
     stats.current.hp = math.min(stats.current.hp or 0, stats.max.hp)
@@ -1295,6 +1305,28 @@ function _ruleEngineProcessBuffApply(self, data)
     end
 end
 
+-- Inventory can check for an actual benefit before committing a controlled action.
+function _ruleEngineCanUseConsumable(self, entityId, effectId, baseValue)
+    local effect = self.effects[effectId]
+    if not effect then return false, "unknown_effect" end
+    local resource
+    if effect.type == EffectDef.Type.HEAL then
+        resource = "hp"
+    elseif effect.type == EffectDef.Type.RESTORE_ENERGY then
+        resource = "energy"
+    else
+        return false, "unsupported_consumable_effect"
+    end
+    for _, buffId in ipairs(effect.cures or {}) do
+        if _ruleEngineHasBuff(self, entityId, buffId) then return true end
+    end
+    local stats = _ruleEngineGetStatsComponent(self, entityId)
+    if not stats then return false, "no_target_stats" end
+    if stats.current[resource] >= (stats.max[resource] or 0) then return false, "at_max" end
+    if (baseValue or effect.value or 0) <= 0 then return false, "no_effect" end
+    return true
+end
+
 function _ruleEngineProcessConsumable(self, data)
     data.result = data.result or {}
     local effect = self.effects[data.effectId]
@@ -1379,16 +1411,7 @@ function _ruleEngineRelocateEntity(self, entityId, x, y, options)
         if mapRenderer.height and y > mapRenderer.height then return false, "Target out of bounds" end
         if mapRenderer:isSolid(x, y) then return false, "Target is blocked" end
     end
-    for _, otherId in ipairs(self.world:getSpatialHash():getAt(x, y) or {}) do
-        if otherId ~= entityId then
-            -- A loose pickup shares its tile with the landing actor.
-            local looseDrop = self.world:hasComponent(otherId, "InventoryItem")
-                and not self.world:hasComponent(otherId, "Solid")
-                and not self.world:hasComponent(otherId, "Actor")
-                and not self.world:hasComponent(otherId, "Player")
-            if not looseDrop then return false, "Target is occupied" end
-        end
-    end
+    if tileHasBlocker(self.world, entityId, x, y) then return false, "Target is occupied" end
     local oldX, oldY = position.x, position.y
     self.world:setComponent(entityId, "Position", {x = x, y = y})
     local tweenSystem = _ruleEngineGetTweenSystem(self)
@@ -1441,11 +1464,7 @@ function _ruleEngineProcessKnockback(self, data)
             collision = {x = nextX, y = nextY, kind = "wall"}
             break
         end
-        local occupied = false
-        for _, otherId in ipairs(self.world:getSpatialHash():getAt(nextX, nextY) or {}) do
-            if otherId ~= targetId then occupied = true break end
-        end
-        if occupied then
+        if tileHasBlocker(self.world, targetId, nextX, nextY) then
             collision = {x = nextX, y = nextY, kind = "entity"}
             break
         end

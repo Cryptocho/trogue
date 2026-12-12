@@ -5,6 +5,7 @@ local AbilityDef = require("src.data.definitions.ability")
 local ItemDef = require("src.data.definitions.item")
 local WeaponDef = require("src.data.definitions.weapon")
 local Coordinates = require("src.core.coordinates")
+local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
 
 local Greatsword = {}
 
@@ -85,19 +86,6 @@ local function hostileTargetsAt(world, source, x, y)
         end
     end
     return sortEntityIds(targets)
-end
-
-local function tileHasBlocker(world, source, x, y)
-    for _, entityId in ipairs(entitiesAt(world, x, y)) do
-        if entityId ~= source and (
-            component(world, entityId, "Actor") ~= nil
-            or component(world, entityId, "Player") ~= nil
-            or component(world, entityId, "Solid") ~= nil
-        ) then
-            return true
-        end
-    end
-    return false
 end
 
 local function tileIsOpen(world, renderer, source, x, y)

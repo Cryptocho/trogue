@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 行动提交、韧性与掉落物占格
+
+- 影响的文件: `src/components/stats.lua`, `src/core/rule_engine.lua`, `src/core/occupancy.lua`, `src/core/greatsword.lua`, `src/core/wolf_abilities.lua`, `src/systems/input.lua`, `tests/test_combat.lua`, `tests/test_controls.lua`, `tests/test_greatsword.lua`, `tests/test_wolf_abilities.lua`
+- 大剑架势和残酷训练各自提供 5 点韧性，同时生效时控制抗性提高 10 个百分点。反复重算或卸下装备不改变基础韧性。
+- 施放时先检查技能可用性与目标，再检定控制。预览、取消和无效请求不消耗回合；按键和轮询拾取共用眩晕检查。
+- 击退、困惑踉跄、蓝狼扑击和大剑位移允许经过或落在普通掉落物上，有阻挡标记的物品及角色仍会阻挡。
+
 ### 原生 2K 全屏与战术界面重制
 
 - 影响的文件: `src/conf.lua`, `src/config.lua`, `src/core/coordinates.lua`, `src/main.lua`, `src/systems/input.lua`, `src/systems/map_renderer.lua`, `src/ui/viewport.lua`, `tests/test_controls.lua`, `AGENTS.md`, `SPEC.md`, `CHANGELOG.md`

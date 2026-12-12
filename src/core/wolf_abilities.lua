@@ -4,6 +4,7 @@
 local AbilityDef = require("src.data.definitions.ability")
 local EffectDef = require("src.data.definitions.effect")
 local Coordinates = require("src.core.coordinates")
+local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
 
 local WolfAbilities = {}
 
@@ -237,15 +238,6 @@ local function resolveTarget(engine, ctx)
     local targets = sortedHostiles(engine.world, source, tx, ty)
     if #targets == 0 then return nil, "No hostile target there" end
     return targets
-end
-
-local function tileHasBlocker(world, sourceId, x, y)
-    -- RuleEngine relocation rejects any occupied tile. Match that contract here
-    -- so AI preflight never selects a landing prepare() cannot enter.
-    for _, entityId in ipairs(entitiesAt(world, x, y)) do
-        if entityId ~= sourceId then return true end
-    end
-    return false
 end
 
 local function tileIsOpen(world, renderer, sourceId, x, y)

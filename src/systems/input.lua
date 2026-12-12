@@ -39,8 +39,6 @@ local InputSystem = {
     keyBufferTimer = 0,
     aimMode = false,
     pendingAbilityId = nil,
-    pendingActionToken = nil,
-    _actionTokenCounter = 0,
     _playerTurnEndRequested = false,
     showInventoryUI = false,
 
@@ -59,9 +57,7 @@ function InputSystem:init(world, config)
     self.ruleEngine = nil
     self.recovery = nil
     self.pendingAbilityId = nil
-    self.pendingActionToken = nil
     self.aimMode = false
-    self._actionTokenCounter = 0
     self._playerTurnEndRequested = false
     self.renderedCamera = nil
 
@@ -70,6 +66,14 @@ function InputSystem:init(world, config)
 
     -- Successful abilities and control-blocked actions each consume one player turn.
     if self.events then
+        -- Aiming and failed validation are not turns. A bump attack has
+        -- already started a turn and locked input in MoveAttempt.
+        self.events:on("ActionControlResolved", function(data)
+            if data.isPlayerTurn and data.abilityId and self.turnSystem and self.turnSystem:isInputAllowed() then
+                self.turnSystem:startTurn()
+            end
+        end)
+
         self.events:on("AbilityUsed", function(data)
             if data and data.entity and self.world:hasComponent(data.entity, "Player") then
                 self:_requestPlayerTurnEnd()
@@ -182,109 +186,6 @@ function InputSystem:getHotbarAbility(slot)
     return abilityId
 end
 
-function InputSystem:_newActionToken()
-    self._actionTokenCounter = self._actionTokenCounter + 1
-    return "player-action-" .. tostring(self._actionTokenCounter)
-end
-
-function InputSystem:_abilityActionType(abilityId)
-    local abilityDef = self.ruleEngine and self.ruleEngine:getAbilityDef(abilityId)
-    if abilityDef and abilityDef.actionType then
-        return abilityDef.actionType
-    end
-    if abilityId == "basic_attack" or abilityId == "gs_step_slash" or abilityId == "gs_heavy_cleave" then
-        return "melee"
-    end
-    return "ability"
-end
-
-function InputSystem:_performControlStumble(playerId, result)
-    if not result or not result.stumbleX or not result.stumbleY then
-        if result and result.consumesTurn then
-            self:_requestPlayerTurnEnd()
-        end
-        return
-    end
-    local pos = self.world:getComponent(playerId, "Position")
-    if not pos then
-        if result.consumesTurn then self:_requestPlayerTurnEnd() end
-        return
-    end
-    if self.turnSystem then self.turnSystem:startTurn() end
-    if self.events then
-        self.events:emit("MoveAttempt", {
-            entity = playerId,
-            dx = result.stumbleX - pos.x,
-            dy = result.stumbleY - pos.y,
-            isPlayer = true,
-            controlResolved = true,
-            controlResult = result,
-        })
-    elseif result.consumesTurn then
-        self:_requestPlayerTurnEnd()
-    end
-end
-
-function InputSystem:_clearActionToken(token)
-    if token and self.ruleEngine and self.ruleEngine.clearActionControl then
-        self.ruleEngine:clearActionControl(token)
-    end
-end
-function InputSystem:_canMoveTo(entityId, x, y)
-    local mapRenderer = self:_getMapRenderer()
-    if mapRenderer and not Coordinates.isInBounds(x, y, mapRenderer.width, mapRenderer.height) then
-        return false
-    end
-    if mapRenderer and mapRenderer:isSolid(x, y) then
-        return false
-    end
-    local movementSystem = self.world:getSystem("MovementSystem")
-    if movementSystem and movementSystem:checkCollision(entityId, x, y) then
-        return false
-    end
-    local occupant = self:getEntityAt(x, y, entityId)
-    return not occupant
-end
-
-
-function InputSystem:_resolveAbilityControl(playerId, abilityId)
-    if not self.ruleEngine or not self.ruleEngine.checkActionControl then
-        return true, nil
-    end
-    local token = self:_newActionToken()
-    local allowed, _, result = self.ruleEngine:checkActionControl(
-        playerId,
-        self:_abilityActionType(abilityId),
-        {
-            actionToken = token,
-            isPlayerTurn = true,
-            canMoveTo = function(x, y) return self:_canMoveTo(playerId, x, y) end,
-        }
-    )
-    if result and result.outcome == "stumble" then
-        self:_performControlStumble(playerId, result)
-        self:_clearActionToken(token)
-        return false, nil
-    end
-    if result and result.outcome == "whiff" then
-        if result.consumesTurn then
-            if self.turnSystem then self.turnSystem:startTurn() end
-            self:_requestPlayerTurnEnd()
-        end
-        self:_clearActionToken(token)
-        return false, nil
-    end
-    if not allowed then
-        if result and result.consumesTurn then
-            if self.turnSystem then self.turnSystem:startTurn() end
-            self:_requestPlayerTurnEnd()
-        end
-        self:_clearActionToken(token)
-        return false, nil
-    end
-    return true, token
-end
-
 -- Main entry point: called from main.lua love.keypressed
 -- @param key string
 -- @param scancode string
@@ -307,21 +208,7 @@ function InputSystem:handleKey(key, scancode, isrepeat)
     end
 
     if key == "p" then
-        local players = self.world:query({"Player"})
-        local playerId = #players > 0 and players[1].id or nil
-        if self.ruleEngine and playerId and self.ruleEngine.checkActionControl then
-            local allowed, _, result = self.ruleEngine:checkActionControl(
-                playerId, "wait", {isPlayerTurn = true}
-            )
-            if not allowed then
-                if result and result.consumesTurn then
-                    if self.turnSystem then self.turnSystem:startTurn() end
-                    self:_requestPlayerTurnEnd()
-                end
-                return
-            end
-        end
-        self:handlePickup()
+        if not isrepeat then self:handlePickup() end
         return
     end
 
@@ -457,13 +344,9 @@ function InputSystem:handleAbility(abilityId)
         return
     end
 
-    local allowed, actionToken = self:_resolveAbilityControl(playerId, abilityId)
-    if not allowed then return end
-
     if self.ruleEngine then
         local canUse, reason = self.ruleEngine:canUse(playerId, abilityId)
         if not canUse then
-            self:_clearActionToken(actionToken)
             print("无法使用技能: " .. tostring(reason))
             return
         end
@@ -471,19 +354,16 @@ function InputSystem:handleAbility(abilityId)
 
     local abilityDef = self.ruleEngine and self.ruleEngine:getAbilityDef(abilityId)
     if abilityDef and abilityDef.targetType == "self" then
-        self:_emitAbilityUse(playerId, abilityId, playerPos.x, playerPos.y, actionToken)
+        self:_emitAbilityUse(playerId, abilityId, playerPos.x, playerPos.y)
         return
     end
 
     self.aimMode = true
     self.pendingAbilityId = abilityId
-    self.pendingActionToken = actionToken
 end
 
--- Handle wait (skip turn)
-function InputSystem:handleWait()
-    local players = self.world:query({"Player"})
-    local playerId = #players > 0 and players[1].id or nil
+-- Waiting and picking up share the non-movement control check.
+function InputSystem:_checkWaitControl(playerId)
     if self.ruleEngine and playerId and self.ruleEngine.checkActionControl then
         local allowed, _, result = self.ruleEngine:checkActionControl(
             playerId, "wait", {isPlayerTurn = true}
@@ -493,9 +373,17 @@ function InputSystem:handleWait()
                 if self.turnSystem then self.turnSystem:startTurn() end
                 self:_requestPlayerTurnEnd()
             end
-            return
+            return false
         end
     end
+    return true
+end
+
+-- Handle wait (skip turn)
+function InputSystem:handleWait()
+    local players = self.world:query({"Player"})
+    local playerId = #players > 0 and players[1].id or nil
+    if not self:_checkWaitControl(playerId) then return end
     if self.recovery and playerId then
         self.recovery:tryRest(playerId, self:hasEnemyInSight())
     end
@@ -506,15 +394,14 @@ function InputSystem:handleWait()
         self:_requestPlayerTurnEnd()
     end
 end
-function InputSystem:_emitAbilityUse(playerId, abilityId, targetX, targetY, actionToken)
-    if self.turnSystem then self.turnSystem:startTurn() end
+
+function InputSystem:_emitAbilityUse(playerId, abilityId, targetX, targetY)
     if self.events then
         self.events:emit("AbilityUse", {
             entity = playerId,
             abilityId = abilityId,
             targetX = targetX,
             targetY = targetY,
-            actionToken = actionToken,
         })
     end
 end
@@ -742,7 +629,7 @@ function InputSystem:handleAimClick(x, y)
     local engine = self.ruleEngine
     local abilityId = self.pendingAbilityId
     local ability = engine and engine:getAbilityDef(abilityId)
-    if not ability or ability.targetType == "self" then
+    if not ability or ability.targetType == "self" or not engine:canUse(playerId, abilityId) then
         self:cancelAim()
         return
     end
@@ -786,20 +673,13 @@ function InputSystem:handleAimClick(x, y)
         end
     end
 
-    local actionToken = self.pendingActionToken
-    self:cancelAim(true)
-    self:_emitAbilityUse(playerId, abilityId, tileX, tileY, actionToken)
+    self:cancelAim()
+    self:_emitAbilityUse(playerId, abilityId, tileX, tileY)
 end
 
--- Cancel aim mode and release any action-control reservation.
-function InputSystem:cancelAim(preserveActionToken)
-    if self.pendingActionToken and not preserveActionToken
-        and self.ruleEngine and self.ruleEngine.clearActionControl then
-        self.ruleEngine:clearActionControl(self.pendingActionToken)
-    end
+function InputSystem:cancelAim()
     self.aimMode = false
     self.pendingAbilityId = nil
-    self.pendingActionToken = nil
 end
 
 -- Check if currently in aim mode
@@ -884,6 +764,10 @@ function InputSystem:_getMapRenderer()
 end
 
 function InputSystem:handlePickup()
+    -- Both keypress and polling arrive here; neither may act during an enemy turn.
+    if not self.enabled or self.showInventoryUI or self._playerTurnEndRequested then return end
+    if self.turnSystem and not self.turnSystem:isInputAllowed() then return end
+
     local players = self.world:query({"Player", "Position"})
     if #players == 0 then return end
 
@@ -901,6 +785,9 @@ function InputSystem:handlePickup()
     end
 
     if hasItem and self.events then
+        self:flushKeyBuffer()
+        if self.autoMoveActive then self:stopAutoMove() end
+        if not self:_checkWaitControl(playerId) then return end
         self.events:emit("PickupRequest", {
             entity = playerId,
             targetX = playerPos.x,

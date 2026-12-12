@@ -313,6 +313,55 @@ return function(register)
         assertEqual(world:getComponent(player, "Buffs").activeBuffs.stunned, nil)
     end)
 
+    register("direct casts validate usability, hooks and live targets before resolving control", function()
+        local world, events, _, addActor, installEngine = makeFixture()
+        local ability = {abilities = {test_attack = true, heal = true}, cooldowns = {}}
+        local actor = addActor({player = true, ability = ability})
+        local enemy = addActor({x = 3, y = 2})
+        local engine = installEngine()
+        addTestAttack(engine)
+        engine.abilities.test_attack.cost = {energy = 5}
+        local stats = world:getComponent(actor, "Stats")
+        local active = world:getComponent(actor, "Buffs").activeBuffs
+        active.confused = {duration = 3}
+        local resolved = track(events, "ActionControlResolved")
+        local failures = track(events, "AbilityUseFailed")
+        local relocated = track(events, "EntityRelocated")
+        local function reject(id, x, y)
+            local used, reason = engine:tryUseAbility(actor, id, x, y)
+            assertFalse(used)
+            assertTrue(reason)
+            assertFalse(failures[#failures].consumesTurn)
+        end
+        local draws = withRandom({0}, function()
+            reject("missing", 3, 2)
+            reject("punch", 3, 2) -- not learned
+            ability.cooldowns.test_attack = 2
+            reject("test_attack", 3, 2)
+            ability.cooldowns.test_attack = 0
+            stats.current.energy = 4
+            reject("test_attack", 3, 2)
+            stats.current.energy = 50
+            reject("test_attack", 2, 3) -- empty tile
+            reject("test_attack", nil, nil)
+            reject("heal", 3, 2) -- wrong self target
+            engine:registerAbilityHooks("heal", {validate = function() return false, "invalid" end})
+            reject("heal", 2, 2)
+            engine:registerAbilityHooks("test_attack", {resolveTargets = function() return {} end})
+            reject("test_attack", 3, 2)
+            engine:registerAbilityHooks("test_attack", {})
+            world:despawn(enemy)
+            reject("test_attack", 3, 2) -- pending removal, still in spatial hash
+        end)
+        assertEqual(draws, 0)
+        assertEqual(#resolved, 0)
+        assertEqual(#relocated, 0)
+        assertEqual(stats.current.energy, 50)
+        assertEqual(ability.cooldowns.test_attack, 0)
+        assertEqual(ability.cooldowns.heal, nil)
+        assertEqual(engine._nextCastId, 1)
+    end)
+
     register("Confusion resolves one stumble or a boxed-in whiff", function()
         local _, events, _, addActor, installEngine = makeFixture()
         local actor = addActor({x = 2, y = 2, strength = 0})
@@ -345,6 +394,86 @@ return function(register)
         assertTrue(boxed.consumesTurn)
     end)
 
+    register("a confused cast can stumble diagonally onto loot but not through two real blockers", function()
+        for _, blocked in ipairs({false, true}) do
+            local world, events, map, addActor, installEngine = makeFixture()
+            local actor = addActor({ability = {abilities = {test_attack = true}, cooldowns = {}}})
+            addActor({x = 3, y = 2})
+            local landing = world:spawn({Position = {x = 1, y = 1}, InventoryItem = {itemId = "bandage"}})
+            world:spawn({Position = {x = 1, y = 2}, InventoryItem = {}, Solid = blocked and {} or nil})
+            for _, key in ipairs({"2,1", "3,1", "1,3", "2,3", "3,3"}) do map.solids[key] = true end
+            local engine = installEngine()
+            addTestAttack(engine)
+            world:getComponent(actor, "Buffs").activeBuffs.confused = {duration = 3}
+            local relocated = track(events, "EntityRelocated")
+            local damage = track(events, "DamageRequest")
+            local draws = withRandom({0, 0}, function()
+                local ok, _, result = engine:tryUseAbility(actor, "test_attack", 3, 2)
+                assertFalse(ok)
+                assertEqual(result.outcome, blocked and "whiff" or "stumble")
+                assertTrue(result.consumesTurn)
+            end)
+            assertEqual(draws, blocked and 1 or 2)
+            assertEqual(#damage, 0)
+            assertEqual(#relocated, blocked and 0 or 1)
+            local pos = world:getComponent(actor, "Position")
+            assertEqual(pos.x, blocked and 2 or 1)
+            assertEqual(pos.y, blocked and 2 or 1)
+            assertEqual(world:getComponent(landing, "InventoryItem").itemId, "bandage")
+            assertEqual(#world:getSpatialHash():getAt(1, 1), blocked and 1 or 2)
+        end
+    end)
+
+    register("knockback crosses and lands on loose loot without collision damage or stun", function()
+        local world, events, _, addActor, installEngine = makeFixture()
+        local source, target = addActor(), addActor({x = 3, y = 2})
+        local drops = {}
+        for x = 4, 5 do
+            drops[x] = world:spawn({Position = {x = x, y = 2}, InventoryItem = {itemId = "bandage"}})
+        end
+        installEngine()
+        local collisions = track(events, "KnockbackCollision")
+        local damage = track(events, "DamageRequest")
+        local moved = track(events, "KnockbackApplied")
+        local result = {}
+        local draws = withRandom({0}, function()
+            events:emit("KnockbackRequest", {source = source, target = target, distance = 2, result = result})
+        end)
+        assertTrue(result.success)
+        assertEqual(draws, 1, "no collision stun roll")
+        assertEqual(#collisions, 0)
+        assertEqual(#damage, 0)
+        assertEqual(#moved, 1)
+        assertEqual(world:getComponent(target, "Position").x, 5)
+        assertEqual(world:getComponent(target, "Stats").current.hp, 100)
+        assertEqual(world:getComponent(target, "Buffs").activeBuffs.stunned, nil)
+        world:processDespawns()
+        for x, id in pairs(drops) do
+            assertEqual(world:getComponent(id, "InventoryItem").itemId, "bandage")
+            assertEqual(world:getComponent(id, "Position").x, x)
+        end
+    end)
+
+    register("solid, actor and player items and other non-loot occupants still cause knockback collision", function()
+        for _, kind in ipairs({"Solid", "Actor", "Player", "bare"}) do
+            local world, events, _, addActor, installEngine = makeFixture()
+            local source, target = addActor(), addActor({x = 3, y = 2})
+            world:spawn({Position = {x = 4, y = 2}, InventoryItem = {}})
+            local blocker = {Position = {x = 4, y = 2}}
+            if kind ~= "bare" then blocker.InventoryItem, blocker[kind] = {}, {} end
+            world:spawn(blocker)
+            installEngine()
+            local collisions = track(events, "KnockbackCollision")
+            withRandom({0, 0.99}, function()
+                events:emit("KnockbackRequest", {source = source, target = target, attackDamage = 28})
+            end)
+            assertEqual(#collisions, 1)
+            assertEqual(collisions[1].collisionType, "entity")
+            assertEqual(world:getComponent(target, "Position").x, 3)
+            assertTrue(world:getComponent(target, "Stats").current.hp < 100)
+        end
+    end)
+
     register("Wall knockback collision deals seven damage and can stun", function()
         local world, events, map, addActor, installEngine = makeFixture()
         map.solids["4,2"] = true
@@ -366,6 +495,36 @@ return function(register)
         assertFalse(dealt[1].isDot)
         assertEqual(world:getComponent(target, "Position").x, 3)
         assertTrue(world:getComponent(target, "Buffs").activeBuffs.stunned ~= nil)
+    end)
+
+    register("consumable preflight is read-only and recognizes an active cure at full health", function()
+        local world, events, _, addActor, installEngine = makeFixture()
+        local actor = addActor()
+        local engine = installEngine()
+        local stats = world:getComponent(actor, "Stats")
+        local heals = track(events, "HealingApplied")
+        local energy = track(events, "EnergyRestored")
+        local removals = track(events, "BuffRemoved")
+        local function rejected(id, expected, amount)
+            local allowed, reason = engine:canUseConsumable(actor, id, amount)
+            assertFalse(allowed)
+            assertEqual(reason, expected)
+        end
+        rejected("missing", "unknown_effect")
+        rejected("gs_basic_damage", "unsupported_consumable_effect")
+        rejected("heal_potion", "at_max")
+        rejected("restore_energy_minor", "at_max")
+        rejected("bandage", "at_max")
+        events:emit("BuffApplyRequest", {source = actor, target = actor, buffId = "bleeding"})
+        assertTrue(engine:canUseConsumable(actor, "bandage", 0))
+        assertTrue(engine:getBuffsComponent(actor).activeBuffs.bleeding)
+        stats.current.hp, stats.current.energy = 99, 49
+        rejected("heal_potion", "no_effect", 0)
+        assertTrue(engine:canUseConsumable(actor, "heal_potion"))
+        assertTrue(engine:canUseConsumable(actor, "restore_energy_minor"))
+        assertEqual(stats.current.hp, 99)
+        assertEqual(stats.current.energy, 49)
+        assertEqual(#heals + #energy + #removals, 0)
     end)
 
     register("Consumable requests resolve synchronously and bandage cures bleed plus heals", function()
@@ -460,9 +619,12 @@ return function(register)
         local world, events, _, addActor, installEngine = makeFixture()
         local ability = {abilities = {gs_brutal_training = true}, cooldowns = {}}
         local actor = addActor({
-            player = true, strength = 10, agility = 0, sensing = 0,
+            player = true, strength = 10, agility = 0, sensing = 0, tenacity = 3,
             weaponId = "greatsword", ability = ability,
         })
+        local stats = world:getComponent(actor, "Stats")
+        stats.computed.controlResistance = 0.02
+        stats.modifiers.charm = {controlResistance = 0.04}
         local engine = installEngine()
         engine.abilities.gs_brutal_training = {
             id = "gs_brutal_training",
@@ -470,13 +632,28 @@ return function(register)
             passiveBuff = "gs_brutal_training_buff",
             requiresWeaponTags = {"two-handed", "sword"},
         }
-        local stats = world:getComponent(actor, "Stats")
+        local function checkTenacity(expected)
+            assertEqual(stats.base.tenacity, 3)
+            assertEqual(stats.computed.tenacity, expected)
+            assertNear(stats.computed.controlResistance, 0.06 + expected * 0.01)
+        end
+        checkTenacity(3)
         assertTrue(engine:applyPassiveAbilities(actor))
         engine:applyPassiveAbilities(actor)
+        checkTenacity(8)
         assertEqual(stats.max.energy, 55)
         assertEqual(stats.current.energy, 55)
         assertEqual(stats.computed.critChance, 0.04)
         events:emit("BuffApplyRequest", {source = actor, target = actor, buffId = "gs_stance_buff", duration = 10})
+        checkTenacity(13)
+        engine:recalculateStats(actor)
+        engine:recalculateStats(actor)
+        checkTenacity(13)
+        local resisted = {}
+        withRandom({0.83}, function()
+            events:emit("BuffApplyRequest", {target = actor, buffId = "stunned", result = resisted})
+        end)
+        assertEqual(resisted.reason, "resisted", "both +5 bonuses must reduce the status chance to 81%")
         events:emit("BuffApplyRequest", {
             source = actor, target = actor, buffId = "gs_stance_heavy_buff", duration = 10,
         })
@@ -493,6 +670,9 @@ return function(register)
         assertEqual(engine:getBuffsComponent(actor).activeBuffs.gs_brutal_training_buff, nil)
         assertEqual(stats.max.energy, 50)
         assertEqual(stats.current.energy, 50)
+        checkTenacity(8)
+        engine:removeBuff(actor, "gs_stance_buff")
+        checkTenacity(3)
     end)
 
     register("Tenacity resists control statuses and knockback by explicit chance points", function()

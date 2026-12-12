@@ -9,7 +9,7 @@ local StatsComponent = {
         sensing = 5,
         spirit = 5,
         magic = 5,
-        tenacity = 0, -- reserved
+        tenacity = 0,
     },
     current = {
         hp = 10,
@@ -32,6 +32,7 @@ local StatsComponent = {
         fieldOfView = 8,
         sanPower = 0,
         naturalResistance = 0,
+        tenacity = 0, -- base and active modifiers
         controlResistance = 0, -- fraction
         cooling = 0,
         magicPower = 0,

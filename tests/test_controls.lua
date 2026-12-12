@@ -14,6 +14,18 @@ local function copyMethods(source)
     return copy
 end
 
+local function countRandomDraws(run)
+    local original, draws = math.random, 0
+    math.random = function()
+        draws = draws + 1
+        return 0
+    end
+    local ok, err = pcall(run)
+    math.random = original
+    if not ok then error(err, 0) end
+    return draws
+end
+
 local function createFixture(options)
     options = options or {}
     local EventBus = require("src.core.events")
@@ -203,13 +215,17 @@ local function createChurchGame()
     world:getSystem("MovementSystem"):setRuleEngine(rules)
     game.world, game.playerId, game.inputSystem = world, player, input
     game.currentMapType = "church"
-    local trace = {turns = 0, rolls = 0, requests = 0}
+    local trace = {starts = 0, turns = 0, rolls = 0, requests = 0}
+    world.eventBus:on("PlayerTurnStart", function() trace.starts = trace.starts + 1 end)
     world.eventBus:on("PlayerTurnEnd", function() trace.turns = trace.turns + 1 end)
-    world.eventBus:on("ActionControlResolved", function() trace.rolls = trace.rolls + 1 end)
+    world.eventBus:on("ActionControlResolved", function(data)
+        trace.rolls, trace.control = trace.rolls + 1, data
+    end)
     world.eventBus:on("AbilityUse", function(data)
         trace.requests, trace.request = trace.requests + 1, data
     end)
     world.eventBus:on("AbilityUsed", function(data) trace.used = data end)
+    world.eventBus:on("AbilityUseFailed", function(data) trace.failed = data end)
     world.eventBus:on("DamageRequest", function(data) trace.target = data.target end)
     return game, env.love, trace, prototypes
 end
@@ -225,11 +241,12 @@ return function(register)
             local loot = case[3] and world:spawn({Position = {x = tx, y = 7},
                 InventoryItem = {itemId = "consumable_bandage"}})
             callbacks.keypressed("5")
-            local token = game.inputSystem.pendingActionToken
-            assertTrue(token)
+            assertEqual(game.inputSystem:getPendingAbility(), "gs_wolf_leap")
+            assertEqual(trace.rolls, 0)
+            assertEqual(trace.starts, 0)
             callbacks.mousepressed(1280 + 80 * case[2], 720, 1)
             assertEqual(trace.requests, 1)
-            assertEqual(trace.request.actionToken, token)
+            assertEqual(trace.starts, 1)
             assertEqual(trace.used.abilityId, "gs_wolf_leap")
             assertEqual(trace.used.targetX, tx)
             assertEqual(trace.used.targetY, 7)
@@ -276,9 +293,200 @@ return function(register)
             callbacks.keypressed("escape")
         end
         assertEqual(trace.requests, 0)
+        assertEqual(trace.rolls, 0)
+        assertEqual(trace.starts, 0)
         assertEqual(trace.turns, 0)
         assertEqual(stats.current.energy, energy)
         assertEqual(world:getComponent(player, "Position").x, 20)
+    end)
+
+    register("aim changes, cancellation and stale targets or resources are free under confusion", function()
+        local game, callbacks, trace, prototypes = createChurchGame()
+        local world, player = game.world, game.playerId
+        local ability = world:getComponent(player, "Ability")
+        local stats = world:getComponent(player, "Stats")
+        local enemy = prototypes:spawn("goblin", {Position = {x = 21, y = 7}})
+        world:getComponent(player, "Buffs").activeBuffs.confused = {duration = 3}
+        local draws = countRandomDraws(function()
+            callbacks.keypressed("1")
+            callbacks.keypressed("2")
+            assertEqual(game.inputSystem:getPendingAbility(), "gs_step_slash")
+            callbacks.keypressed("2")
+            assertTrue(not game.inputSystem:isInAimMode())
+            callbacks.keypressed("1")
+            callbacks.keypressed("escape")
+            callbacks.keypressed("1")
+            callbacks.mousepressed(1360, 720, 2)
+            assertTrue(not game.inputSystem:isInAimMode())
+            callbacks.keypressed("3") -- unlearned
+            callbacks.keypressed("2")
+            ability.cooldowns.gs_step_slash = 2
+            callbacks.mousepressed(1360, 720, 1)
+            callbacks.keypressed("2") -- still cooling down
+            ability.cooldowns.gs_step_slash = 0
+            callbacks.keypressed("2")
+            stats.current.energy = 0
+            callbacks.mousepressed(1360, 720, 1)
+            callbacks.keypressed("2") -- still short on energy
+            callbacks.keypressed("1")
+            world:setComponent(enemy, "Position", {x = 23, y = 7})
+            callbacks.mousepressed(1360, 720, 1)
+        end)
+        assertEqual(draws, 0)
+        assertEqual(trace.rolls, 0)
+        assertEqual(trace.starts, 0)
+        assertEqual(trace.turns, 0)
+        assertEqual(trace.requests, 0)
+        assertEqual(world:getComponent(player, "Position").x, 20)
+        assertEqual(world:getComponent(player, "Position").y, 7)
+        assertTrue(not game.inputSystem:isInAimMode())
+    end)
+
+    register("confusion acquired while aiming stumbles once on the committed melee click", function()
+        local game, callbacks, trace, prototypes = createChurchGame()
+        local world, player = game.world, game.playerId
+        prototypes:spawn("goblin", {Position = {x = 21, y = 7}})
+        local stats = world:getComponent(player, "Stats")
+        local energy = stats.current.energy
+        callbacks.keypressed("2")
+        assertEqual(trace.rolls, 0)
+        world:getComponent(player, "Buffs").activeBuffs.confused = {duration = 3}
+        local draws = countRandomDraws(function() callbacks.mousepressed(1360, 720, 1) end)
+        assertEqual(draws, 2, "one confusion roll and one landing choice")
+        assertEqual(trace.rolls, 1)
+        assertEqual(trace.control.outcome, "stumble")
+        assertEqual(trace.failed.reason, "confused")
+        assertTrue(trace.failed.consumesTurn)
+        assertEqual(trace.starts, 1)
+        assertEqual(trace.turns, 1)
+        assertEqual(trace.target, nil)
+        assertEqual(trace.used, nil)
+        assertEqual(chebyshev(world:getComponent(player, "Position"), {x = 20, y = 7}), 1)
+        assertEqual(stats.current.energy, energy)
+        assertEqual(world:getComponent(player, "Ability").cooldowns.gs_step_slash, nil)
+    end)
+
+    register("movement confusion respects blocked corners but can stumble over and onto loot", function()
+        for _, blocked in ipairs({false, true}) do
+            local game, callbacks, trace = createChurchGame()
+            local world, player = game.world, game.playerId
+            world:spawn({Position = {x = 20, y = 6}, Solid = {}})
+            world:spawn({Position = {x = 19, y = 7}, InventoryItem = {}, Solid = blocked and {} or nil})
+            local loot = world:spawn({Position = {x = 19, y = 6}, InventoryItem = {}})
+            world:getComponent(player, "Buffs").activeBuffs.confused = {duration = 3}
+            local draws = countRandomDraws(function() callbacks.keypressed("q") end)
+            assertEqual(draws, 2)
+            assertEqual(trace.rolls, 1)
+            assertEqual(trace.control.outcome, "stumble")
+            assertEqual(trace.turns, 1, "a selected stumble must actually move, not collide")
+            local pos = world:getComponent(player, "Position")
+            assertEqual(chebyshev(pos, {x = 20, y = 7}), 1)
+            assertEqual(pos.x == 19 and pos.y == 6, not blocked)
+            assertTrue(world:getComponent(loot, "InventoryItem"))
+        end
+    end)
+
+    register("a self-cast only resolves control when usable; stun spends one turn without casting", function()
+        local game, callbacks, trace = createChurchGame()
+        local world, player = game.world, game.playerId
+        local ability = world:getComponent(player, "Ability")
+        local stats = world:getComponent(player, "Stats")
+        local active = world:getComponent(player, "Buffs").activeBuffs
+        active.stunned = {duration = 1}
+        ability.abilities.gs_stance = true
+        ability.cooldowns.gs_stance = 2
+        callbacks.keypressed("4")
+        ability.cooldowns.gs_stance = 0
+        stats.current.energy = 9
+        callbacks.keypressed("4")
+        assertEqual(trace.rolls, 0)
+        assertEqual(trace.starts, 0)
+        assertEqual(trace.turns, 0)
+        assertEqual(trace.requests, 0)
+        stats.current.energy = 10
+        callbacks.keypressed("4")
+        assertEqual(trace.rolls, 1)
+        assertEqual(trace.starts, 1)
+        assertEqual(trace.turns, 1)
+        assertEqual(trace.failed.reason, "stunned")
+        assertEqual(stats.current.energy, 10)
+        assertEqual(ability.cooldowns.gs_stance, 0)
+        assertEqual(active.gs_stance_buff, nil)
+        world.eventBus:emit("TurnEnd", {})
+        callbacks.keypressed("4")
+        assertEqual(trace.rolls, 2)
+        assertEqual(trace.starts, 2)
+        assertEqual(trace.turns, 2)
+        assertEqual(trace.used.abilityId, "gs_stance")
+        assertTrue(active.gs_stance_buff)
+        assertEqual(stats.current.energy, 0)
+    end)
+
+    register("P press and poll share control and a latch, including across the stunned turn", function()
+        for _, pollFirst in ipairs({false, true}) do
+            local game, callbacks, trace = createChurchGame()
+            local world, player = game.world, game.playerId
+            local inventory = copyMethods(require("src.systems.inventory_system"))
+            world:addSystem(inventory)
+            inventory:setRuleEngine(game.inputSystem.ruleEngine)
+            local bag = world:getComponent(player, "Inventory")
+            local before = inventory:getTotalUsed(bag)
+            for _ = 1, 2 do
+                world:spawn({Position = {x = 20, y = 7}, InventoryItem = {itemId = "consumable_bandage"}})
+            end
+            local pickups, down = 0, true
+            world.eventBus:on("PickupRequest", function() pickups = pickups + 1 end)
+            callbacks.keyboard = {isDown = function(key) return key == "p" and down end}
+            local function pressAndHold()
+                if pollFirst then callbacks.update(0) end
+                callbacks.keypressed("p", "p", false)
+                callbacks.update(0)
+                callbacks.keypressed("p", "p", true)
+                callbacks.update(0)
+            end
+            world:getComponent(player, "Buffs").activeBuffs.stunned = {duration = 1}
+            pressAndHold()
+            assertEqual(trace.control.reason, "stunned")
+            assertEqual(trace.rolls, 1)
+            assertEqual(trace.turns, 1)
+            assertEqual(pickups, 0)
+            assertEqual(inventory:getTotalUsed(bag), before)
+            game.inputSystem:handlePickup() -- no second attempt in the enemy phase
+            assertEqual(trace.rolls, 1)
+            world.eventBus:emit("TurnEnd", {})
+            pressAndHold() -- still held, even though stun has expired
+            assertEqual(trace.rolls, 1)
+            assertEqual(pickups, 0)
+            down = false
+            callbacks.keyreleased("p")
+            callbacks.update(0)
+            down = true
+            pressAndHold()
+            assertEqual(trace.rolls, 2)
+            assertEqual(trace.turns, 1, "normal pickup remains free")
+            assertEqual(pickups, 1)
+            assertEqual(inventory:getTotalUsed(bag), before + 1)
+            assertEqual(#world:query({"InventoryItem"}), 1)
+        end
+    end)
+
+    register("pickup rejects repeat, disabled, modal, out-of-turn and empty-tile input", function()
+        local f = createFixture()
+        local input = f.inputSystem
+        input:handleKey("p")
+        f.world:spawn({Position = {x = 2, y = 2}, InventoryItem = {itemId = "consumable_bandage"}})
+        input:handleKey("p", "p", true)
+        input:setEnabled(false)
+        input:handlePickup()
+        input:setEnabled(true)
+        input.showInventoryUI = true
+        input:handlePickup()
+        input.showInventoryUI = false
+        f.turnSystem.inputAllowed = false
+        input:handlePickup()
+        input:handleKey("p")
+        assertEqual(#f.engine.calls, 0)
+        assertEqual(f.counts.playerTurnEnds, 0)
     end)
 
     register("keyboard bump requests basic attack without collision movement", function()
@@ -347,7 +555,7 @@ return function(register)
         assertEqual(#f.engine.calls, 0)
         f.inputSystem:handleKey("2")
         assertEqual(f.inputSystem:getPendingAbility(), "gs_step_slash")
-        assertEqual(f.engine.calls[1].actionType, "melee")
+        assertEqual(#f.engine.calls, 0, "preview must not roll control")
         f.inputSystem:cancelAim()
     end)
 
@@ -359,27 +567,34 @@ return function(register)
         assertEqual(f.engine.abilityUses[1].abilityId, "gs_stance")
         assertEqual(f.engine.abilityUses[1].targetX, 2)
         assertEqual(f.engine.abilityUses[1].targetY, 2)
-        assertEqual(#f.engine.calls, 1, "action token should avoid a second control resolution")
+        assertEqual(#f.engine.calls, 1, "self-cast must resolve control once")
         assertEqual(f.counts.playerTurnEnds, 1)
     end)
 
-    register("stunned player skips hotbar, movement and wait actions once each", function()
-        local f = createFixture({controlResolver = function(_, _, _)
+    register("stunned player skips committed hotbar, movement and wait actions once each", function()
+        local f = createFixture({enemyPosition = {x = 3, y = 2}, controlResolver = function(_, _, _)
             return false, "stunned", {allowed = false, outcome = "skip", reason = "stunned", consumesTurn = true}
         end})
         f.inputSystem:handleKey("2")
+        assertTrue(f.inputSystem:isInAimMode())
+        assertEqual(#f.engine.calls, 0)
+        assertEqual(f.counts.playerTurnEnds, 0)
+        f.inputSystem.clickedTile = {x = 3, y = 2}
+        f.inputSystem:handleAimClick(0, 0)
         assertEqual(f.inputSystem:isInAimMode(), false)
-        assertEqual(#f.engine.abilityUses, 0)
+        assertEqual(#f.engine.abilityUses, 1)
+        assertEqual(#f.engine.calls, 1)
         assertEqual(f.counts.playerTurnEnds, 1)
 
         f.events:emit("TurnEnd", {})
         f.inputSystem:handleKey("space")
         assertEqual(f.counts.playerTurnEnds, 2)
         f.events:emit("TurnEnd", {})
-        f.inputSystem:handleMove({dx = 1, dy = 0})
+        f.inputSystem:handleMove({dx = 0, dy = 1})
         assertEqual(f.counts.playerTurnEnds, 3)
-        assertEqual(f.world:getComponent(f.playerId, "Position").x, 2)
-        assertEqual(#f.engine.abilityUses, 0)
+        assertEqual(f.world:getComponent(f.playerId, "Position").y, 2)
+        assertEqual(#f.engine.abilityUses, 1)
+        assertEqual(#f.engine.calls, 3)
     end)
 
     register("stunned AI actor skips its action through RuleEngine control hook", function()
@@ -548,7 +763,7 @@ return function(register)
         assertEqual(game.hoveredEntity.id, f.enemyId)
         env.love.keypressed("1")
         assertEqual(game.selectedAbility, "basic_attack")
-        env.love.mousepressed(1300, 1380, 1)
+        env.love.mousepressed(820, 1380, 1) -- passive vitals, not a hotbar button
         assertTrue(f.inputSystem:isInAimMode(), "a HUD click must not consume aim")
         env.love.mousepressed(mx, my, 2)
         assertEqual(game.selectedAbility, nil)
