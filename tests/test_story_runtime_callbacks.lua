@@ -40,6 +40,22 @@ local function countWolfHints(game)
     return count
 end
 
+local function arriveStoryForest(game)
+    game.story.panel, game.story.phase = nil, "camp"
+    game.story.pendingTravelArea = "convoy"
+    game.story.pendingTravelCostMinutes = 180
+    game.story.pendingTravelFrom = "village"
+    local arrived, reason = game:arriveStoryArea("convoy")
+    assert(arrived, reason)
+    game.story.jobStatus = "marked"
+    game.story.pendingTravelArea = "forest"
+    game.story.pendingTravelCostMinutes = 60
+    game.story.pendingTravelFrom = "convoy"
+    arrived, reason = game:arriveStoryArea("forest")
+    assert(arrived, reason)
+    return assert(game.bossSpawn and game.bossSpawn.entity)
+end
+
 return function(register)
     register("true story intro and ending Esc exit without dismissing the root", function()
         local game, love, quits = makeGame()
@@ -97,6 +113,134 @@ return function(register)
         local retained = feedback:getLog()
         assert(#retained == #history and retained[#retained].text == history[#history].text,
             "combat history remains available after travel")
+    end)
+
+    register("survivor energy baseline precedes recalculation and receives progression growth", function()
+        for _, survivor in ipairs({{id = "sword", energy = 50}, {id = "guard", energy = 40}}) do
+            local game = makeGame()
+            assert(game:startStorySurvivor(survivor.id))
+            local playerId = game:getPlayerId()
+            local stats = assert(game.world:getComponent(playerId, "Stats"))
+            assert(stats.max.energy == survivor.energy and stats.current.energy == survivor.energy,
+                survivor.id .. " should start at the selected current/max energy")
+            assert(stats._baseMaxEnergy == survivor.energy,
+                survivor.id .. " baseline must be set before loadout/passive recalculation")
+
+            assert(game.ruleEngine:recalculateStats(playerId))
+            assert(stats.max.energy == survivor.energy,
+                survivor.id .. " recalculation must preserve the selected energy baseline")
+
+            local player = assert(game.world:getComponent(playerId, "Player"))
+            assert(game.progression:awardExperience(playerId, player.nextLevelXP))
+            assert(player.level == 2)
+            assert(stats.max.energy == survivor.energy + 5,
+                survivor.id .. " level-up should add exactly five max energy")
+            assert(stats.current.energy == stats.max.energy,
+                survivor.id .. " level-up recovery should respect the new maximum")
+        end
+    end)
+
+    register("wolf pounce emits timed story action and cue then snaps tween to landing", function()
+        local game, love = makeGame()
+        assert(game:startStorySurvivor("sword"))
+        local wolfId = arriveStoryForest(game)
+        local world = game.world
+        local map = assert(game:getSystem("MapRenderer"))
+        local playerId = game:getPlayerId()
+
+        local function walkable(x, y)
+            local row = map.savedMapData[y]
+            local tile = row and row:sub(x, x)
+            return (tile == "." or tile == ",") and not map:isSolid(x, y)
+        end
+        local function clearOfOthers(x, y)
+            for _, result in ipairs(world:query({"Position"})) do
+                local pos, c = result.components.Position, result.components
+                if result.id ~= wolfId and result.id ~= playerId
+                    and pos.x == x and pos.y == y
+                    and (c.Actor or c.Player or c.Solid) then
+                    return false
+                end
+            end
+            return true
+        end
+        local source, target
+        for y = 2, map.height - 1 do
+            for x = 2, map.width - 4 do
+                local open = true
+                for dx = 0, 3 do
+                    if not walkable(x + dx, y) or not clearOfOthers(x + dx, y) then
+                        open = false
+                        break
+                    end
+                end
+                if open then source, target = {x = x, y = y}, {x = x + 3, y = y}; break end
+            end
+            if source then break end
+        end
+        assert(source, "forest should contain a clear straight pounce lane")
+
+        world:setComponent(wolfId, "Position", source)
+        world:setComponent(playerId, "Position", target)
+        local cues = {}
+        game.storyAudio = {play = function(_, cue) cues[#cues + 1] = cue; return true end}
+        local used = {}
+        game.events:on("AbilityUsed", function(data)
+            if data.entity == wolfId and data.abilityId == "wolf_pounce" then
+                used[#used + 1] = data
+            end
+        end, 200)
+        game.events:emit("AbilityUse", {
+            entity = wolfId, abilityId = "wolf_pounce", targetX = target.x, targetY = target.y,
+        })
+
+        assert(#used == 1, "the real wolf pounce rule/event should resolve exactly once")
+        local action = assert(game.storyAction)
+        assert(action.action == "pounce" and action.entity == wolfId)
+        assert(action.elapsed == 0 and action.duration == 0.82)
+        assert(action.startX == source.x and action.startY == source.y)
+        assert(action.landingX == target.x - 1 and action.landingY == target.y)
+        assert(#cues == 1 and cues[1] == "pounce",
+            "story action should send one pounce audio cue at cast completion")
+        local landing = world:getComponent(wolfId, "Position")
+        assert(landing.x == action.landingX and landing.y == action.landingY)
+        local tween = assert(world:getComponent(wolfId, "PositionTween"))
+        assert(tween.active and tween.visualX == source.x and tween.visualY == source.y,
+            "the story action owns the in-flight pose while the world tween is paused")
+
+        -- Hold the world simulation behind an inspect panel so this check only
+        -- exercises completion of the real pounce event, not a following AI turn.
+        game.story.panel = {kind = "inspect", selected = 1, choices = {}}
+        love.update(action.duration)
+        assert(game.storyAction == nil)
+        assert(tween.active == false, "completion must retire the stale relocation tween")
+        assert(tween.targetX == action.landingX and tween.targetY == action.landingY)
+        assert(tween.visualX == action.landingX and tween.visualY == action.landingY,
+            "the wolf must remain visibly at its logical pounce landing")
+    end)
+
+    register("player death and R restart return to the survivor choice", function()
+        local game, love = makeGame()
+        assert(game:startStorySurvivor("guard"))
+        local playerId = game:getPlayerId()
+        game.runLifecycle = require("src.core.run_lifecycle").createRunLifecycle(
+            game, game.world, game.events, {
+                playerId = playerId,
+                initializeFreshRun = function(currentGame) return currentGame:initializeFreshRun() end,
+            })
+
+        game.events:emit("EntityDied", {entity = playerId})
+        assert(game.gameState == "gameover")
+        love.keypressed("r")
+        assert(game.gameState == "playing")
+        assert(game:getPlayerId() == nil, "restart should not carry the dead survivor into the fresh run")
+        assert(game.story.panel and game.story.panel.kind == "intro")
+        assert(game:chooseStory(1), "the fresh intro should remain actionable")
+        assert(game.story.panel.kind == "selection")
+        local choices = {}
+        for _, option in ipairs(game.story.panel.choices) do choices[option.id] = true end
+        assert(choices.sword and choices.guard and choices.confirm_survivor,
+            "R should return to an actionable choice of either survivor")
     end)
 
     register("true-story wolf defeat grants progression and persists without ending the run", function()

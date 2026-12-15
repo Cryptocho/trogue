@@ -616,9 +616,15 @@ function love.update(dt)
         end
     end
     if game.storyAction then
-        game.storyAction.elapsed = math.min(
-            game.storyAction.duration, game.storyAction.elapsed + dt)
-        if game.storyAction.elapsed >= game.storyAction.duration then game.storyAction = nil end
+        local action = game.storyAction
+        action.elapsed = math.min(action.duration, action.elapsed + dt)
+        if action.elapsed >= action.duration then
+            if action.action == "pounce" and action.entity then
+                local landing = game.world and game.world:getComponent(action.entity, "Position")
+                if landing then game:_resetPositionTween(action.entity, landing) end
+            end
+            game.storyAction = nil
+        end
     end
     if game.storyAudio and game.storyAudio.update then
         game.storyAudio:update(game, dt)
@@ -1489,6 +1495,7 @@ function game:startStorySurvivor(id)
     local playerId = self.prototypes:spawn("player", {Position = copyTable(position)})
     if not playerId then return false end
     self.playerId = playerId
+    setStoryPlayerEnergy(self.world, playerId, id == "guard" and 40 or 50)
     local inventorySystem = self:getSystem("InventorySystem")
     if not inventorySystem:initializePlayerLoadout(playerId) then
         self.world:despawn(playerId, "invalid_story_survivor")
@@ -1502,7 +1509,6 @@ function game:startStorySurvivor(id)
         self.ruleEngine:applyPassiveAbilities(playerId)
     end
     self.ruleEngine:recalculateStats(playerId)
-    setStoryPlayerEnergy(self.world, playerId, id == "guard" and 40 or 50)
     self.storyRunStarted = true
     self.lastCameraX, self.lastCameraY = nil, nil
 

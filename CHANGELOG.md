@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### M5 幸存者精力基准与狼突收尾
+
+- 影响的文件: `src/main.lua`, `tests/test_story_runtime_callbacks.lua`
+- 幸存者初始精力在装备与被动重算前写入：大剑 50、守卫 40；等级提升仍按原规则增加 5 点上限。
+- 狼突通过真实能力事件触发限时动作与音效，演出结束时将位置补间固定在落点；新增能量重算、动作落点和死亡后按 R 返回幸存者选择回归。
+
 ### M5 三圣一教堂场景美术
 
 - 影响的文件: `src/assets/story/church/*.png`, `src/ui/story_church.lua`, `src/systems/map_renderer.lua`, `src/ui/story_art.lua`, `src/ui/story_view.lua`
