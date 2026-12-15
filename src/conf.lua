@@ -31,5 +31,5 @@ function love.conf(t)
     t.window.display = 1
     t.window.highdpi = false
     t.window.usedpiscale = false
-    t.modules.audio = false
+    t.modules.audio = true
 end

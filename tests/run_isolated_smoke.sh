@@ -238,7 +238,7 @@ chmod 600 -- "$auth"
 host_display=${DISPLAY-}
 server_args="-screen 0 ${SCREEN_SIZE}x24 -nolisten tcp"
 "$ENV" -i "PATH=$SAFE_PATH" "HOME=$run_dir/home" "TMPDIR=$run_dir/tmp" "XAUTHORITY=$auth" \
-    LANG=C LC_ALL=C SDL_VIDEODRIVER=x11 "$TIMEOUT" --signal=TERM --kill-after=5s 120s \
+    LANG=C LC_ALL=C SDL_VIDEODRIVER=x11 ALSOFT_DRIVERS=null "$TIMEOUT" --signal=TERM --kill-after=5s 120s \
     "$XVFB_RUN" --auto-servernum --auth-file="$auth" --server-args="$server_args" \
     "$BASH" "$script_path" --__guard_child "$host_display" "$repo_root" "$artifacts" \
         "$run_dir" "$preflight" "$captures"

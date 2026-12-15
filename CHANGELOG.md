@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 序章程序化音效
+
+- 影响的文件: `src/conf.lua`, `src/story/audio.lua`, `tests/run_tests.lua`, `tests/test_story_audio.lua`, `tests/run_isolated_smoke.sh`
+- 为序章新增本地合成音效与环境声；缺少 LÖVE 音频后端时安全静默。
+- 隔离烟测将 OpenAL null 驱动限制在私有子进程，避免触碰用户桌面音频设备。
+- 注册音频单元测试，覆盖后端缺失、循环环境音与技能/场景提示音。
+
 ### 修正背包首次焦点与烟测退出
 
 - 影响的文件: `src/main.lua`, `src/runtime_smoke.lua`, `SPEC.md`, `tests/test_inventory_view.lua`

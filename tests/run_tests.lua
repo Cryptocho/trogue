@@ -20,6 +20,7 @@ local modules = {
     "tests.test_layout_2k",
     "tests.test_escape_exit",
     "tests.test_icon_registry",
+    "tests.test_story_audio",
 }
 
 local registered = {}
