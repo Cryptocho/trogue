@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### M5 Dock 鼠标与模态键盘回调修复
+
+- 影响的文件: `src/main.lua`
+- 世界控制台优先接收 K/背包 dock 的开关点击；角色与背包模态保留各自键盘重复导航，不把 M/J/F 透传为世界交互。
+- 蓝狼动作期间对鼠标、地图和战术输入统一加锁；遮挡重叠尸体时，点击敌人仍优先攻击。
+- 教堂往返的森林落点排除入口触发格；序章和启程结局根视图的 Escape 退出，重复 Escape 与结局 Backspace 不误触。
+
 ### M5 叙事运行时与安全区域往返
 
 - 影响的文件: `src/main.lua`, `src/core/run_lifecycle.lua`, `src/core/story_areas.lua`, `src/core/story_controls.lua`, `src/data/prototypes/entities.lua`, `src/ui/game_hud.lua`, `src/ui/names.lua`, `tests/run_tests.lua`, `tests/test_boss_spawn.lua`, `tests/test_controls.lua`, `tests/test_forest_generation.lua`, `tests/test_story_areas.lua`, `tests/test_story_controls.lua`, `tests/test_story_runtime_callbacks.lua`

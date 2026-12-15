@@ -1614,6 +1614,21 @@ local function handleWorldKey(key, scancode, isrepeat)
 end
 
 function love.keypressed(key, scancode, isrepeat)
+    if key == "escape" and isrepeat then return end
+    if not isGameplayAllowed() then
+        if isrepeat then return end
+        if key == "escape" then
+            love.event.quit(0)
+            return
+        end
+        if game.runLifecycle and (key == "r" or key == "enter" or key == "return") then
+            local lifecycleKey = key == "return" and "enter" or key
+            local handled, reason = game.runLifecycle:handleKey(lifecycleKey)
+            if not handled and reason then print(reason) end
+        end
+        return
+    end
+
     if game.story and game.story.panel then
         local kind = game.story.panel.kind
         if key == "escape" and (kind == "intro" or kind == "ending") then
@@ -1662,6 +1677,11 @@ function love.keypressed(key, scancode, isrepeat)
         return
     end
 
+    if game.inventoryVisible and key == "k" then
+        game:openCharacterModal()
+        return
+    end
+
     if game.inventoryVisible then
         if toggleKey then
             if not isrepeat and not toggleWasDown then game:setInventoryVisible(false) end
@@ -1690,15 +1710,6 @@ function love.keypressed(key, scancode, isrepeat)
             if game.storyFocus then game:interactStoryObject(game.storyFocus.id) end
             return
         end
-    end
-
-    if not isGameplayAllowed() then
-        if game.runLifecycle and (key == "r" or key == "enter" or key == "return") then
-            local lifecycleKey = key == "return" and "enter" or key
-            local handled, reason = game.runLifecycle:handleKey(lifecycleKey)
-            if not handled and reason then print(reason) end
-        end
-        return
     end
 
     if game.story and not canWorldInput() then return end
@@ -1744,14 +1755,6 @@ function love.mousepressed(x, y, button)
         return
     end
     local characterOpen = game.characterModal and game.characterModal:isOpen()
-    if characterOpen then
-        game.characterModal:handleMouse(x, y, button, game, game.progression)
-        return
-    end
-    if game.inventoryVisible then
-        InventoryUI:handleMouse(x, y, button, game.world)
-        return
-    end
     if game.story and storyOverlayBlocksWorld() then return end
     if game.story and StoryView and StoryView.hitTest and button == 1 then
         local kind, index = StoryView.hitTest(game, x, y)
@@ -1765,13 +1768,21 @@ function love.mousepressed(x, y, button)
     if isWorldPointerBlocked(x, y) then
         if button ~= 1 then return end
         local kind, index = Layout2K.hitTest(x, y, "hud")
-        if kind == "badge" and (not game.story or canWorldInput()) then
+        if kind == "badge" then
             if characterOpen then game.characterModal:close() else game:openCharacterModal() end
-        elseif kind == "bag_hint" and (not game.story or canWorldInput()) then
+        elseif kind == "bag_hint" then
             game:setInventoryVisible(not game.inventoryVisible)
         elseif kind == "hotbar" and not characterOpen and not game.inventoryVisible then
             handleWorldKey(tostring(index), nil, false)
         end
+        return
+    end
+    if characterOpen then
+        game.characterModal:handleMouse(x, y, button, game, game.progression)
+        return
+    end
+    if game.inventoryVisible then
+        InventoryUI:handleMouse(x, y, button, game.world)
         return
     end
     if game.story and button == 1 and game.inputSystem
