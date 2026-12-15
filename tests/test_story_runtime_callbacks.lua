@@ -25,6 +25,21 @@ local function makeGame()
     return game, env.love, quits
 end
 
+local function findWolfHint(game)
+    for _, entry in ipairs(game.combatFeedback:getLog()) do
+        if entry.text:find("远处传来狼嚎", 1, true) then return entry.text end
+    end
+    return nil
+end
+
+local function countWolfHints(game)
+    local count = 0
+    for _, entry in ipairs(game.combatFeedback:getLog()) do
+        if entry.text:find("远处传来狼嚎", 1, true) then count = count + 1 end
+    end
+    return count
+end
+
 return function(register)
     register("true story intro and ending Esc exit without dismissing the root", function()
         local game, love, quits = makeGame()
@@ -88,6 +103,9 @@ return function(register)
         local game = makeGame()
         assert(game:startStorySurvivor("sword"))
         game.story.panel, game.story.phase = nil, "camp"
+        assert(not findWolfHint(game), "the village must not reveal the forest direction")
+        local bossHints = {}
+        game.events:on("BossHint", function(data) bossHints[#bossHints + 1] = data end)
         game.runLifecycle = require("src.core.run_lifecycle").createRunLifecycle(
             game, game.world, game.events, {
                 playerId = game:getPlayerId(),
@@ -101,6 +119,7 @@ return function(register)
         game.story.pendingTravelFrom = "village"
         local arrived, reason = game:arriveStoryArea("convoy")
         assert(arrived, reason)
+        assert(not findWolfHint(game), "the convoy must not reveal the forest direction")
         game.story.jobStatus = "marked"
         game.story.pendingTravelArea = "forest"
         game.story.pendingTravelCostMinutes = 60
@@ -110,6 +129,17 @@ return function(register)
 
         local world, playerId = game.world, game:getPlayerId()
         local wolfId = assert(game.bossSpawn and game.bossSpawn.entity, "forest should spawn its story wolf")
+        assert(#bossHints == 1, "first real forest arrival should emit one hint")
+        assert(bossHints[1].entity == wolfId
+            and bossHints[1].direction == game.bossSpawn.direction,
+            "direction cue must use the generated living wolf spawn")
+        local compass = {
+            n = "北方", ne = "东北方", e = "东方", se = "东南方",
+            s = "南方", sw = "西南方", w = "西方", nw = "西北方",
+        }
+        local expectedHint = "远处传来狼嚎，似乎在" .. compass[game.bossSpawn.direction] .. "……"
+        assert(findWolfHint(game) == expectedHint,
+            "BossHint feedback should show the authored Chinese compass clue")
         local wolf = assert(world:getComponent(wolfId, "Actor"))
         assert(wolf.isBoss and wolf.prototypeId == "mad_blue_wolf")
         local player = assert(world:getComponent(playerId, "Player"))
@@ -152,6 +182,8 @@ return function(register)
         assert(arrived, reason)
         arrived, reason = game:arriveStoryArea("forest")
         assert(arrived, reason)
+        assert(#bossHints == 1, "returning after wolf death must neither duplicate nor emit the hint")
+        assert(countWolfHints(game) == 1, "the forest direction must remain a one-shot clue")
 
         local wolves = 0
         for _, result in ipairs(world:query({"Actor"})) do

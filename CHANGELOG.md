@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### M5 教堂地图返林与森林方向线索
+
+- 影响的文件: `src/main.lua`, `src/story/prologue.lua`, `tests/test_story_runtime_callbacks.lua`, `tests/test_prologue.lua`
+- 教堂内地图开放已知的免费林地往返；教堂目标与札记按当前地点指引，避免残留村庄目标或重复重逢信息。
+- 首次进入新生成的林地后才通过 `BossHint` 显示狂怒蓝狼方向；复用已有一次性战斗反馈，不在村庄/车队剧透，也不在击败后重报。
+
 ### M5 启动烟测与人工游玩入口
 
 - 影响的文件: `src/runtime_smoke.lua`, `src/runtime_smoke_art.lua`（删除）, `src/runtime_smoke_extended.lua`（删除）, `src/runtime_smoke_story.lua`（删除）, `tests/run_isolated_smoke.sh`, `tests/test_story_runtime_callbacks.lua`

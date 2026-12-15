@@ -161,10 +161,11 @@ end
 local function currentDeadlineText(story)
     if story.invitationStatus == "departed" then return "已与奥米乌斯一同启程。" end
     if story.invitationStatus == "missed" then
+        if story.area == "church" then return "三日期限已过。" end
         if story.noteRead then return "字条指向三圣一教堂。" end
         return "奥米乌斯已离开；去村西的房屋找找他留下的消息。"
     end
-    if story.invitationStatus == "reunited" then return "已在三圣一教堂与奥米乌斯重逢。" end
+    if story.invitationStatus == "reunited" then return "三日期限已过。" end
     if story.invitationStatus == "offered" then
         local remaining = math.max(0, story.deadlineMinutes - story.timeMinutes)
         return "奥米乌斯的期限：还剩" .. formatDuration(remaining) .. "。"
@@ -173,6 +174,23 @@ local function currentDeadlineText(story)
 end
 
 local function currentJobSummary(story)
+    if story.area == "church" then
+        if story.jobStatus == "not_started" then
+            return "回到索尔比后，可向村长或木匠打听木料。"
+        elseif story.jobStatus == "requested" then
+            return "回到索尔比找木匠，让他在地图上标出旧路。"
+        elseif story.timberStatus == "taken" then
+            return "把带走的木料带回索尔比交给木匠。"
+        elseif story.timberStatus == "found" or story.timberStatus == "left" then
+            return "回索尔比向木匠报告，或返回旧路处理木料。"
+        elseif story.jobStatus == "reported_timber" or story.jobStatus == "reported_news" then
+            return "回到索尔比后，留意木屋重建并找木匠问斧子。"
+        elseif story.building then
+            return "回到索尔比的工地找木匠，再去问铁匠斧子的事。"
+        elseif story.jobStatus == "marked" or story.jobStatus == "at_site" then
+            return "回索尔比外三格的旧路查明木料车下落。"
+        end
+    end
     if story.jobStatus == "not_started" then
         return "可向村长或木匠打听那批迟到的木料。"
     elseif story.jobStatus == "requested" then
@@ -230,7 +248,8 @@ local function destinationKnown(story, destination)
             or story.jobStatus == "building"
     end
     if destination == "forest" then
-        return (story.area == "convoy" and (story.wolfTrailKnown or story.noteRead))
+        return story.area == "church"
+            or (story.area == "convoy" and (story.wolfTrailKnown or story.noteRead))
             or (story.area == "village" and (story.wolfTrailKnown or story.noteRead))
     end
     if destination == "church" then
@@ -1026,33 +1045,43 @@ end
 
 function Story:summary()
     local objectiveParts = {}
-    if self.jobStatus == "not_started" then
-        objectiveParts[#objectiveParts + 1] = "向村长或木匠打听迟到的木料。"
-    elseif self.jobStatus == "requested" then
-        objectiveParts[#objectiveParts + 1] = "去找木匠，让他在地图上标出旧路。"
-    elseif self.timberStatus == "taken" then
-        objectiveParts[#objectiveParts + 1] = "把木料带回村交给木匠。"
-    elseif self.timberStatus == "found" or self.timberStatus == "left" then
-        objectiveParts[#objectiveParts + 1] = "决定是否带回木料，并向木匠报告。"
-    elseif self.jobStatus == "reported_timber" or self.jobStatus == "reported_news" then
-        objectiveParts[#objectiveParts + 1] = "离村再返，看看木屋重建的进展。"
-    elseif self.building then
-        objectiveParts[#objectiveParts + 1] = "木屋正在重建；可去找铁匠谈谈斧子。"
-    elseif self.jobStatus == "marked" or self.jobStatus == "at_site" then
-        objectiveParts[#objectiveParts + 1] = "查明木料车的下落。"
-    elseif self.axeReferral then
-        objectiveParts[#objectiveParts + 1] = "木匠请你去找铁匠问问斧子。"
-    end
+    if self.area == "church" then
+        if self.invitationStatus == "reunited" then
+            objectiveParts[1] = "“这回不用我喊，你就自己走出来了。”经林间通道返回林地，再在地图上选择索尔比。"
+        elseif self.omiAtChurch then
+            objectiveParts[1] = "在教堂里找奥米乌斯。谈过之后，可经林间通道回到林地。"
+        else
+            objectiveParts[1] = "经林间通道返回林地，再在地图上选择索尔比。"
+        end
+    else
+        if self.jobStatus == "not_started" then
+            objectiveParts[#objectiveParts + 1] = "向村长或木匠打听迟到的木料。"
+        elseif self.jobStatus == "requested" then
+            objectiveParts[#objectiveParts + 1] = "去找木匠，让他在地图上标出旧路。"
+        elseif self.timberStatus == "taken" then
+            objectiveParts[#objectiveParts + 1] = "把木料带回村交给木匠。"
+        elseif self.timberStatus == "found" or self.timberStatus == "left" then
+            objectiveParts[#objectiveParts + 1] = "决定是否带回木料，并向木匠报告。"
+        elseif self.jobStatus == "reported_timber" or self.jobStatus == "reported_news" then
+            objectiveParts[#objectiveParts + 1] = "离村再返，看看木屋重建的进展。"
+        elseif self.building then
+            objectiveParts[#objectiveParts + 1] = "木屋正在重建；可去找铁匠谈谈斧子。"
+        elseif self.jobStatus == "marked" or self.jobStatus == "at_site" then
+            objectiveParts[#objectiveParts + 1] = "查明木料车的下落。"
+        elseif self.axeReferral then
+            objectiveParts[#objectiveParts + 1] = "木匠请你去找铁匠问问斧子。"
+        end
 
-    if self.invitationStatus == "offered" then
-        objectiveParts[#objectiveParts + 1] = "三日期限内可去大帐篷回应奥米乌斯。"
-    elseif self.invitationStatus == "missed" then
-        objectiveParts[#objectiveParts + 1] = self.noteRead and "前往三圣一教堂找奥米乌斯。"
-            or "去村西的房屋找找奥米乌斯留下的字条。"
-    elseif self.invitationStatus == "reunited" then
-        objectiveParts[#objectiveParts + 1] = "你已在教堂与奥米乌斯重逢。"
-    elseif self.invitationStatus == "departed" then
-        objectiveParts[#objectiveParts + 1] = "你已与奥米乌斯一同启程。"
+        if self.invitationStatus == "offered" then
+            objectiveParts[#objectiveParts + 1] = "三日期限内可去大帐篷回应奥米乌斯。"
+        elseif self.invitationStatus == "missed" then
+            objectiveParts[#objectiveParts + 1] = self.noteRead and "前往三圣一教堂找奥米乌斯。"
+                or "去村西的房屋找找奥米乌斯留下的字条。"
+        elseif self.invitationStatus == "reunited" then
+            objectiveParts[#objectiveParts + 1] = "你已在教堂与奥米乌斯重逢。"
+        elseif self.invitationStatus == "departed" then
+            objectiveParts[#objectiveParts + 1] = "你已与奥米乌斯一同启程。"
+        end
     end
 
     local objective = #objectiveParts > 0 and table.concat(objectiveParts, " ") or "暂时没有新的目标。"
@@ -1060,11 +1089,11 @@ function Story:summary()
     if self.invitationStatus == "offered" then
         deadline = "三日期限：还剩" .. formatDuration(math.max(0, self.deadlineMinutes - self.timeMinutes))
     elseif self.invitationStatus == "missed" then
-        deadline = "三日期限已过；奥米乌斯已离开"
+        deadline = "三日期限已过"
     elseif self.invitationStatus == "departed" then
         deadline = "已在期限内答应同行"
     elseif self.invitationStatus == "reunited" then
-        deadline = "已在教堂与奥米乌斯重逢"
+        deadline = "三日期限已过"
     else
         deadline = "奥米乌斯的期限尚未开始"
     end

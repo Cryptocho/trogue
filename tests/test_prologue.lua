@@ -455,12 +455,33 @@ local function addTests(register)
         truthy(story:arrive("church"), "the forest passage is discoverable by exploration")
         equal(story.timeMinutes, forestTime, "forest↔church passage is free")
         equal(story:arrive("village"), false, "the village is not a free church teleport")
+        local beforeMeeting = story:summary()
+        truthy(beforeMeeting.objective:find("在教堂里找奥米乌斯", 1, true))
+        equal(beforeMeeting.objective:find("村长或木匠", 1, true), nil,
+            "church summary must not give a stale village objective")
+        equal(beforeMeeting.deadline:find("重逢", 1, true), nil)
         story:interact("omi")
         equal(story.panel.context, "church_omi")
         truthy(story.panel.text:find("不用我喊", 1, true))
         choose(story, "church_meet")
         equal(story.churchReunion, true)
         equal(story.noteRead, false, "exploration does not falsely mark the note read")
+        choose(story, "close")
+        story:openMap()
+        local returnPath
+        for _, option in ipairs(story.panel.choices) do
+            if option.id == "forest" then returnPath = option end
+        end
+        truthy(returnPath, "church map should show its free forest return")
+        equal(returnPath.travelCostMinutes, 0)
+        story:back()
+        local afterMeeting = story:summary()
+        truthy(afterMeeting.objective:find("这回不用我喊", 1, true))
+        truthy(afterMeeting.objective:find("返回林地", 1, true))
+        truthy(afterMeeting.objective:find("选择索尔比", 1, true))
+        equal(afterMeeting.objective:find("村长或木匠", 1, true), nil)
+        equal(afterMeeting.deadline:find("重逢", 1, true), nil,
+            "the deadline summary must not repeat the church reunion")
     end)
 
     register("travel can independently expire the invitation and departure is explicit", function()

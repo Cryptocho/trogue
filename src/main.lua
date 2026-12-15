@@ -1404,6 +1404,12 @@ function game:arriveStoryArea(area, options)
     self._storySceneSignature = storySceneSignature(self.story) .. "|map=" .. tostring(area)
     self:updateStoryFocus()
     self:playStoryCue("depart")
+    if area == "forest" and generated then
+        self.events:emit("BossHint", {
+            entity = self.bossSpawn.entity,
+            direction = self.bossSpawn.direction,
+        })
+    end
     return true
 end
 
