@@ -11,6 +11,12 @@ All notable changes to this project will be documented in this file.
 - 隔离烟测将 OpenAL null 驱动限制在私有子进程，避免触碰用户桌面音频设备。
 - 注册音频单元测试，覆盖后端缺失、循环环境音与技能/场景提示音。
 
+### 索尔比场景与叙事界面美术
+
+- 影响的文件: `src/assets/story/*.png`, `src/story/scenes.lua`, `src/ui/story_art.lua`, `src/ui/story_images.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`
+- 为废墟、营地、运木车现场、角色肖像与世界地图补齐场景素材和交互对象布局。
+- StoryArt 接入地面、物件、幸存者、游魂及蓝狼动作绘制；2K 故事面板提供幸存者选择、地图、札记和交互目标。
+
 ### 修正背包首次焦点与烟测退出
 
 - 影响的文件: `src/main.lua`, `src/runtime_smoke.lua`, `SPEC.md`, `tests/test_inventory_view.lua`
