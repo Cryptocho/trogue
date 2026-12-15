@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### M5 启动烟测与人工游玩入口
+
+- 影响的文件: `src/runtime_smoke.lua`, `src/runtime_smoke_art.lua`（删除）, `src/runtime_smoke_extended.lua`（删除）, `src/runtime_smoke_story.lua`（删除）, `tests/run_isolated_smoke.sh`, `tests/test_story_runtime_callbacks.lua`
+- 自动烟测收敛为原作序章开场、原生 2560×1440 呈现与音频启动检查，可选捕获开场及派遣完成帧；删除脚本化玩法和测试场景替身。
+- 私有 Xvfb 启动器增加正常交互 `--play` 模式，为人工 X11 操作提供隔离连接信息；受限启动烟测仍独立运行。
+- 增加规则级可选蓝狼死亡回归：验证奖励经验、教堂往返后的森林持久化，并确认击败狼不会结束故事流程。
+
 ### M5 地图边界与旅行浮字清理
 
 - 影响的文件: `src/systems/map_renderer.lua`, `src/systems/combat_feedback.lua`, `src/main.lua`, `tests/test_controls.lua`, `tests/test_combat_feedback.lua`, `tests/test_story_runtime_callbacks.lua`

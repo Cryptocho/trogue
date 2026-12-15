@@ -84,6 +84,109 @@ return function(register)
             "combat history remains available after travel")
     end)
 
+    register("true-story wolf defeat grants progression and persists without ending the run", function()
+        local game = makeGame()
+        assert(game:startStorySurvivor("sword"))
+        game.story.panel, game.story.phase = nil, "camp"
+        game.runLifecycle = require("src.core.run_lifecycle").createRunLifecycle(
+            game, game.world, game.events, {
+                playerId = game:getPlayerId(),
+                initializeFreshRun = function(currentGame) return currentGame:initializeFreshRun() end,
+            })
+
+        -- Stage the existing story travel hand-offs rather than simulating a
+        -- player walkthrough; the forest is reached through the convoy route.
+        game.story.pendingTravelArea = "convoy"
+        game.story.pendingTravelCostMinutes = 180
+        game.story.pendingTravelFrom = "village"
+        local arrived, reason = game:arriveStoryArea("convoy")
+        assert(arrived, reason)
+        game.story.jobStatus = "marked"
+        game.story.pendingTravelArea = "forest"
+        game.story.pendingTravelCostMinutes = 60
+        game.story.pendingTravelFrom = "convoy"
+        arrived, reason = game:arriveStoryArea("forest")
+        assert(arrived, reason)
+
+        local world, playerId = game.world, game:getPlayerId()
+        local wolfId = assert(game.bossSpawn and game.bossSpawn.entity, "forest should spawn its story wolf")
+        local wolf = assert(world:getComponent(wolfId, "Actor"))
+        assert(wolf.isBoss and wolf.prototypeId == "mad_blue_wolf")
+        local player = assert(world:getComponent(playerId, "Player"))
+        local xpEvents = {}
+        game.events:on("XPGained", function(data) xpEvents[#xpEvents + 1] = data end)
+
+        local playerPosition = assert(world:getComponent(playerId, "Position"))
+        local lootId = world:spawn({
+            Position = {x = playerPosition.x, y = playerPosition.y},
+            InventoryItem = {itemId = "story_persistence_test_loot", quantity = 2},
+        })
+        local fog = assert(game:getSystem("FogOfWar"))
+        fog.explored[1][1] = true
+
+        local survivor
+        for _, result in ipairs(world:query({"Actor", "AIState", "Stats", "Position"})) do
+            if result.id ~= wolfId then survivor = result; break end
+        end
+        assert(survivor, "forest should retain another actor besides the wolf")
+        local survivorPrototypeId = survivor.components.Actor.prototypeId
+        local survivorHp = survivor.components.Stats.current.hp
+        assert(survivorHp > 1, "fixture actor must have room to record damage")
+        survivorHp = survivorHp - 1
+        survivor.components.Stats.current.hp = survivorHp
+        local survivorPosition = {
+            x = survivor.components.Position.x,
+            y = survivor.components.Position.y,
+        }
+
+        game.events:emit("EntityDied", {entity = wolfId, killer = playerId})
+        assert(game.story.wolfDefeated and game.bossDefeated, "wolf death updates the story outcome")
+        assert(game.gameState == "playing" and game.runLifecycle:isGameplayActionAllowed(),
+            "the optional wolf must not end or lock normal story play")
+        assert(#xpEvents == 1 and xpEvents[1].target == wolfId and xpEvents[1].amount == wolf.xpReward,
+            "the real death event awards the wolf's progression XP")
+        assert(player.level > 1 or (player.currentXP or 0) > 0,
+            "wolf XP advances the survivor's progression")
+
+        arrived, reason = game:arriveStoryArea("church")
+        assert(arrived, reason)
+        arrived, reason = game:arriveStoryArea("forest")
+        assert(arrived, reason)
+
+        local wolves = 0
+        for _, result in ipairs(world:query({"Actor"})) do
+            if result.components.Actor.prototypeId == "mad_blue_wolf" then wolves = wolves + 1 end
+        end
+        assert(wolves == 0, "a defeated story wolf must not respawn on forest reload")
+        assert(world:getComponent(wolfId, "Actor") == nil, "the original defeated wolf stays gone")
+        assert(game.visibleBoss == nil, "the defeated wolf is no longer visible as a boss")
+        assert(fog.explored[1][1] == true, "forest exploration survives the area reload")
+
+        local restoredLoot
+        for _, result in ipairs(world:query({"InventoryItem", "Position"})) do
+            if result.id == lootId or result.components.InventoryItem.itemId == "story_persistence_test_loot" then
+                restoredLoot = result
+                break
+            end
+        end
+        assert(restoredLoot and restoredLoot.components.InventoryItem.quantity == 2,
+            "loose loot survives leaving and revisiting the forest")
+
+        local restoredSurvivor
+        for _, result in ipairs(world:query({"Actor", "AIState", "Stats", "Position"})) do
+            if result.components.Actor.prototypeId == survivorPrototypeId
+                and result.components.Stats.current.hp == survivorHp
+                and result.components.Position.x == survivorPosition.x
+                and result.components.Position.y == survivorPosition.y then
+                restoredSurvivor = result
+                break
+            end
+        end
+        assert(restoredSurvivor, "a surviving actor retains its damaged HP across the area reload")
+        assert(game.gameState == "playing" and game.runLifecycle:isGameplayActionAllowed(),
+            "normal play remains available after returning to the forest")
+    end)
+
     register("inventory and character panels keep keys without leaking story shortcuts", function()
         local game, love = makeGame()
         game.story.panel = nil
