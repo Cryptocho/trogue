@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 无边框全屏与启动兼容
+
+- 影响的文件: `src/conf.lua`, `src/main.lua`, `src/runtime_smoke_extended.lua`, `tests/test_controls.lua`
+- 默认使用桌面无边框全屏，不切换显示器分辨率。窗口与绘图区域均为 2560×1440 时，普通启动不再因系统未授予全屏而退出。
+- 隔离测试仍检查实际的无边框全屏状态、固定尺寸及绘图区域。
+
 ### 底部操作台、背包键鼠与消耗品
 
 - 影响的文件: `src/main.lua`, `src/ui/layout_2k.lua`, `src/systems/inventory_ui.lua`, `src/systems/inventory_system.lua`, `src/runtime_smoke_extended.lua`, `tests/test_layout_2k.lua`, `tests/test_inventory_view.lua`, `tests/test_equipment.lua`

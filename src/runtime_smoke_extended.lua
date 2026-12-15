@@ -1,6 +1,6 @@
 -- Run graphical smoke only through tests/run_isolated_smoke.sh; never launch LÖVE directly.
 -- Native production smoke: tests/run_isolated_smoke.sh --artifacts-dir="$(pwd -P)/artifacts/.native-smoke" --smoke --smoke-captures="$(pwd -P)/artifacts/.native-smoke/captures"
--- The isolated display, exclusive fullscreen mode, drawable and captures are always 2560x1440.
+-- The isolated display, desktop fullscreen mode, drawable and captures are always 2560x1440.
 -- Captures: hud_calm, aim_in_motion, hud_missing_sprite_fallback, hud_combat,
 -- hud_hover_enemy, hud_hover_item, hud_hotbar_unlock_hover, hud_status,
 -- hud_status_overflow_hover, hud_boss, k_initial, k_allocated, bag_items,
@@ -110,9 +110,9 @@ function RuntimeSmokeExtended.assertNativeFullscreen(context)
     local clientWidth, clientHeight, flags = love.window.getMode()
     check(clientWidth == Layout.W and clientHeight == Layout.H and
         type(flags) == "table" and flags.fullscreen == true and
-        flags.fullscreentype == "exclusive" and flags.resizable == false,
+        flags.fullscreentype == "desktop" and flags.resizable == false,
         string.format(
-            "%s real window mode must be exclusive fullscreen 2560x1440 and non-resizable (got %sx%s, fullscreen=%s, type=%s, resizable=%s)",
+            "%s real window mode must be desktop fullscreen 2560x1440 and non-resizable (got %sx%s, fullscreen=%s, type=%s, resizable=%s)",
             context, tostring(clientWidth), tostring(clientHeight),
             tostring(flags and flags.fullscreen), tostring(flags and flags.fullscreentype),
             tostring(flags and flags.resizable)))

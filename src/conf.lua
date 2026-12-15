@@ -15,7 +15,7 @@ function love.conf(t)
     t.window.height = 1440
     t.window.resizable = false
     t.window.fullscreen = true
-    t.window.fullscreentype = "exclusive"
+    t.window.fullscreentype = "desktop"
     t.window.display = 1
     t.window.highdpi = false
     t.window.usedpiscale = false

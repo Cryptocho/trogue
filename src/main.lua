@@ -76,19 +76,26 @@ local function hasCommandLineFlag(flag, args)
     end
     return contains(args) or contains(arg)
 end
-local function validateNativeDisplayMode()
+
+local function validateNativeDisplayMode(smokeMode)
     local width, height, flags = love.window.getMode()
     local drawableWidth, drawableHeight = love.graphics.getDimensions()
-    if width == Viewport.WIDTH and height == Viewport.HEIGHT
-        and flags.fullscreen and flags.fullscreentype == "exclusive" and not flags.resizable
-        and drawableWidth == Viewport.WIDTH and drawableHeight == Viewport.HEIGHT then
+    -- Only the isolated test needs proof that fullscreen was granted.
+    if width ~= Viewport.WIDTH or height ~= Viewport.HEIGHT
+        or drawableWidth ~= Viewport.WIDTH or drawableHeight ~= Viewport.HEIGHT then
+        io.stderr:write(string.format(
+            "启动失败：需要 %d×%d 画布；当前窗口=%dx%d，绘图区域=%dx%d。请检查桌面分辨率。\n",
+            Viewport.WIDTH, Viewport.HEIGHT, width, height, drawableWidth, drawableHeight
+        ))
+    elseif smokeMode and not (flags.fullscreen and flags.fullscreentype == "desktop"
+        and flags.resizable == false) then
+        io.stderr:write(string.format(
+            "隔离测试失败：需要无边框全屏；全屏=%s，类型=%s，可调整大小=%s。\n",
+            tostring(flags.fullscreen), tostring(flags.fullscreentype), tostring(flags.resizable)
+        ))
+    else
         return true
     end
-    io.stderr:write(string.format(
-        "启动失败：仅支持 %d×%d 独占全屏；当前窗口=%dx%d，全屏=%s，类型=%s，绘图区域=%dx%d。\n",
-        Viewport.WIDTH, Viewport.HEIGHT, width, height, tostring(flags.fullscreen),
-        tostring(flags.fullscreentype), drawableWidth, drawableHeight
-    ))
     love.event.quit(1)
     return false
 end
@@ -347,7 +354,7 @@ end
 
 function love.load(args)
     game.smokeMode = hasCommandLineFlag("--smoke", args)
-    if not validateNativeDisplayMode() then return end
+    if not validateNativeDisplayMode(game.smokeMode) then return end
     love.graphics.setDefaultFilter("nearest", "nearest")
 
     game.gameHUD = GameHUD.create()

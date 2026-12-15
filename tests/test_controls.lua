@@ -692,7 +692,7 @@ return function(register)
         assertEqual(centerX, 1280, "camera centers the player's tile horizontally")
         assertEqual(centerY, 720, "camera centers the player's tile vertically")
     end)
-    register("LÖVE startup configuration requests only 2K exclusive fullscreen", function()
+    register("LÖVE requests borderless desktop fullscreen with a fixed 2K layout", function()
         local previousLove = rawget(_G, "love")
         _G.love = {}
         local ok, err = pcall(function()
@@ -702,7 +702,7 @@ return function(register)
             assertEqual(config.window.width, 2560)
             assertEqual(config.window.height, 1440)
             assertEqual(config.window.fullscreen, true)
-            assertEqual(config.window.fullscreentype, "exclusive")
+            assertEqual(config.window.fullscreentype, "desktop")
             assertEqual(config.window.display, 1)
             assertEqual(config.window.resizable, false)
             assertEqual(config.window.highdpi, false)
@@ -715,13 +715,48 @@ return function(register)
         if not ok then error(err, 0) end
     end)
 
-    register("display and boot failures terminate without an interactive error screen", function()
+    register("normal startup accepts a 2K window even when fullscreen was not granted", function()
+        local env = copyMethods(_G)
+        local flags = {fullscreen = false, fullscreentype = "exclusive", resizable = false}
+        local drawableWidth, starts, status = 2560, 0, nil
+        env.arg = {}
+        env.io = {stderr = {write = function() end}}
+        env.love = {
+            window = {getMode = function() return 2560, 1440, flags end},
+            graphics = {
+                getDimensions = function() return drawableWidth, 1440 end,
+                setDefaultFilter = function() end,
+            },
+            event = {quit = function(code) status = code end},
+        }
+        local game = assert(loadfile("src/main.lua", "t", env))()
+        function game:initializeFreshRun()
+            starts = starts + 1
+            self.world = require("src.core.ecs").createWorld()
+            self.events = require("src.core.events").createEventBus()
+            return {playerId = self.world:spawn({Player = {}})}
+        end
+        env.love.load({})
+        assertEqual(starts, 1)
+        assertEqual(status, nil)
+        flags.fullscreentype = "desktop"
+        env.love.load({})
+        assertEqual(starts, 2)
+        assertEqual(status, nil)
+        drawableWidth = 1920
+        env.love.load({})
+        assertEqual(starts, 2)
+        assertEqual(status, 1)
+    end)
+
+    register("smoke rejects windowed and exclusive modes before startup", function()
         local diagnostic, status
         local env = copyMethods(_G)
         env.io = {stderr = {write = function(_, text) diagnostic = text end}}
+        local flags = {fullscreen = false, fullscreentype = "desktop", resizable = false}
         env.love = {
             window = {getMode = function()
-                return 2560, 1440, {fullscreen = false, fullscreentype = "exclusive"}
+                return 2560, 1440, flags
             end},
             graphics = {getDimensions = function() return 2560, 1440 end},
             event = {quit = function(code) status = code end},
@@ -735,7 +770,11 @@ return function(register)
         env.love.load({"--smoke"})
         assertEqual(status, 1)
         assertEqual(game.world, nil)
-        assertTrue(diagnostic:find("独占全屏", 1, true))
+        assertTrue(diagnostic:find("无边框全屏", 1, true))
+        flags.fullscreen, flags.fullscreentype, status = true, "exclusive", nil
+        env.love.load({"--smoke"})
+        assertEqual(status, 1)
+        assertEqual(game.world, nil)
     end)
 
     register("closed right dock leaves the visible eastern tiles playable", function()
