@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### M5 叙事运行时与安全区域往返
+
+- 影响的文件: `src/main.lua`, `src/core/run_lifecycle.lua`, `src/core/story_areas.lua`, `src/core/story_controls.lua`, `src/data/prototypes/entities.lua`, `src/ui/game_hud.lua`, `src/ui/names.lua`, `tests/run_tests.lua`, `tests/test_boss_spawn.lua`, `tests/test_controls.lua`, `tests/test_forest_generation.lua`, `tests/test_story_areas.lua`, `tests/test_story_controls.lua`, `tests/test_story_runtime_callbacks.lua`
+- 将序章接入 ECS：村庄开局与角色确认、现有大剑技能/装备、守卫 +3 物理伤害与 40 点精力开局、游魂遭遇及狼战后继续探索。
+- 命名区域按地点保存地图、迷雾、物品、敌人状态与效果来源；校验安全落脚并避免把森林教堂入口当作返回落点。
+- 接入 M/J/F、故事面板键鼠和远处 NPC 自动寻路；动作演出期间锁定键鼠战术输入，遮挡敌人时优先攻击。
+- 保留背包与角色面板键盘导航；根序章/启程结局按 Escape 退出，取消修复失败时保留当前世界。
+- 针对延迟森林旅行、地图生成失败、面板输入与跨区效果来源新增定向回归。
+
 ### M5 序章故事状态与地图旅程
 
 - 影响的文件: `src/story/prologue.lua`, `tests/test_prologue.lua`, `tests/run_tests.lua`

@@ -152,7 +152,11 @@ local function createRunLifecycle(game, world, eventBus, options)
                 refreshTerminalCounters()
             end
         elseif isBoss(actor) then
-            if game.gameState == "playing" then
+            if game.story then
+                -- M5's wolf is an optional encounter, not a terminal victory.
+                -- The story banner is transient and the player keeps exploring.
+                game.storyVictoryUntil = (game.storyClock or 0) + 2.5
+            elseif game.gameState == "playing" then
                 enterTerminalState("victory")
             else
                 refreshTerminalCounters()

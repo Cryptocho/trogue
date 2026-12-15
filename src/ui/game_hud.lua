@@ -324,7 +324,9 @@ local function draw(game)
         mx, my = Viewport.mouseToLogical(mouseX, mouseY, love.graphics)
         if not mx then mx, my = -1, -1 end
     end
-    drawObjective(g, game)
+    -- StoryView owns the location, objective, and clock in M5. Preserve the
+    -- rest of the combat HUD without showing the old forest-only wolf quest.
+    if not game.story then drawObjective(g, game) end
     drawLog(g, game.combatFeedback)
     if game.visibleBoss then drawBoss(g, game.world, game.visibleBoss.id) end
     if not modal then drawInspect(g, game, id) end
