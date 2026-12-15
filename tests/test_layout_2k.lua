@@ -1,5 +1,6 @@
 -- Fixed 2560x1440 geometry and headless LÖVE callback tests.
 local Layout = require("src.ui.layout_2k")
+local Viewport = require("src.ui.viewport")
 
 local function assertTrue(value, message)
     if not value then error(message or "expected true", 2) end
@@ -26,7 +27,10 @@ local PERSISTENT = {"CONSOLE", "STATUS", "VITALS", "HP_BAR", "MP_BAR", "HOTBAR",
 local function makeHud()
     local env = {}
     for key, value in pairs(_G) do env[key] = value end
-    env.love = {}
+    local trace = {keys = {}, worldClicks = 0, drops = 0, casts = 0}
+    env.love = {
+        graphics = {getDimensions = function() return 2560, 1440 end},
+    }
     local bag = assert(loadfile("src/systems/inventory_ui.lua", "t", env))()
     env.require = function(name)
         if name == "src.systems.inventory_ui" then return bag end
@@ -47,13 +51,15 @@ local function makeHud()
         canUse = function() return true end,
         getAbilityDef = function(_, id) return require("src.data.definitions.ability").builtin[id] end,
     })
-    local trace = {keys = {}, worldClicks = 0, drops = 0, casts = 0}
     local handleKey = input.handleKey
     function input:handleKey(key, ...)
         table.insert(trace.keys, key)
         handleKey(self, key, ...)
     end
-    function input:handleClick() trace.worldClicks = trace.worldClicks + 1 end
+    function input:handleClick(x, y)
+        trace.worldClicks = trace.worldClicks + 1
+        trace.worldPoint = {x = x, y = y}
+    end
     input.handleAimClick = input.handleClick
     world.eventBus:on("InventoryDropItem", function() trace.drops = trace.drops + 1 end)
     world.eventBus:on("AbilityUse", function() trace.casts = trace.casts + 1 end)
@@ -282,5 +288,74 @@ return function(register)
             assertEqual(bag.cursorCol, 1)
             assertTrue(not bag:isHolding())
         end
+    end)
+
+    register("fitted pointer drives bag, hotbar, modal and world aim but rejects bars", function()
+        local game, callbacks, _, bag, trace = makeHud()
+        callbacks.graphics.getDimensions = function() return 1600, 1200 end
+        local fit = Viewport.presentation(1600, 1200)
+        local function physical(x, y)
+            return fit.x + x * fit.scale, fit.y + y * fit.scale
+        end
+
+        local skill = Layout.hotbarSlot(2)
+        local sx, sy = physical(skill.x + skill.w / 2, skill.y + skill.h / 2)
+        callbacks.mousepressed(sx, sy, 1)
+        assertEqual(game.selectedAbility, "gs_step_slash",
+            "fitted hotbar click selects the same skill")
+        assertEqual(trace.worldClicks, 0)
+
+        game:setInventoryVisible(true)
+        local cell = Layout.bagCell(1, 2)
+        local bx, by = physical(cell.x + cell.w / 2, cell.y + cell.h / 2)
+        callbacks.mousemoved(bx, by)
+        assertEqual(bag.cursorRow, 1)
+        assertEqual(bag.cursorCol, 2, "fitted bag hover resolves the native cell")
+        callbacks.mousepressed(bx, by, 1)
+        assertTrue(bag:isHolding(), "fitted bag click picks up the pointed item")
+        local inventory = game.world:getComponent(game.playerId, "Inventory")
+        assertEqual(inventory.slots[1][2], 2,
+            "dragging keeps the original slot reserved until placement commits")
+
+        callbacks.mousemoved(800, 100) -- top letterbox bar
+        assertEqual(bag.mouseFocus, false, "leaving the fitted canvas clears hover")
+        assertEqual(bag.cursorKind, nil, "the old cell is not left hovered")
+        callbacks.mousepressed(800, 100, 1)
+        assertTrue(bag:isHolding(), "bar click cannot drop or discard a held item")
+        assertEqual(trace.drops, 0)
+        assertEqual(inventory.slots[1][2], 2)
+        game:setInventoryVisible(false)
+
+        game.characterModal:open()
+        local allocated = 0
+        game.progression = {allocateAttribute = function(_, playerId, stat)
+            assertEqual(playerId, game.playerId)
+            assertEqual(stat, "strength")
+            allocated = allocated + 1
+            return true, "allocated"
+        end}
+        game.characterModal._buttons = {
+            {kind = "attr_plus", id = "strength", x = 1980, y = 240, w = 44, h = 44, enabled = true},
+        }
+        local mx, my = physical(2000, 260)
+        callbacks.mousepressed(800, 100, 1)
+        assertEqual(allocated, 0, "bar click cannot activate a modal button")
+        callbacks.mousepressed(mx, my, 1)
+        assertEqual(allocated, 1, "fitted modal click reaches its native button")
+
+        game.characterModal:close()
+        local wx, wy = physical(1280, 720)
+        callbacks.mousepressed(wx, wy, 1)
+        assertEqual(trace.worldClicks, 1, "fitted world click retains its direction target")
+        assertEqual(trace.worldPoint.x, 1280)
+        assertEqual(trace.worldPoint.y, 720)
+        game.inputSystem.aimMode = true
+        game.inputSystem.pendingAbilityId = "basic_attack"
+        callbacks.mousepressed(wx, wy, 1)
+        assertEqual(trace.worldClicks, 2, "aim click uses the same inverse transform")
+        assertEqual(trace.worldPoint.x, 1280)
+        assertEqual(trace.worldPoint.y, 720)
+        callbacks.mousepressed(800, 100, 1)
+        assertEqual(trace.worldClicks, 2, "bar click cannot issue a world/aim action")
     end)
 end

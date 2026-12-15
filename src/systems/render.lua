@@ -339,7 +339,9 @@ function RenderSystem:drawPassageMarker(x, y, isChurch)
     g.setColor(1, 1, 1, 1)
 end
 
-function RenderSystem:drawAimPreview(offsetX, offsetY, cameraX, cameraY, scale, screenW, screenH)
+function RenderSystem:drawAimPreview(
+    offsetX, offsetY, cameraX, cameraY, scale, screenW, screenH, pointerX, pointerY
+)
     local inputSystem = self._inputSystem
     if not inputSystem then
         self._inputSystem = self.world:getSystem("InputSystem")
@@ -367,13 +369,13 @@ function RenderSystem:drawAimPreview(offsetX, offsetY, cameraX, cameraY, scale, 
     end
     if not mapRenderer then return end
 
-    local mx, my = love.mouse.getPosition()
+    if type(pointerX) ~= "number" or type(pointerY) ~= "number" then return end
     screenW = screenW or love.graphics.getWidth()
     screenH = screenH or love.graphics.getHeight()
     scale = type(scale) == "number" and scale > 0 and scale
         or Viewport.worldScale(screenW, screenH)
     local tileX, tileY = Coordinates.screenToTile(
-        mx, my, cameraX, cameraY, screenW, screenH, scale
+        pointerX, pointerY, cameraX, cameraY, screenW, screenH, scale
     )
 
     local sx, sy = playerPos.x, playerPos.y

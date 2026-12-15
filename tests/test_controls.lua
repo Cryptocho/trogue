@@ -692,9 +692,11 @@ return function(register)
         assertEqual(centerX, 1280, "camera centers the player's tile horizontally")
         assertEqual(centerY, 720, "camera centers the player's tile vertically")
     end)
-    register("LÖVE requests borderless desktop fullscreen with a fixed 2K layout", function()
+    register("LÖVE requests borderless desktop fullscreen without overriding normal errors", function()
         local previousLove = rawget(_G, "love")
         _G.love = {}
+        local previousArg = rawget(_G, "arg")
+        _G.arg = {}
         local ok, err = pcall(function()
             dofile("src/conf.lua")
             local config = {window = {}, modules = {}}
@@ -710,12 +712,22 @@ return function(register)
             assertEqual(config.modules.audio, false)
             assertEqual(config.window.minwidth, nil)
             assertEqual(config.window.minheight, nil)
+            assertEqual(love.errorhandler, nil, "normal users retain LÖVE's debug handler")
+            _G.arg = {"--smoke"}
+            love.conf({window = {}, modules = {}})
+            assertTrue(type(love.errorhandler) == "function",
+                "smoke handler must be installed during early configuration")
         end)
         _G.love = previousLove
+        _G.arg = previousArg
         if not ok then error(err, 0) end
     end)
 
-    register("normal startup accepts a 2K window even when fullscreen was not granted", function()
+    register("normal startup accepts any drawable while smoke requires native 2K", function()
+        for _, moduleName in ipairs({"src.runtime_smoke", "src.runtime_smoke_extended",
+            "src.runtime_smoke_art"}) do
+            assertEqual(package.loaded[moduleName], nil, moduleName .. " starts unloaded")
+        end
         local env = copyMethods(_G)
         local flags = {fullscreen = false, fullscreentype = "exclusive", resizable = false}
         local drawableWidth, starts, status = 2560, 0, nil
@@ -739,20 +751,21 @@ return function(register)
         env.love.load({})
         assertEqual(starts, 1)
         assertEqual(status, nil)
-        flags.fullscreentype = "desktop"
-        env.love.load({})
-        assertEqual(starts, 2)
-        assertEqual(status, nil)
         drawableWidth = 1920
         env.love.load({})
-        assertEqual(starts, 2)
-        assertEqual(status, 1)
+        assertEqual(starts, 2, "normal startup must not reject a non-native drawable")
+        assertEqual(status, nil)
+        for _, moduleName in ipairs({"src.runtime_smoke", "src.runtime_smoke_extended",
+            "src.runtime_smoke_art"}) do
+            assertEqual(package.loaded[moduleName], nil, "normal startup leaves " .. moduleName .. " unloaded")
+        end
     end)
 
     register("smoke rejects windowed and exclusive modes before startup", function()
         local diagnostic, status
         local env = copyMethods(_G)
         env.io = {stderr = {write = function(_, text) diagnostic = text end}}
+        env.arg = {"--smoke"}
         local flags = {fullscreen = false, fullscreentype = "desktop", resizable = false}
         env.love = {
             window = {getMode = function()
@@ -762,6 +775,7 @@ return function(register)
             event = {quit = function(code) status = code end},
         }
         assert(loadfile("src/conf.lua", "t", env))()
+        env.love.conf({window = {}, modules = {}})
         local exit = env.love.errorhandler("test boot error")
         assertTrue(diagnostic:find("test boot error", 1, true))
         assertEqual(exit(), 1)
@@ -786,8 +800,12 @@ return function(register)
         local mx, my = 1840, 720 -- seven tiles east, inside the closed dock
         env.love = {
             mouse = {getPosition = function() return mx, my end},
-            graphics = {clear = noop, push = noop, scale = function(n) scale = n end,
-                pop = function() scale = 1 end},
+            graphics = {
+                clear = noop, push = noop, origin = noop, setScissor = noop,
+                translate = noop, getDimensions = function() return 2560, 1440 end,
+                scale = function(n) scale = n end,
+                pop = function() scale = 1 end,
+            },
         }
         local game = assert(loadfile("src/main.lua", "t", env))()
         game.world, game.inputSystem = f.world, f.inputSystem
@@ -931,7 +949,10 @@ return function(register)
         local mx, my, projectedX, projectedY
         local env = copyMethods(_G)
         env.love = {mouse = {getPosition = function() return mx, my end},
-            graphics = {clear = noop, push = noop, scale = noop, pop = noop}}
+            graphics = {clear = noop, push = noop, pop = noop, origin = noop,
+                setScissor = noop, translate = noop, getDimensions = function()
+                    return 2560, 1440
+                end, scale = noop}}
         local game = assert(loadfile("src/main.lua", "t", env))()
         game.world, game.inputSystem = f.world, f.inputSystem
         game.combatFeedback = {drawScreen = function(_, project)

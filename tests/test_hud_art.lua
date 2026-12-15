@@ -4,6 +4,11 @@
 local GameHUD = require("src.ui.game_hud")
 local Layout = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
+local Viewport = require("src.ui.viewport")
+local CharacterModal = require("src.ui.character_modal")
+local Names = require("src.ui.names")
+local Coordinates = require("src.core.coordinates")
+local RenderSystem = require("src.systems.render")
 
 local function assertTrue(value, message)
     if not value then error(message or "expected true", 2) end
@@ -18,6 +23,7 @@ local IMAGE_SIZES = {
     ["assets/ui/tex_void.png"] = {128, 128},
     ["assets/ui/insignia_satchel.png"] = {32, 32},
     ["assets/ui/insignia_wolf.png"] = {32, 32},
+    ["assets/ui/engraving.png"] = {408, 28},
     ["assets/ui/lock.png"] = {16, 16},
     ["assets/ui/victory.png"] = {416, 116},
     ["assets/ui/gameover.png"] = {416, 116},
@@ -176,6 +182,210 @@ return function(register)
             end
             for _, call in ipairs(calls.prints) do if call.text == "93" then turns = true end end
             assertTrue(image and turns, "death artwork and the real snapshot must be visible")
+        end)
+    end)
+
+    register("polled HUD and character hover share the fitted pointer inverse", function()
+        withLove(function(graphics, calls)
+            graphics.getDimensions = function() return 1600, 1200 end
+            local fit = Viewport.presentation(1600, 1200)
+            local slot = Layout.hotbarSlot(1)
+            local physicalX = fit.x + (slot.x + slot.w / 2) * fit.scale
+            local physicalY = fit.y + (slot.y + slot.h / 2) * fit.scale
+            love.mouse.getPosition = function() return physicalX, physicalY end
+            local game = {world = makeWorld(1), gameState = "playing"}
+            assertTrue(GameHUD.draw(game))
+            local sawSkillHint = false
+            for _, entry in ipairs(calls.prints) do
+                if entry.text == Names.SKILL.basic_attack then sawSkillHint = true end
+            end
+            assertTrue(sawSkillHint, "fitted HUD polling must hover the logical hotbar slot")
+            for _, path in ipairs(calls.images) do
+                assertTrue(IMAGE_SIZES[path] ~= nil, "unexpected or legacy UI texture loaded: " .. path)
+            end
+            assertTrue(#calls.images > 0, "real current UI art was exercised")
+
+            local modal = CharacterModal.create()
+            modal:open()
+            local plus = Layout.attributePlus(1)
+            physicalX = fit.x + (plus.x + plus.w / 2) * fit.scale
+            physicalY = fit.y + (plus.y + plus.h / 2) * fit.scale
+            local progression = {
+                getState = function() return {attributes = {strength = 5}} end,
+                getSkillOptions = function() return {} end,
+            }
+            calls.colors = {}
+            assertTrue(modal:draw({world = makeWorld(1)}, progression))
+            local sawModalHover = false
+            for _, color in ipairs(calls.colors) do
+                if color[1] == 0.86 and color[2] == 0.88 and color[3] == 0.80
+                    and color[4] == 0.65 then
+                    sawModalHover = true
+                end
+            end
+            assertTrue(sawModalHover, "fitted modal polling must hover the logical attribute button")
+
+            physicalX, physicalY = 800, 100 -- letterbox bar
+            calls.colors = {}
+            assertTrue(modal:draw({world = makeWorld(1)}, progression))
+            sawModalHover = false
+            for _, color in ipairs(calls.colors) do
+                if color[1] == 0.86 and color[2] == 0.88 and color[3] == 0.80
+                    and color[4] == 0.65 then
+                    sawModalHover = true
+                end
+            end
+            assertTrue(not sawModalHover, "letterbox bars do not retain stale modal hover")
+        end)
+    end)
+
+    register("aim preview consumes the fitted logical pointer and ignores letterbox bars", function()
+        withLove(function(graphics)
+            graphics.getDimensions = function() return 1600, 1200 end
+            local fit = Viewport.presentation(1600, 1200)
+            local cameraX, cameraY = 10, 10
+            local offsetX, offsetY =
+                Coordinates.cameraOffsets(cameraX, cameraY, Layout.W, Layout.H, Layout.WORLD_SCALE)
+            local targetX, targetY = 12, 10
+            local worldX, worldY = Coordinates.tileToWorld(targetX, targetY)
+            local logicalX, logicalY = Coordinates.projectWorldPoint(
+                worldX + Coordinates.TILE_SIZE / 2,
+                worldY + Coordinates.TILE_SIZE / 2, offsetX, offsetY, Layout.WORLD_SCALE)
+            local rawX = fit.x + logicalX * fit.scale
+            local rawY = fit.y + logicalY * fit.scale
+            local pointerX, pointerY = Viewport.mouseToLogical(rawX, rawY, graphics)
+            local observedTarget, rangeCalls
+            rangeCalls = 0
+            local ability = {
+                rangeFunc = function(_, _, x, y)
+                    observedTarget = {x = x, y = y}
+                    rangeCalls = rangeCalls + 1
+                    return {{x = x, y = y}}
+                end,
+                effectAreaFunc = function(_, _, x, y) return {{x = x, y = y}} end,
+            }
+            local input = {
+                ruleEngine = {getAbilityDef = function() return ability end},
+                isInAimMode = function() return true end,
+                getPendingAbility = function() return "basic_attack" end,
+            }
+            local map = {
+                width = 60, height = 60,
+                isSolid = function() return false end,
+            }
+            local world = {
+                getSystem = function(_, name)
+                    if name == "InputSystem" then return input end
+                    if name == "MapRenderer" then return map end
+                end,
+                query = function(_, names)
+                    if names[1] == "Player" then
+                        return {{id = 1, components = {Position = {x = cameraX, y = cameraY}}}}
+                    end
+                    return {}
+                end,
+            }
+            local renderer = setmetatable({world = world, _inputSystem = input, _mapRenderer = map},
+                {__index = RenderSystem})
+            renderer:drawAimPreview(0, 0, cameraX, cameraY, Layout.WORLD_SCALE,
+                Layout.W, Layout.H, pointerX, pointerY)
+            assertTrue(observedTarget and observedTarget.x == targetX and observedTarget.y == targetY,
+                "aim target must follow the fitted inverse pointer transform")
+
+            pointerX, pointerY = Viewport.mouseToLogical(800, 100, graphics)
+            assertTrue(pointerX == nil and pointerY == nil, "letterbox pointer is rejected")
+            renderer:drawAimPreview(0, 0, cameraX, cameraY, Layout.WORLD_SCALE,
+                Layout.W, Layout.H, pointerX, pointerY)
+            assertTrue(rangeCalls == 1, "bar pointer must not preview a stale world target")
+        end)
+    end)
+
+    register("character modal commits delegate once and preserve rejected progression state", function()
+        local modal = CharacterModal.create({
+            onAttributeSpent = function() error("callback bug") end,
+        })
+        local canCalls, allocateCalls = 0, 0
+        local progression = {
+            canAllocateAttribute = function()
+                canCalls = canCalls + 1
+                error("redundant availability query")
+            end,
+            allocateAttribute = function()
+                allocateCalls = allocateCalls + 1
+                return false, "not enough points"
+            end,
+        }
+        local ok, reason = modal:spendAttribute(1, progression, "strength")
+        assertTrue(not ok, "progression rejection remains a no-op")
+        assertTrue(reason == "not enough points")
+        assertTrue(canCalls == 0 and allocateCalls == 1,
+            "commit calls the validating progression operation exactly once")
+
+        progression.allocateAttribute = function()
+            allocateCalls = allocateCalls + 1
+            return true, {points = 0}
+        end
+        ok, reason = pcall(function() modal:spendAttribute(1, progression, "strength") end)
+        assertTrue(not ok and tostring(reason):find("callback bug", 1, true),
+            "callback errors remain visible after a successful commit")
+
+        local unlockChecks, unlockCalls = 0, 0
+        local rejected = modal:unlockSkill(1, {
+            canUnlockSkill = function()
+                unlockChecks = unlockChecks + 1
+                error("redundant unlock query")
+            end,
+            unlockSkill = function()
+                unlockCalls = unlockCalls + 1
+                return false, "locked by progression"
+            end,
+        }, "gs_heavy_cleave")
+        assertTrue(not rejected)
+        assertTrue(unlockChecks == 0 and unlockCalls == 1,
+            "skill commit delegates to the single validating operation")
+    end)
+
+    register("character modal propagates display, state and progression failures", function()
+        withLove(function()
+            local modal = CharacterModal.create()
+            modal:open()
+            local context = {world = makeWorld(1)}
+
+            local ok, err = pcall(function()
+                modal:draw(context, {getState = function() error("state bug") end})
+            end)
+            assertTrue(not ok and tostring(err):find("state bug", 1, true),
+                "progression state errors must not be hidden")
+
+            ok, err = pcall(function()
+                modal:draw(context, {
+                    getState = function() return {} end,
+                    getSkillOptions = function() error("progression display bug") end,
+                })
+            end)
+            assertTrue(not ok and tostring(err):find("progression display bug", 1, true),
+                "progression display errors must not be hidden")
+
+            local brokenWorld = makeWorld(1)
+            brokenWorld.getComponent = function() error("component bug") end
+            ok, err = pcall(function()
+                modal:draw({world = brokenWorld}, {getState = function() return {} end})
+            end)
+            assertTrue(not ok and tostring(err):find("component bug", 1, true),
+                "component query errors must not be hidden")
+        end)
+    end)
+
+    register("character modal still renders valid absent optional state", function()
+        withLove(function()
+            local modal = CharacterModal.create()
+            modal:open()
+            local world = {
+                query = function() return {} end,
+                getComponent = function() return nil end,
+            }
+            assertTrue(modal:draw({world = world}, nil),
+                "missing player/progression data is a valid empty display")
         end)
     end)
 

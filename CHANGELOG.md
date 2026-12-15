@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 固定 2K 布局按比例呈现
+
+- 影响的文件: `SPEC.md`, `src/conf.lua`, `src/main.lua`, `src/systems/inventory_ui.lua`, `src/systems/render.lua`, `src/ui/character_modal.lua`, `src/ui/game_hud.lua`, `src/ui/viewport.lua`, `tests/test_controls.lua`, `tests/test_hud_art.lua`, `tests/test_inventory_view.lua`, `tests/test_layout_2k.lua`, `tests/test_viewport_ui.lua`
+- 普通启动不再因桌面窗口或绘图区域不是 2560×1440 而退出；唯一 authored 2K 布局在其他尺寸使用居中的等比呈现与同一逆向鼠标映射。绘制严格裁切到画布，黑边不参与悬停、点击、拾取或瞄准；世界仍使用原有逻辑 5× 缩放。烟测错误处理仅由 `--smoke` 提前安装，正常启动保留 LÖVE 默认错误界面。
+- 增加 2K identity、1080p、更大画布、非 16:9 黑边、HUD/角色悬停、背包与世界/瞄准点击回归；不运行小分辨率 GUI 测试。
+- 角色面板使用同一悬停逆变换；属性/技能提交只调用一次 progression 验证操作，组件、状态、显示与回调错误不再被静默吞掉。
+
 ### 无边框全屏与启动兼容
 
 - 影响的文件: `src/conf.lua`, `src/main.lua`, `src/runtime_smoke_extended.lua`, `tests/test_controls.lua`

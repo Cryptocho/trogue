@@ -616,4 +616,33 @@ return function(register)
                 id .. " must own a ground icon")
         end
     end)
+
+    register("stationary letterbox pointer preserves first-cell and keyboard focus", function()
+        withLove(function(graphics)
+            local world, _, _, key = realBag()
+            graphics.getDimensions = function() return 1600, 1200 end
+            love.mouse.getPosition = function() return 800, 100 end -- top bar
+
+            InventoryUI:draw(world)
+            assertEqual(InventoryUI.cursorKind, "bag_cell",
+                "opening outside the canvas keeps the default first-cell cursor")
+            assertEqual(InventoryUI.cursorRow, 1)
+            assertEqual(InventoryUI.cursorCol, 1)
+
+            InventoryUI:handleKey("right", world)
+            InventoryUI:draw(world)
+            InventoryUI:handleMouseMoved(nil, nil) -- stationary bar pointer, polled per frame
+            InventoryUI:draw(world)
+            assertEqual(InventoryUI.cursorKind, "bag_cell",
+                "stationary bar polling must not clear the keyboard cursor")
+            assertEqual(InventoryUI.cursorRow, 1)
+            assertEqual(InventoryUI.cursorCol, 2)
+
+            InventoryUI:handleKey("down", world)
+            InventoryUI:handleKey("down", world)
+            InventoryUI:handleKey("return", world)
+            assertEqual(InventoryUI.heldItemKey, key,
+                "keyboard selection after an off-canvas frame still picks the item")
+        end)
+    end)
 end

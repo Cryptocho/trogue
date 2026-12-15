@@ -3,6 +3,7 @@
 local Layout = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
 local Names = require("src.ui.names")
+local Viewport = require("src.ui.viewport")
 local Ability = require("src.data.definitions.ability")
 local Items = require("src.data.definitions.item")
 local P, text = Skin.PAL, Skin.text
@@ -318,7 +319,11 @@ local function draw(game)
     if not id then return false end
     local mx, my = -1, -1
     local modal = game.inventoryVisible or (game.characterModal and game.characterModal:isOpen())
-    if not modal and love.mouse and love.mouse.getPosition then mx, my = love.mouse.getPosition() end
+    if not modal and love.mouse and love.mouse.getPosition then
+        local mouseX, mouseY = love.mouse.getPosition()
+        mx, my = Viewport.mouseToLogical(mouseX, mouseY, love.graphics)
+        if not mx then mx, my = -1, -1 end
+    end
     drawObjective(g, game)
     drawLog(g, game.combatFeedback)
     if game.visibleBoss then drawBoss(g, game.world, game.visibleBoss.id) end

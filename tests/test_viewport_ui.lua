@@ -1,5 +1,4 @@
--- Fixed 2K viewport contract. The product has exactly one native canvas:
--- 2560x1440 at world scale 5. There is no 320/640 mode and no resize path.
+-- Fixed authored 2K composition with one centered aspect-fit presentation transform.
 local Viewport = require("src.ui.viewport")
 local Layout = require("src.ui.layout_2k")
 local GameHUD = require("src.ui.game_hud")
@@ -20,6 +19,102 @@ end
 return function(register)
     register("world scale is a fixed 5x at the native canvas", function()
         assertEqual(Viewport.worldScale(2560, 1440), 5, "world scale at 2560x1440")
+    end)
+
+    register("presentation maps native 2K to an exact identity", function()
+        local transform = Viewport.presentation(2560, 1440)
+        assertEqual(transform.scale, 1)
+        assertEqual(transform.x, 0)
+        assertEqual(transform.y, 0)
+        assertEqual(transform.width, 2560)
+        assertEqual(transform.height, 1440)
+        local x, y = Viewport.toLogical(1280, 720, 2560, 1440)
+        assertEqual(x, 1280)
+        assertEqual(y, 720)
+    end)
+
+    register("presentation fits 1080p and larger 16:9 drawables uniformly", function()
+        local hd = Viewport.presentation(1920, 1080)
+        assertEqual(hd.scale, 0.75)
+        assertEqual(hd.x, 0)
+        assertEqual(hd.y, 0)
+        local x, y = Viewport.toLogical(960, 540, 1920, 1080)
+        assertEqual(x, 1280)
+        assertEqual(y, 720)
+
+        local larger = Viewport.presentation(3840, 2160)
+        assertEqual(larger.scale, 1.5)
+        assertEqual(larger.x, 0)
+        assertEqual(larger.y, 0)
+        x, y = Viewport.toLogical(1920, 1080, 3840, 2160)
+        assertEqual(x, 1280)
+        assertEqual(y, 720)
+    end)
+
+    register("non-16:9 drawables center bars and reject every bar pointer", function()
+        local transform = Viewport.presentation(1600, 1200)
+        assertEqual(transform.scale, 0.625)
+        assertEqual(transform.x, 0)
+        assertEqual(transform.y, 150)
+        assertEqual(transform.width, 1600)
+        assertEqual(transform.height, 900)
+        local x, y = Viewport.toLogical(800, 600, 1600, 1200)
+        assertEqual(x, 1280)
+        assertEqual(y, 720)
+        x, y = Viewport.toLogical(800, 149.999, 1600, 1200)
+        assertEqual(x, nil, "top bar rejects pointer")
+        assertEqual(y, nil)
+        x, y = Viewport.toLogical(800, 1050, 1600, 1200)
+        assertEqual(x, nil, "bottom bar rejects pointer")
+        assertEqual(y, nil)
+    end)
+
+    register("draw scopes the unchanged 2K composition inside the centered drawable", function()
+        local operations = {}
+        local env = {}
+        for key, value in pairs(_G) do env[key] = value end
+        env.love = {
+            graphics = {
+                getDimensions = function() return 1600, 1200 end,
+                push = function(mode) operations[#operations + 1] = {"push", mode} end,
+                pop = function() operations[#operations + 1] = {"pop"} end,
+                origin = function() operations[#operations + 1] = {"origin"} end,
+                clear = function() operations[#operations + 1] = {"clear"} end,
+                setScissor = function(...)
+                    operations[#operations + 1] = {"scissor", ...}
+                end,
+                translate = function(x, y) operations[#operations + 1] = {"translate", x, y} end,
+                scale = function(value) operations[#operations + 1] = {"scale", value} end,
+            },
+            mouse = {getPosition = function() return 800, 100 end},
+        }
+        local game = assert(loadfile("src/main.lua", "t", env))()
+        game.world = {
+            query = function() return {} end,
+            getSystem = function() return nil end,
+        }
+        game.gameState = "gameover" -- no gameplay HUD/feedback dependencies
+        env.love.draw()
+        assertEqual(game.lastWorldWidth, 2560, "composition remains native 2K")
+        assertEqual(game.lastWorldHeight, 1440)
+        assertEqual(game.lastWorldScale, 5, "world zoom remains 5x")
+        local expected = {push = false, clear = false, scissor = false,
+            translate = false, scale = false}
+        for _, op in ipairs(operations) do
+            if op[1] == "push" and op[2] == "all" then expected.push = true end
+            if op[1] == "clear" then expected.clear = true end
+            if op[1] == "scissor" and op[2] == 0 and op[3] == 150
+                and op[4] == 1600 and op[5] == 900 then
+                expected.scissor = true
+            end
+            if op[1] == "translate" and op[2] == 0 and op[3] == 150 then
+                expected.translate = true
+            end
+            if op[1] == "scale" and op[2] == 0.625 then expected.scale = true end
+        end
+        assertTrue(expected.push and expected.clear and expected.scissor
+            and expected.translate and expected.scale,
+            "letterbox bars are cleared and the full authored composition is clipped")
     end)
 
     register("ui scale is a fixed 2x art pixel", function()

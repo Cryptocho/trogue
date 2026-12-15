@@ -2,6 +2,7 @@ local ItemDef = require("src.data.definitions.item")
 local Skin = require("src.ui.skin")
 local Layout = require("src.ui.layout_2k")
 local Names = require("src.ui.names")
+local Viewport = require("src.ui.viewport")
 
 local GRID_COLS = Layout.BAG.cols
 local GRID_ROWS = Layout.BAG.rows
@@ -135,24 +136,44 @@ local function focusMouse(self, x, y)
     local kind, a, b = Layout.hitTest(x, y, "bag")
     self.mouseX, self.mouseY = x, y
     self.mouseFocus = true
+    self.pointerSeeded = true
     self.cursorKind = kind
     self.cursorSlot = kind == "equip_socket" and a or nil
     if kind == "bag_cell" then self.cursorRow, self.cursorCol = a, b end
 end
 
 function InventoryUI:handleMouseMoved(x, y)
+    if type(x) ~= "number" or type(y) ~= "number" then
+        if self.mouseX ~= nil or self.mouseY ~= nil or self.mouseFocus then
+            self:clearMouseFocus()
+        end
+        return
+    end
     if x ~= self.mouseX or y ~= self.mouseY then focusMouse(self, x, y) end
+end
+
+function InventoryUI:clearMouseFocus()
+    self.mouseX, self.mouseY = nil, nil
+    self.mouseFocus = false
+    self.cursorKind, self.cursorSlot = nil, nil
+    self.pointerSeeded = true
 end
 
 -- The pointer may already be over the bag when it opens, even before the
 -- first frame. Otherwise start with the usual first-cell keyboard cursor.
 local function seedPointer(self)
-    if self.mouseX or not (love and love.mouse and love.mouse.getPosition) then return end
-    local x, y = love.mouse.getPosition()
-    if Layout.inside(Layout.DOCK, x, y) then
+    if self.pointerSeeded or not (love and love.mouse and love.mouse.getPosition) then return end
+    local mouseX, mouseY = love.mouse.getPosition()
+    local x, y = Viewport.mouseToLogical(mouseX, mouseY, love.graphics)
+    self.pointerSeeded = true
+    if not x then
+        self.mouseX, self.mouseY = nil, nil
+        self.mouseFocus = false
+    elseif Layout.inside(Layout.DOCK, x, y) then
         focusMouse(self, x, y)
     else
         self.mouseX, self.mouseY = x, y
+        self.mouseFocus = false
     end
 end
 
@@ -464,6 +485,7 @@ end
 
 function InventoryUI:handleMouse(x, y, button, world)
     if button ~= 1 and button ~= 2 then return end
+    if type(x) ~= "number" or type(y) ~= "number" then return end
     focusMouse(self, x, y)
     if self.cursorSlot then
         self:_selectSocket(world, button)
@@ -549,6 +571,7 @@ function InventoryUI:resetCursor()
     self.mouseFocus = false
     self.cursorRow = 1
     self.cursorCol = 1
+    self.pointerSeeded = false
     self:_clearHeld()
 end
 

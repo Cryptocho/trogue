@@ -6,6 +6,7 @@
 local Layout = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
 local Names = require("src.ui.names")
+local Viewport = require("src.ui.viewport")
 
 local CharacterModal = {}
 
@@ -51,26 +52,31 @@ end
 local drawText = Skin.text
 
 local function hovered(rect)
-    if not love.mouse or not love.mouse.getPosition then return false end
-    return Layout.inside(rect, love.mouse.getPosition())
+    local loveApi = rawget(_G, "love")
+    if type(loveApi) ~= "table" or type(loveApi.mouse) ~= "table"
+        or type(loveApi.mouse.getPosition) ~= "function" then
+        return false
+    end
+    local mouseX, mouseY = loveApi.mouse.getPosition()
+    local x, y = Viewport.mouseToLogical(mouseX, mouseY, loveApi.graphics)
+    return x ~= nil and Layout.inside(rect, x, y)
 end
 
 local function getComponent(world, entityId, name)
     if world and type(world.getComponent) == "function" and entityId ~= nil then
-        local ok, component = pcall(world.getComponent, world, entityId, name)
-        if ok then return component end
+        return world:getComponent(entityId, name)
     end
     return nil
 end
 
 local function getPlayerId(game, world)
     if type(game) == "table" and type(game.getPlayerId) == "function" then
-        local ok, id = pcall(game.getPlayerId, game)
-        if ok and id ~= nil then return id end
+        local id = game:getPlayerId()
+        if id ~= nil then return id end
     end
     if world and type(world.query) == "function" then
-        local ok, players = pcall(world.query, world, {"Player", "Position"})
-        if ok and type(players) == "table" and players[1] then
+        local players = world:query({"Player", "Position"})
+        if type(players) == "table" and players[1] then
             return players[1].id or players[1].entityId
         end
     end
@@ -80,8 +86,8 @@ end
 local function getSkillOptions(progression, playerId, ability)
     local byId = {}
     if progression and type(progression.getSkillOptions) == "function" then
-        local ok, options = pcall(progression.getSkillOptions, progression, playerId)
-        if ok and type(options) == "table" then
+        local options = progression:getSkillOptions(playerId)
+        if type(options) == "table" then
             for _, option in ipairs(options) do
                 if type(option) == "table" and type(option.id) == "string" then
                     byId[option.id] = option
@@ -111,8 +117,8 @@ end
 
 local function getState(world, playerId, progression)
     if progression and type(progression.getState) == "function" then
-        local ok, state = pcall(progression.getState, progression, playerId)
-        if ok and type(state) == "table" then return state end
+        local state = progression:getState(playerId)
+        if type(state) == "table" then return state end
     end
     return {}
 end
@@ -124,7 +130,7 @@ end
 
 local function callCallback(callbacks, name, ...)
     if type(callbacks) ~= "table" or type(callbacks[name]) ~= "function" then return end
-    pcall(callbacks[name], ...)
+    callbacks[name](...)
 end
 
 -- ---------------------------------------------------------------- drawing
@@ -357,12 +363,7 @@ local function createModal(callbacks)
         if type(progression) ~= "table" or type(progression.allocateAttribute) ~= "function" then
             return false, "invalid attribute allocation"
         end
-        if type(progression.canAllocateAttribute) == "function" then
-            local ok, allowed, reason = pcall(progression.canAllocateAttribute, progression, playerId, stat)
-            if not ok or allowed ~= true then return false, reason or "cannot allocate attribute" end
-        end
-        local ok, result, detail = pcall(progression.allocateAttribute, progression, playerId, stat)
-        if not ok then return false, result end
+        local result, detail = progression:allocateAttribute(playerId, stat)
         if result then callCallback(self.callbacks, "onAttributeSpent", playerId, stat, detail) end
         return result == true, detail
     end
@@ -372,12 +373,7 @@ local function createModal(callbacks)
             or type(progression.unlockSkill) ~= "function" then
             return false, "invalid skill unlock"
         end
-        if type(progression.canUnlockSkill) == "function" then
-            local ok, allowed, reason = pcall(progression.canUnlockSkill, progression, playerId, abilityId)
-            if not ok or allowed ~= true then return false, reason or "cannot unlock skill" end
-        end
-        local ok, result, detail = pcall(progression.unlockSkill, progression, playerId, abilityId)
-        if not ok then return false, result end
+        local result, detail = progression:unlockSkill(playerId, abilityId)
         if result then callCallback(self.callbacks, "onSkillUnlocked", playerId, abilityId, detail) end
         return result == true, detail
     end

@@ -40,7 +40,7 @@ All changes **must** follow `AGENTS.md`:
 
 1. **No OOP / Metatables in Gameplay or Components:** Components are pure data tables (`src/components/*.lua`). Definitions use factory functions (`src/data/definitions/*.lua`). Core modules use factory functions. Systems use `function SystemName:method(...)`. Only `World:query()` read-only proxies may use metatables.
 2. **Event-Driven Rule Pipeline:** Combat mutations flow through `RuleEngine` and `EventBus` (`AbilityUse` → `DamageRequest` / `HealRequest` / `BuffApplyRequest` / `KnockbackRequest` → `DamageDealt` / `AttackMissed` / `HealingApplied` / `BuffAdded` / `EntityDied`). Do not scatter damage math into `InputSystem`, `MovementSystem`, or `AISystem`.
-3. **1-Based Tile Coordinates:** Keep `Config.TILE_SIZE = 16`, a fixed integer world scale of 5, and `Coordinates` pure functions consistent. The only product canvas is native 2560×1440 fullscreen; HUD and Chinese text use screen-space coordinates and are not magnified with the world.
+3. **1-Based Tile Coordinates:** Keep `Config.TILE_SIZE = 16`, a fixed integer world scale of 5, and `Coordinates` pure functions consistent. The sole authored layout and visual-acceptance canvas is 2560×1440, not a launch-size restriction. Request desktop fullscreen and aspect-fit this same composition centered in other drawable sizes, with bars and the same inverse pointer transform; do not add alternate layouts. HUD and Chinese text use authored screen-space coordinates and are not magnified relative to the world.
 4. **LÖVE2D File I/O:** Use `love.filesystem.read(...)` / `love.graphics.newImage(...)` relative to `src/` (never `io.open("src/...")`).
 5. **No Keybinding Collisions:** Existing keys are `w/a/s/d` + arrows + `q/e/z/c` (movement/diagonals), `space` (wait), `1`–`5` (skills), `tab`/`i` (inventory), `p` (pickup), `escape` (cancel/close). Use **`k`** for Character/Skill modal and **`r`** for Run Restart (only when dead or after victory).
 6. **Testing Rule (Headless Unit + Guarded Fullscreen Smoke):** Run `luajit tests/run_tests.lua` for the rules. Run real graphical smoke only through the reviewed private Xvfb launcher below; confirm the actual fullscreen flag and native 2560×1440 drawable, then run scripted input, draw and application assertions. Exit via `love.event.quit(0/1)`; no windowed or smaller smoke variants.
@@ -273,7 +273,7 @@ Adapted from `doc/Story/story.md`:
 
 #### Fixed Composition
 
-- The product and its visual acceptance use exactly **2560×1440 fullscreen**. Author the layout at that size; there are no responsive/small-screen presentation modes. Use 16 px tiles at 5× nearest-neighbor and preserve fog, line-of-sight and tactical controls. Keep floating Chinese labels and all UI typography in native screen space, even when following moving world entities.
+- The sole authored layout and visual acceptance use **2560×1440**; this is not a requirement to launch at that resolution. Request desktop fullscreen and center the same layout under one aspect-preserving presentation transform at other drawable sizes, with letterbox bars and a shared inverse pointer transform. Do not add responsive profiles or alternate layouts. Use 16 px tiles at 5× nearest-neighbor and preserve fog, line-of-sight and tactical controls. Keep floating Chinese labels and all UI typography in authored screen space, even when following moving world entities.
 - Use official *Stoneshard* screenshots as references for combat information hierarchy and contextual panels, not as source art. Keep the world and actors as the visual focus. Use a single stable bottom action console with safe margins, a subordinate log, contextual details, and a high-contrast boss-only HP strip with no duplicate world bar.
 - Use a right-docked character/skill panel and inventory pane that preserve the central combat area. The initial 2K skill view shows the five numbered Greatsword skills and Brutal Training without scrolling. Preserve the 10×8 inventory, four equip slots, translucent rarity and separate focus treatment. Frame edges must be fully closed wherever a control uses a border; avoid stretching decoration or letting borders compete with icons and type.
 
@@ -323,7 +323,7 @@ Create a lightweight headless test runner `tests/run_tests.lua` runnable via:
 ```bash
 luajit tests/run_tests.lua
 ```
-Run the `--smoke` path on the sole native 2K fullscreen mode. It exercises real LÖVE2D resources, fullscreen/display assertions, screen-space UI and capture, church round-trip, actual keyboard/mouse callbacks, aiming, inventory and run reset. Failure exits nonzero:
+Run the `--smoke` path only in the guarded native 2K desktop-fullscreen environment. This is the strict GUI-smoke acceptance boundary, not a normal launch restriction. It exercises real LÖVE2D resources, actual fullscreen/display assertions, presented viewport/input, screen-space UI and capture, church round-trip, actual keyboard/mouse callbacks, aiming, inventory and run reset. Smaller-resolution GUI tests are not part of this suite. Failure exits nonzero:
 ```bash
 tests/run_isolated_smoke.sh --artifacts-dir="$PWD/artifacts/.smoke-2k" --smoke
 ```

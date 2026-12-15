@@ -32,7 +32,7 @@ local CharacterModal = require("src.ui.character_modal")
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
 local Viewport = require("src.ui.viewport")
-local RuntimeSmoke = require("src.runtime_smoke")
+local RuntimeSmoke
 local Layout2K = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
 
@@ -78,20 +78,21 @@ local function hasCommandLineFlag(flag, args)
 end
 
 local function validateNativeDisplayMode(smokeMode)
+    if not smokeMode then return true end
     local width, height, flags = love.window.getMode()
     local drawableWidth, drawableHeight = love.graphics.getDimensions()
-    -- Only the isolated test needs proof that fullscreen was granted.
     if width ~= Viewport.WIDTH or height ~= Viewport.HEIGHT
         or drawableWidth ~= Viewport.WIDTH or drawableHeight ~= Viewport.HEIGHT then
         io.stderr:write(string.format(
-            "启动失败：需要 %d×%d 画布；当前窗口=%dx%d，绘图区域=%dx%d。请检查桌面分辨率。\n",
+            "隔离测试失败：需要 %d×%d 画布；当前窗口=%dx%d，绘图区域=%dx%d。\n",
             Viewport.WIDTH, Viewport.HEIGHT, width, height, drawableWidth, drawableHeight
         ))
-    elseif smokeMode and not (flags.fullscreen and flags.fullscreentype == "desktop"
+    elseif type(flags) ~= "table" or not (flags.fullscreen and flags.fullscreentype == "desktop"
         and flags.resizable == false) then
         io.stderr:write(string.format(
             "隔离测试失败：需要无边框全屏；全屏=%s，类型=%s，可调整大小=%s。\n",
-            tostring(flags.fullscreen), tostring(flags.fullscreentype), tostring(flags.resizable)
+            tostring(flags and flags.fullscreen), tostring(flags and flags.fullscreentype),
+            tostring(flags and flags.resizable)
         ))
     else
         return true
@@ -376,6 +377,7 @@ function love.load(args)
 
     print("Game ready!")
     if game.smokeMode then
+        RuntimeSmoke = require("src.runtime_smoke")
         local ok, message = pcall(RuntimeSmoke.start, game)
         if not ok then game:failRuntimeSmoke(message) end
     end
@@ -630,6 +632,20 @@ end
 
 function love.draw()
     if game.world then
+        local graphics = love.graphics
+        local drawableWidth, drawableHeight = graphics.getDimensions()
+        local presentation = Viewport.presentation(drawableWidth, drawableHeight)
+        -- Clear the complete drawable (including letterbox bars), then scope
+        -- every authored pixel to the fitted native canvas.
+        graphics.push("all")
+        graphics.origin()
+        graphics.setScissor()
+        graphics.clear(0.025, 0.035, 0.06, 1)
+        graphics.setScissor(presentation.scissorX, presentation.scissorY,
+            presentation.scissorWidth, presentation.scissorHeight)
+        graphics.translate(presentation.x, presentation.y)
+        graphics.scale(presentation.scale)
+
         -- Get camera position from player
         local cameraX, cameraY = nil, nil
         local mapRenderer = game:getSystem("MapRenderer")
@@ -646,16 +662,18 @@ function love.draw()
         
         -- Unexplored tiles leave the native backdrop untouched.
         local screenWidth, screenHeight = Viewport.WIDTH, Viewport.HEIGHT
-        love.graphics.clear(0.025, 0.035, 0.06, 1)
         Skin.drawTexture("texVoid", 0, 0, screenWidth, screenHeight, 1)
         local worldScale = Viewport.worldScale()
         local offsetX, offsetY = Coordinates.cameraOffsets(
             cameraX, cameraY, screenWidth, screenHeight, worldScale
         )
-        local mouseX, mouseY = love.mouse.getPosition()
+        local rawMouseX, rawMouseY = love.mouse.getPosition()
+        local mouseX, mouseY =
+            Viewport.mouseToLogical(rawMouseX, rawMouseY, love.graphics)
         local pointerBlocked = not isGameplayAllowed() or game.inventoryVisible
             or (game.characterModal and game.characterModal:isOpen())
-            or isWorldPointerBlocked(mouseX, mouseY)
+            or not mouseX or isWorldPointerBlocked(mouseX, mouseY)
+        if game.inventoryVisible then InventoryUI:handleMouseMoved(mouseX, mouseY) end
 
         love.graphics.push()
         love.graphics.scale(worldScale)
@@ -676,8 +694,8 @@ function love.draw()
             local trees = mapRenderer:getTreePositions(cameraX, cameraY, offsetX, offsetY)
             local entities = renderSystem:getEntityPositions(game.world)
             
-            local mx = mouseX / worldScale
-            local my = mouseY / worldScale
+            local mx = mouseX and mouseX / worldScale or -1
+            local my = mouseY and mouseY / worldScale or -1
 
             -- Only visible sprites can fade foreground foliage. Loot draws
             -- under every tree; actors draw over trees on their own row.
@@ -769,7 +787,8 @@ function love.draw()
         
         if renderSystem and not pointerBlocked then
             renderSystem:drawAimPreview(
-                offsetX, offsetY, cameraX, cameraY, worldScale, screenWidth, screenHeight
+                offsetX, offsetY, cameraX, cameraY, worldScale, screenWidth, screenHeight,
+                mouseX, mouseY
             )
         end
         
@@ -809,6 +828,8 @@ function love.draw()
         if game.inventoryVisible then
             InventoryUI:draw(game.world)
         end
+
+        graphics.pop()
     end
     
     if game.smokeMode and game.runtimeSmoke then RuntimeSmoke.afterDraw(game) end
@@ -911,12 +932,15 @@ end
 
 function love.mousemoved(x, y)
     if isGameplayAllowed() and game.inventoryVisible then
-        InventoryUI:handleMouseMoved(x, y)
+        local logicalX, logicalY = Viewport.mouseToLogical(x, y, love.graphics)
+        InventoryUI:handleMouseMoved(logicalX, logicalY)
     end
 end
 
 function love.mousepressed(x, y, button)
     if not isGameplayAllowed() then return end
+    x, y = Viewport.mouseToLogical(x, y, love.graphics)
+    if not x then return end
     local characterOpen = game.characterModal and game.characterModal:isOpen()
     -- The console stays visible below both docks. Consume even inert clicks
     -- here, before the backpack can treat an outside click as a held drop.
