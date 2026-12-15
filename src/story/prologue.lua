@@ -52,6 +52,17 @@ local function appendJournal(story, id, text)
     return true
 end
 
+local function upsertJournal(story, id, text)
+    for _, entry in ipairs(story.journalEntries) do
+        if entry.id == id then
+            entry.text = text
+            return false
+        end
+    end
+    story.journalEntries[#story.journalEntries + 1] = {id = id, text = text}
+    return true
+end
+
 local function invitationExpired(story)
     if story.phase ~= "camp" or story.invitationStatus ~= "offered"
         or story.timeMinutes < story.deadlineMinutes then
@@ -385,7 +396,8 @@ local function openCart(story)
     elseif story.timberStatus == "taken" then
         setPanel(story, "inspect", "翻倒的木料车", nil, nil,
             "车厢里的木料已被你带走。翻倒的车和遗体仍留在旧路旁。",
-            {choice("close", "离开")}, nil, "cart_load")
+            {choice("timber_return", "把木料放回车旁", "放回后仍可重新决定"),
+                choice("close", "离开")}, nil, "cart_carried")
     elseif story.timberStatus == "found" or story.timberStatus == "left" then
         setPanel(story, "inspect", "翻倒的木料车", nil, nil,
             "车厢已翻，木料散落在血迹旁。现场的尸体和货物都还留在原处。",
@@ -453,7 +465,7 @@ end
 local function showSelection(story)
     local selected = story.selectedSurvivor
     local choices = {
-        choice("sword", "大剑幸存者", "50点精力；重剑与原有招式", {portrait = "sword"}),
+        choice("sword", "大剑幸存者", "50点精力；比守卫多10点精力", {portrait = "sword"}),
         choice("guard", "守卫幸存者", "40点精力；被动：物理伤害+3", {portrait = "guard"}),
         choice("confirm_survivor", "以此身份出发", selected and "确认你的选择" or "先选择一位幸存者"),
     }
@@ -797,19 +809,35 @@ function Story:choose(index)
             self.timberStatus = "taken"
             self.hasTimber = true
             self.timberTaken = true
-            appendJournal(self, "timber-taken", "你从翻倒的车旁收拢可用木料，准备带回索尔比。")
+            upsertJournal(self, "timber-load", "你从翻倒的车旁收拢可用木料，准备带回索尔比。")
             setPanel(self, "inspect", "带上木料", nil, nil,
                 "可用木料已捆好，由你带走；尸体与翻倒的车仍留在旧路上。",
                 {choice("close", "离开")}, nil, "cart_taken")
             return nil
         elseif id == "timber_leave" and (self.timberStatus == "found" or self.timberStatus == "left") then
             self.timberStatus = "left"
-            appendJournal(self, "timber-left", "你把木料留在旧路上；仍可返回重新考虑。")
+            self.hasTimber = false
+            self.timberTaken = false
+            upsertJournal(self, "timber-load", "木料仍留在翻倒的车旁；你可以再回来取。")
             setPanel(self, "inspect", "留下木料", nil, nil,
                 "你没有搬动货物。它仍留在翻倒的车旁，之后还可以回来取。",
                 {choice("close", "离开")}, nil, "cart_left")
             return nil
         end
+    end
+
+    if panel.kind == "inspect" and panel.context == "cart_carried"
+        and id == "timber_return" and self.hasTimber and self.reportType == nil then
+        self.hasTimber = false
+        self.timberTaken = false
+        self.timberStatus = "found"
+        upsertJournal(self, "timber-load", "你把带走的木料放回车旁；仍可带回村，或向木匠报告所见。")
+        setPanel(self, "inspect", "放回木料", nil, nil,
+            "木料回到翻倒的车旁；现场仍留着三名士兵和车夫的遗体。",
+            {choice("timber_take", "重新带走木料", "带回村交给木匠"),
+                choice("timber_leave", "仍留在原地"),
+                choice("close", "离开")}, nil, "cart_load")
+        return nil
     end
 
     if panel.kind == "dialogue" and panel.context == "carpenter_timber_offer" and id == "report_done" then
@@ -824,6 +852,7 @@ function Story:choose(index)
             self.returnsSinceReport = 0
             self.returnsUntilBuild = 1
             self.axeReferral = true
+            upsertJournal(self, "timber-load", "木匠已经收下你带回的木料。")
             appendJournal(self, "timber-handed-in", "木匠收下木料：获得200金币与150索尔比声望；木屋将在你离村再返后开工。")
             appendJournal(self, "axe-referral", "木匠说一车木料远远不够，并让你去找铁匠商量斧子。")
             setPanel(self, "dialogue", "木料交接", "木匠", "carpenter",

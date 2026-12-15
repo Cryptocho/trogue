@@ -128,11 +128,24 @@ local faded = {oak = true, stump = true, stump2 = true, ruin3 = true, ruin = tru
 local body = {soldier1 = true, soldier2 = true, soldier3 = true, driver = true}
 local residents = {omi = true, elder = true, smith = true, seated = true, hammer = true}
 
-local function clearForeground(protected, row, x, y, w, h)
+-- Only the cloth or wall covering a substantial part of another sprite
+-- warrants fading. The ends of the guy ropes and the overhanging floor are
+-- not a roof. In particular one dropped item mustn't erase two tents.
+local function clearForeground(protected, obj, x, y, w, h)
+    local left, right, top, bottom = x - w / 2, x + w / 2, y - h, y
+    if obj.art == 'hall' then
+        bottom = y - 12
+    elseif obj.art:match('^tent') then
+        left, right = left + w * 0.14, right - w * 0.14
+    end
     for _, box in ipairs(protected or {}) do
-        if (not box.row or box.row < row) and box.x + box.w > x - w / 2
-            and box.x < x + w / 2 and box.y < y and box.y + box.h > y - h then
-            return 0.23
+        if not box.row or box.row < obj.y then
+            local overlapX = math.min(box.x + box.w, right) - math.max(box.x, left)
+            local overlapY = math.min(box.y + box.h, bottom) - math.max(box.y, top)
+            if overlapX > 0 and overlapY > 0
+                and overlapX * overlapY > box.w * box.h * 0.30 then
+                return box.row and 0.23 or 0.45
+            end
         end
     end
     return 1
@@ -190,7 +203,7 @@ local function prop(art, obj, x, y, t, protected, mist)
     end
     local w, h = Images.get(art):getDimensions()
     w, h = w * size / SCALE, h * size / SCALE
-    local alpha = clearForeground(protected, obj.y, x, y, w, h)
+    local alpha = clearForeground(protected, obj, x, y, w, h)
     if art ~= 'home' and art ~= 'hall' then
         shade(x, y - 0.16 * h, 2 * w, 0.95 * h, alpha * 0.9)
     end

@@ -125,7 +125,7 @@ end
 -- Additional click surfaces. Ordinary actors and bodies still use the
 -- combat grid. Only the cart has a larger, already impassable footprint.
 function View.pickObject(game, x, y)
-    if not game.storyScene or not game.lastCameraX or not game.lastCameraY then return end
+    if not game.storyScene or not game.lastCameraX or not game.lastCameraY or Layout.aiming(game) then return end
     for _, obj in ipairs(game.storyScene.objects) do
         if Layout.contains(plate(game, obj), x, y) then return obj.id end
         if obj.id == 'cart' then
@@ -156,8 +156,8 @@ end
 local function hud(v)
     local story, game = v.story, v.game
     local summary = story:summary()
-    nameplates(v)
-    Skin.drawSoftPlate(30, 24, 560, game.storyFocus and 388 or 314, 0.98)
+    if not Layout.aiming(game) then nameplates(v) end
+    Skin.drawSoftPlate(30, 24, 560, v.controls.interact and 388 or 314, 0.98)
     text(summary.location, 58, 49, 276, 32, P.brassHi, 'left', true)
     text(summary.time, 338, 56, 218, 24, P.text, 'right', true)
     fill(58, 96, 498, 2, P.brass, 0.8)
@@ -165,11 +165,11 @@ local function hud(v)
     paragraph(summary.objective:gsub('。 ', '。\n'), 58, 151, 500, 94, 24, P.text, 8)
     button(v.controls.map, 'M  地图', nil, false, v.hover == 'map')
     button(v.controls.journal, 'J  札记', nil, false, v.hover == 'journal')
-    if game.storyFocus then
+    if v.controls.interact then
         button(v.controls.interact, 'F    ' .. game.storyFocus.label, nil, true, v.hover == 'interact')
     end
     if story.gold > 0 or story.reputation > 0 then
-        local by = game.storyFocus and 410 or 336
+        local by = v.controls.interact and 410 or 336
         Skin.drawSoftPlate(34, by, 476, 58, 0.95)
         text(balance(story), 58, by + 15, 436, 22, P.brassHi, 'left', true)
     end
@@ -209,7 +209,11 @@ local function conversation(v)
     end
     local heading = p.speaker or p.title
     text(heading, 876, 978, 768, 42, P.brassHi)
-    if p.speaker and p.speaker ~= p.title then
+    if p.reward then
+        local earned = string.format('金币  +%d G      索尔比声望  +%d',
+            p.reward.gold, p.reward.reputation)
+        text(earned, 1342, 986, 760, 28, P.focus, 'right')
+    elseif p.speaker and p.speaker ~= p.title then
         text(p.title, 1598, 990, 504, 25, P.textDim, 'right')
     end
     fill(876, 1042, 1228, 2, P.brass)
@@ -315,9 +319,36 @@ local function map(v)
     text(summary.time, 1704, 320, 620, 26, P.text)
     text(summary.deadline, 1704, 365, 620, 24, P.brassHi)
     fill(1704, 415, 620, 2, P.brass)
-    paragraph(p.text, 1704, 435, 620, 96, 26, p.warning and P.focus or P.text, 7)
+    paragraph(p.text, 1704, 435, 620, 96, 23, p.warning and P.focus or P.text, 8)
     actionButtons(v)
     text('W / S  选择     Enter  确认', 1912, 1160, 412, 23, P.textDim, 'right')
+end
+
+-- Keep the last thing the player learned at the top. Reserve the bullet
+-- gutter on continuation lines, and fit the whole finite prologue log above
+-- the footer even after both the church and timber paths have been visited.
+local function journalLog(entries)
+    local x, y, w, bottom = 1190, 464, 828, 1072
+    local size, rows = 25
+    for trial = size, 18, -1 do
+        local height = 0
+        rows, size = {}, trial
+        for i = #entries, 1, -1 do
+            local entry = lines(entries[i].text, w, size)
+            rows[#rows + 1] = entry
+            height = height + #entry * (size + 6) + 8
+        end
+        if height <= bottom - y then break end
+    end
+    for _, entry in ipairs(rows) do
+        if y + #entry * (size + 6) > bottom then break end
+        text('·', x - 32, y, 24, size, P.brassHi, 'center')
+        for _, line in ipairs(entry) do
+            text(line, x, y, w, size, P.text)
+            y = y + size + 6
+        end
+        y = y + 8
+    end
 end
 
 local function journal(v)
@@ -337,11 +368,7 @@ local function journal(v)
     thread(375, 'omi', '三日之约', p.invitation)
     thread(733, 'carpenter', '寻找木料', p.job)
     text('沿途所记', 1158, 388, 844, 30, P.brassHi)
-    local entries = {}
-    for i, entry in ipairs(story.journalEntries) do
-        entries[i] = '·  ' .. entry.text
-    end
-    paragraph(table.concat(entries, '\n'), 1158, 468, 860, 616, 25, P.text, 10)
+    journalLog(story.journalEntries)
     fill(526, 1090, 1490, 2, P.brass, 0.72)
     actionButtons(v)
 end

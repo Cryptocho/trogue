@@ -49,13 +49,17 @@ local function blocked(game)
         or game.gameState == 'gameover' or game.gameState == 'victory'
 end
 
+function Layout.aiming(game)
+    return game.inputSystem and game.inputSystem.isInAimMode and game.inputSystem:isInAimMode()
+end
+
 function Layout.controls(game)
     local controls = {}
     if blocked(game) then return controls end
     local panel = game.story.panel
     if not panel then
         controls.map, controls.journal = hud.map, hud.journal
-        if game.storyFocus then controls.interact = hud.interact end
+        if game.storyFocus and not Layout.aiming(game) then controls.interact = hud.interact end
         return controls
     end
     for i in ipairs(panel.choices) do controls[i] = choice(panel, i) end

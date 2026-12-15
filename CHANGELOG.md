@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### M5 木料回退与瞄准界面可读性
+
+- 影响的文件: `src/story/prologue.lua`, `tests/test_prologue.lua`, `src/ui/story_art.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`
+- 交付前可把木料从车旁带走再放回，货物日志原位更新；领奖后车厢关闭回退选项。大剑身份卡明确比守卫多 10 点精力。
+- 瞄准时隐藏故事姓名牌和交互热区；建筑只有实际遮住角色时淡化，札记按最新记录完整排版，奖励面板列出金币与声望。
+
 ### M5 Dock 鼠标与模态键盘回调修复
 
 - 影响的文件: `src/main.lua`
