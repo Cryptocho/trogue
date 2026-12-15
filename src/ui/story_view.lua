@@ -111,7 +111,11 @@ local function balance(story)
 end
 
 local function plate(game, obj)
-    if game.story.area ~= 'village' or not obj.interactive or obj.id == 'fire' then return end
+    if not obj.interactive or obj.id == 'fire' then return end
+    if game.story.area == 'church' then
+        local fog = game:getSystem('FogOfWar')
+        if fog and not fog:isVisible(obj.x, obj.y) then return end
+    elseif game.story.area ~= 'village' then return end
     local x = floor(1280 + (obj.x - game.lastCameraX) * 80)
     local y = floor(720 + (obj.y - game.lastCameraY) * 80) - 103
     local w = Skin.getFont(21):getWidth(obj.label) + 36
@@ -139,9 +143,21 @@ function View.pickObject(game, x, y)
 end
 
 local function nameplates(v)
-    if v.story.area ~= 'village' then return end
+    if v.story.area ~= 'village' and v.story.area ~= 'church' then return end
     local game = v.game
     if not game.lastCameraX or not game.storyScene then return end
+    if v.story.area == 'church' then
+        local map, fog = game:getSystem('MapRenderer'), game:getSystem('FogOfWar')
+        local exit = map and map.exitPos
+        if exit and (not fog or fog:isVisible(exit.x, exit.y)) then
+            local x = floor(1280 + (exit.x - game.lastCameraX) * 80)
+            local y = floor(720 + (exit.y - game.lastCameraY) * 80) + 114
+            if y < 1260 then
+                Skin.drawSoftPlate(x - 84, y - 13, 168, 54, 0.95)
+                text('林地出口', x - 84, y, 168, 22, P.brassHi, 'center', true)
+            end
+        end
+    end
     for _, obj in ipairs(game.storyScene.objects) do
         local r = plate(game, obj)
         if r then

@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### M5 三圣一教堂场景美术
+
+- 影响的文件: `src/assets/story/church/*.png`, `src/ui/story_church.lua`, `src/systems/map_renderer.lua`, `src/ui/story_art.lua`, `src/ui/story_view.lua`
+- 为既有教堂地图加入手绘中殿地面、彩窗、长椅、讲坛、圣龛与灯具，并沿用探索迷雾及墙格遮挡深度。
+- 教堂场景标出已探索的奥米乌斯和林地出口，不改地图通行规则。
+
 ### M5 教堂地图返林与森林方向线索
 
 - 影响的文件: `src/main.lua`, `src/story/prologue.lua`, `tests/test_story_runtime_callbacks.lua`, `tests/test_prologue.lua`

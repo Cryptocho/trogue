@@ -230,6 +230,9 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
     local x, y = feet(obj.x, obj.y, ox, oy)
     local t = game.storyClock
     if residents[art] then
+        if art == 'omi' and story.area == 'church' then
+            light(x, y - 10, 74, 58, 0.28 * flicker(t))
+        end
         resident(game, art, x, y, t)
     elseif art == 'fire' then
         campfire(x, y, t)
