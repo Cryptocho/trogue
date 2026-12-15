@@ -434,9 +434,17 @@ function RuntimeSmoke.afterUpdate(game)
                 "transient input state leaked across the transition")
             smoke.phase = "return_draw"
         elseif smoke.phase == "done" then
+            local input = game.inputSystem
+            check(game.gameState == "playing"
+                and not game.inventoryVisible
+                and not (game.characterModal and game.characterModal:isOpen())
+                and (not input or (not input.aimMode and not input.pendingAbilityId)),
+                "smoke Escape exit must be outside gameplay overlays and aiming")
             print("Runtime smoke passed")
-            love.event.quit(0)
-            smoke.phase = "quit_queued"
+            smoke.phase = "escape_exit_requested"
+            love.keypressed("escape", "escape", false)
+        elseif smoke.phase == "escape_exit_requested" then
+            error("Escape callback returned to update without exiting")
         elseif smoke.phase:sub(1, 5) == "post_" then
             RuntimeSmokeExtended.afterUpdate(game, smoke)
         end

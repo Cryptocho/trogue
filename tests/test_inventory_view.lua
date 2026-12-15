@@ -45,6 +45,10 @@ local function makeGraphics()
     function graphics.getColor() return 1, 1, 1, 1 end
     function graphics.push() end
     function graphics.pop() end
+    function graphics.origin() end
+    function graphics.translate() end
+    function graphics.scale() end
+    function graphics.clear() end
     function graphics.setScissor() end
     function graphics.line() end
     function graphics.ellipse() end
@@ -88,6 +92,7 @@ local function makeWorld(items)
     end
     local components = {
         Player = {level = 1},
+        Position = {x = 1, y = 1},
         Inventory = inventory,
         Equipment = {slots = {main_hand = items[1] and items[1].key or nil}},
         Stats = {current = {hp = 80, energy = 40}, max = {hp = 100, energy = 50,
@@ -643,6 +648,29 @@ return function(register)
             InventoryUI:handleKey("return", world)
             assertEqual(InventoryUI.heldItemKey, key,
                 "keyboard selection after an off-canvas frame still picks the item")
+        end)
+    end)
+
+    register("first main draw with pointer on HUD bag hint preserves default bag cursor", function()
+        withLove(function()
+            local world = makeWorld(ITEMS)
+            local hint = Layout.BAG_HINT
+            love.mouse.getPosition = function() return hint.x + 16, hint.y + 16 end
+            local env = {}
+            for name, value in pairs(_G) do env[name] = value end
+            env.love = love
+            local game = assert(loadfile("src/main.lua", "t", env))()
+            game.world = world
+            game.gameState = "gameover"
+            game.inventoryVisible = true
+
+            env.love.draw()
+            assertEqual(InventoryUI.cursorKind, "bag_cell",
+                "first open outside the backpack retains the default cell cursor")
+            assertEqual(InventoryUI.cursorRow, 1)
+            assertEqual(InventoryUI.cursorCol, 1)
+            assertEqual(InventoryUI.mouseFocus, false,
+                "HUD pointer must not acquire a stale bag hover")
         end)
     end)
 end

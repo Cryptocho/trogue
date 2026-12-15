@@ -745,7 +745,6 @@ function love.draw()
         local pointerBlocked = not isGameplayAllowed() or game.inventoryVisible
             or (game.characterModal and game.characterModal:isOpen())
             or not mouseX or isWorldPointerBlocked(mouseX, mouseY)
-        if game.inventoryVisible then InventoryUI:handleMouseMoved(mouseX, mouseY) end
 
         love.graphics.push()
         love.graphics.scale(worldScale)
@@ -899,6 +898,7 @@ function love.draw()
         -- Inventory UI
         if game.inventoryVisible then
             InventoryUI:draw(game.world)
+            InventoryUI:handleMouseMoved(mouseX, mouseY)
         end
 
         graphics.pop()
@@ -980,7 +980,7 @@ function love.keypressed(key, scancode, isrepeat)
     end
 
     if game.characterModal and game.characterModal:isOpen() then
-        if key == "escape" or key == "k" then
+        if key == "k" then
             game.characterModal:close()
         else
             game.characterModal:handleKey(key)
@@ -994,19 +994,10 @@ function love.keypressed(key, scancode, isrepeat)
     end
 
     if game.inventoryVisible then
-        if key == "escape" then
-            game:setInventoryVisible(false)
-        else
-            InventoryUI:handleKey(key, game.world)
-        end
+        InventoryUI:handleKey(key, game.world)
         return
     end
 
-    if key == "escape" and game.inputSystem and game.inputSystem:isInAimMode() then
-        game.inputSystem:cancelAim()
-        game.selectedAbility = nil
-        return
-    end
     handleWorldKey(key, scancode, isrepeat)
 end
 

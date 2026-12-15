@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 修正背包首次焦点与烟测退出
+
+- 影响的文件: `src/main.lua`, `src/runtime_smoke.lua`, `SPEC.md`, `tests/test_inventory_view.lua`
+- 首次打开背包时，先按当前鼠标位置播种焦点，再处理轮询移动；指针停在 HUD 或黑边时保留首格键盘光标，进入黑边仍会清除过期悬停。
+- 烟测完成后通过真实 Escape 回调退出，并确认无面板、背包或瞄准；若回调后仍继续更新则快速报错。清理已不可达的重复 Escape 分支。
+
 ### 固定 2K 布局按比例呈现
 
 - 影响的文件: `SPEC.md`, `src/conf.lua`, `src/main.lua`, `src/systems/inventory_ui.lua`, `src/systems/render.lua`, `src/ui/character_modal.lua`, `src/ui/game_hud.lua`, `src/ui/viewport.lua`, `tests/test_controls.lua`, `tests/test_hud_art.lua`, `tests/test_inventory_view.lua`, `tests/test_layout_2k.lua`, `tests/test_viewport_ui.lua`
