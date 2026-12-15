@@ -1,11 +1,10 @@
 -- Run graphical smoke only through tests/run_isolated_smoke.sh; never launch LÖVE directly.
 -- Native production smoke: tests/run_isolated_smoke.sh --artifacts-dir="$(pwd -P)/artifacts/.native-smoke" --smoke --smoke-captures="$(pwd -P)/artifacts/.native-smoke/captures"
 -- The guarded GUI smoke display, desktop fullscreen mode, drawable and captures are 2560x1440.
--- Captures: hud_calm, aim_in_motion, hud_missing_sprite_fallback, hud_combat,
--- hud_hover_enemy, hud_hover_item, hud_hotbar_unlock_hover, hud_status,
--- hud_status_overflow_hover, hud_boss, k_initial, k_allocated, bag_items,
--- bag_tooltip, victory and death.
--- Actor artwork fixtures add art-actors-grass, art-actors-foliage and art-orc.
+-- Captures: prologue_intro, prologue_selection, camp_village,
+-- carpenter_conversation, world_map, story_journal, convoy_scene,
+-- convoy_inspection, rebuilding, wolf_howl, wolf_strike, church_meeting,
+-- departure_ending, death, plus retained HUD/combat/inventory regressions.
 -- Without --smoke-captures, smoke writes no images. --preflight validates only the private display.
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
@@ -13,7 +12,6 @@ local ItemDefinitions = require("src.data.definitions.item")
 local InventoryUI = require("src.systems.inventory_ui")
 local RenderSystem = require("src.systems.render")
 local Viewport = require("src.ui.viewport")
-local RuntimeSmokeArt = require("src.runtime_smoke_art")
 local Layout = require("src.ui.layout_2k")
 local CharacterModal = require("src.ui.character_modal")
 
@@ -49,6 +47,19 @@ local function playerId(game)
     if type(game.getPlayerId) == "function" then return game:getPlayerId() end
     local players = game.world and game.world:query({"Player"}) or {}
     return players[1] and players[1].id or nil
+end
+
+local PLAYER_FIXTURE_COMPONENTS = {
+    "Player", "Stats", "Buffs", "Ability", "Inventory", "Equipment", "Weapon",
+}
+
+local function snapshotPlayerFixtureComponents(game, id)
+    local snapshot = {}
+    for _, name in ipairs(PLAYER_FIXTURE_COMPONENTS) do
+        local component = game.world:getComponent(id, name)
+        if component then snapshot[name] = copy(component) end
+    end
+    return snapshot
 end
 
 local function busOf(game)
@@ -146,10 +157,14 @@ function RuntimeSmokeExtended.configure(game, smoke, args)
     smoke.captureInFlight = false
     smoke.captureManifest = {}
     for _, name in ipairs({
-        "hud_calm", "aim_in_motion", "hud_missing_sprite_fallback", "hud_combat",
+        "aim_in_motion", "hud_missing_sprite_fallback", "hud_combat",
         "hud_hover_enemy", "hud_hover_item", "hud_hotbar_unlock_hover",
-        "hud_status", "hud_status_overflow_hover", "hud_boss",
-        "k_initial", "k_allocated", "bag_items", "bag_tooltip", "victory", "death",
+        "k_initial", "k_allocated", "bag_items", "bag_tooltip",
+        "prologue_intro", "prologue_selection", "restart_intro", "restart_selection",
+        "camp_village", "carpenter_conversation", "world_map", "story_journal",
+        "convoy_scene", "convoy_inspection", "cart_inspection", "carpenter_report",
+        "rebuilding", "omi_note", "wolf_howl", "wolf_strike", "wolf_victory",
+        "church_scene", "church_meeting", "death", "departure_ending",
     }) do
         smoke.captureManifest[name] = "not-requested"
     end
@@ -218,7 +233,6 @@ function RuntimeSmokeExtended.afterDraw(game, smoke)
             "captured hotbar hover is not the real unlocked Greatsword slot 3")
         smoke.phase = "post_hotbar_hover_capture_pending"
     end
-    if smoke.artFixture then RuntimeSmokeArt.afterDraw(game, smoke) end
     local queue = smoke.captureQueue
     if not smoke.captureDir or not queue or #queue == 0 or smoke.captureInFlight then return end
     RuntimeSmokeExtended.assertNativeFullscreen("screenshot frame")
@@ -557,94 +571,25 @@ local function navigateInventoryCursor(game, row, col)
     check(cursorRow and cursorCol, "inventory keyboard cursor is unavailable")
     local expectedBuffer = getInputBufferSize(game)
     local function press(direction)
+        local beforeRow, beforeCol = InventoryUI.cursorRow, InventoryUI.cursorCol
         key(direction)
         check(getInputBufferSize(game) == expectedBuffer,
             "inventory key leaked into gameplay movement input")
+        check(InventoryUI.cursorRow ~= beforeRow or InventoryUI.cursorCol ~= beforeCol,
+            "inventory cursor key " .. direction .. " was ignored while the bag was open")
     end
-    while cursorRow < row do press("down"); cursorRow = InventoryUI.cursorRow end
-    while cursorRow > row do press("up"); cursorRow = InventoryUI.cursorRow end
-    while cursorCol < col do press("right"); cursorCol = InventoryUI.cursorCol end
-    while cursorCol > col do press("left"); cursorCol = InventoryUI.cursorCol end
+    local steps = 0
+    local function boundedPress(direction)
+        steps = steps + 1
+        check(steps <= 24, "inventory cursor navigation exceeded its bounded 24-key route")
+        press(direction)
+    end
+    while cursorRow < row do boundedPress("down"); cursorRow = InventoryUI.cursorRow end
+    while cursorRow > row do boundedPress("up"); cursorRow = InventoryUI.cursorRow end
+    while cursorCol < col do boundedPress("right"); cursorCol = InventoryUI.cursorCol end
+    while cursorCol > col do boundedPress("left"); cursorCol = InventoryUI.cursorCol end
     check(InventoryUI.cursorRow == row and InventoryUI.cursorCol == col,
         "real inventory keyboard navigation did not select the fixture item")
-end
-
-local function allActors(game)
-    return game.world:query({"Actor", "Position"})
-end
-
-local function isBossActor(actor)
-    return actor and (actor.isBoss == true or actor.prototypeId == "mad_blue_wolf" or actor.id == "mad_blue_wolf")
-end
-
-local function spawnBossFromPrototype(game, position)
-    local prototype = game.prototypes and game.prototypes:get("mad_blue_wolf")
-    check(prototype and prototype.Actor and prototype.Actor.isBoss == true,
-        "mad_blue_wolf boss prototype is unavailable for the deterministic smoke fixture")
-    local components = copy(prototype)
-    components.Position = copy(position)
-    components.AIState = nil
-    return game.world:spawn(components)
-end
-
-local function moveOrSpawnVisibleBoss(game, smoke, makeNew)
-    local position = findFreeActorTile(game)
-    local bossId
-    if not makeNew then
-        for _, result in ipairs(allActors(game)) do
-            if isBossActor(result.components.Actor) then
-                bossId = result.id
-                break
-            end
-        end
-    end
-    if bossId then
-        game.world:setComponent(bossId, "Position", copy(position))
-        game.world:removeComponent(bossId, "AIState")
-        local actor = game.world:getComponent(bossId, "Actor")
-        check(actor and actor.isBoss == true, "relocated world boss lost its boss identity")
-    else
-        bossId = spawnBossFromPrototype(game, position)
-    end
-    smoke.bossId = bossId
-    smoke.bossPosition = position
-    return bossId
-end
-
-local function assertVisibleBoss(game, smoke)
-    local bossId = smoke.bossId
-    local actor = game.world:getComponent(bossId, "Actor")
-    local position = getPosition(game, bossId)
-    local fog = game.world:getSystem("FogOfWar")
-    local stats = game.world:getComponent(bossId, "Stats")
-    check(isBossActor(actor) and position and stats, "visible boss fixture lacks real actor, position, or stats")
-    check(fog and fog:isVisible(position.x, position.y), "boss fixture is not visible in current FogOfWar")
-    if game.visibleBoss ~= nil then
-        local visibleId = type(game.visibleBoss) == "table"
-            and (game.visibleBoss.entity or game.visibleBoss.id or game.visibleBoss.entityId)
-            or game.visibleBoss
-        check(visibleId == bossId, "game HUD's visibleBoss does not identify the visible boss fixture")
-    else
-        error("game.visibleBoss is not exposed for the real Boss HUD assertion")
-    end
-    check(stats.current and stats.max and stats.max.hp > 0 and stats.current.hp > 0,
-        "Boss HUD fixture has no live health state")
-    local bossBounds = Layout.BOSS
-    check(Layout.hitTest(bossBounds.x + bossBounds.w / 2,
-        bossBounds.y + bossBounds.h / 2, "hud") == "boss",
-        "visible boss status has no authored HUD hit target")
-end
-
-local function killWithRuleEngine(game, sourceId, targetId)
-    check(game.ruleEngine and type(game.ruleEngine.applyEffect) == "function",
-        "live RuleEngine.applyEffect is unavailable")
-    local result = game.ruleEngine:applyEffect("damage_fire", sourceId, targetId, {
-        baseValue = 100000,
-        cannotMiss = true,
-    })
-    check(result and result.success == true and result.actualDamage > 0,
-        "live RuleEngine did not resolve deterministic fixture damage")
-    return result
 end
 
 local function containsLog(feedback, fragment)
@@ -653,63 +598,6 @@ local function containsLog(feedback, fragment)
         if value:find(fragment, 1, true) then return true end
     end
     return false
-end
-
-local function runReferences(game)
-    local world = game.world
-    return {
-        world = world,
-        bus = busOf(game),
-        ruleEngine = game.ruleEngine,
-        fog = world and world:getSystem("FogOfWar"),
-        feedback = feedbackOf(game),
-        runId = game.runId,
-    }
-end
-
-local function assertFreshRun(game, previous, context)
-    local current = runReferences(game)
-    check(current.world and current.world ~= previous.world, context .. ": world was reused")
-    check(current.bus and current.bus ~= previous.bus, context .. ": event bus was reused")
-    check(current.world.eventBus == current.bus, context .. ": new world is not bound to the new event bus")
-    check(current.ruleEngine and current.ruleEngine ~= previous.ruleEngine and
-        current.ruleEngine.world == current.world, context .. ": RuleEngine was not recreated for the new world")
-    check(current.fog and current.fog ~= previous.fog and current.fog.world == current.world,
-        context .. ": FogOfWar was not recreated for the new world")
-    check(current.feedback and current.feedback ~= previous.feedback and
-        current.feedback.world == current.world and current.feedback.bus == current.bus,
-        context .. ": CombatFeedback was not recreated on the new event bus")
-    if game.events ~= nil then check(game.events == current.bus, context .. ": game.events kept a stale bus") end
-    if game.eventBus ~= nil then check(game.eventBus == current.bus, context .. ": game.eventBus kept a stale bus") end
-    check(type(current.runId) == "number" and current.runId == previous.runId + 1,
-        context .. ": runId did not advance exactly once")
-    check(game.gameState == "playing", context .. ": restart did not return to playing")
-    check(playerId(game) ~= nil, context .. ": fresh world has no player")
-    local position = getPosition(game, playerId(game))
-    check(position and type(current.fog.explored) == "table", context .. ": fresh fog has no player or explored map")
-    for y, row in ipairs(current.fog.explored) do
-        for x, explored in ipairs(row) do
-            if explored then
-                check(math.max(math.abs(x - position.x), math.abs(y - position.y)) <= current.fog.viewRange,
-                    context .. ": stale explored cell leaked outside fresh player vision at " .. x .. "," .. y)
-            end
-        end
-    end
-    return current
-end
-
-local function assertFreshHintOnly(game, current, context)
-    local feedback = current.feedback
-    check(type(feedback.log) == "table" and #feedback.log == 1,
-        context .. ": fresh feedback contains stale or unexpected log entries")
-    check((feedback.log[1].text or ""):find("远处传来狼嚎", 1, true) ~= nil,
-        context .. ": the only fresh feedback entry is not the new-run BossHint")
-    check(type(feedback.labels) == "table" and #feedback.labels == 0,
-        context .. ": fresh feedback contains stale floating labels")
-    check(next(feedback.handledDeaths or {}) == nil,
-        context .. ": fresh feedback retained handled death entries")
-    check(next(feedback.pendingTicks or {}) == nil,
-        context .. ": fresh feedback retained pending status ticks")
 end
 
 local function isInputAllowed(game)
@@ -913,7 +801,7 @@ local function findOrSpawnVisibleGroundItem(game)
         end
     end
     table.sort(candidates, function(a, b) return a.distance < b.distance end)
-    if candidates[1] then return candidates[1].position, candidates[1].id end
+    if candidates[1] then return candidates[1].position, candidates[1].id, false end
 
     local position = findVisibleOpenTile(game)
     local potionId = ItemDefinitions.builtin.consumable_health_potion.id
@@ -922,7 +810,7 @@ local function findOrSpawnVisibleGroundItem(game)
         "smoke could not seed a real potion on a visible open tile")
     local entityId = tileHasGroundItem(game, position.x, position.y)
     check(entityId, "smoke ground-item seed did not produce a live inventory item")
-    return position, entityId
+    return position, entityId, true
 end
 
 
@@ -1016,295 +904,47 @@ local function prepareProgressionPoint(game, id)
     player.skillPoints = math.max(1, player.skillPoints or 0)
 end
 
-local function seedDeathAttacker(game)
-    local position = findFreeActorTile(game)
-    return game.world:spawn({
-        Position = copy(position),
-        Actor = {prototypeId = "runtime_smoke_attacker", displayName = "Smoke Attacker", xpReward = 0},
-        Renderable = {tileIndex = 3, sprite = MISSING_SPRITE_PATH, drawWidth = 24, drawHeight = 24},
-        Stats = fixtureStats(100, 0),
-        Buffs = {activeBuffs = {}},
-    })
-end
-
-local function triggerBossFixture(game, smoke, makeNew)
-    local position = findFreeActorTile(game)
-    if makeNew then
-        smoke.bossId = spawnBossFromPrototype(game, position)
-        smoke.bossPosition = position
-    else
-        moveOrSpawnVisibleBoss(game, smoke, false)
-    end
-    smoke.bossFixtureCount = (smoke.bossFixtureCount or 0) + 1
-    smoke.phase = "post_boss_visibility_wait"
-    resetWait(smoke)
-end
-
-local function captureOldRun(game)
-    local current = runReferences(game)
-    check(current.world and current.bus and current.ruleEngine and current.fog and current.feedback,
-        "smoke cannot snapshot live run references before restart")
-    return current
-end
-
-local function restartThroughCallback(game, smoke, context)
-    smoke.previousRun = captureOldRun(game)
-    key("r")
-    smoke.freshRun = assertFreshRun(game, smoke.previousRun, context)
-    resetWait(smoke)
-end
-local function findEmptyLeapLanding(game, origin)
-    local map = game:getSystem("MapRenderer")
-    local fog = game:getSystem("FogOfWar")
-    local entrance = game.churchEntrancePos or (map and map.entrancePos)
-    for _, direction in ipairs(DIRECTIONS) do
-        local x, y = origin.x + direction.dx * 2, origin.y + direction.dy * 2
-        local isEntrance = entrance and entrance.x == x and entrance.y == y
-        if not isEntrance and passable(game, x, y) and not occupiedForActor(game, x, y) and
-            not tileHasGroundItem(game, x, y) and (not fog or fog:isVisible(x, y)) and
-            Coordinates.hasLineOfSight(origin.x, origin.y, x, y,
-                function(tx, ty) return map:isSolid(tx, ty) end) then
-            return {x = x, y = y}
+local function finishTechnicalRegression(game, smoke)
+    for _, entityId in ipairs({smoke.targetId, smoke.floatNeighborId, smoke.missingSpriteId}) do
+        if entityId and game.world:getComponent(entityId, "Position") then
+            game.world:despawn(entityId, "story smoke technical regression complete")
         end
     end
-    error("smoke could not find a legal empty, visible two-tile Wolf Leap landing")
-end
-
-local STEP_SLASH_DIRECTIONS = {
-    {dx = 1, dy = 0}, {dx = -1, dy = 0}, {dx = 0, dy = 1}, {dx = 0, dy = -1},
-}
-
-local function findStepSlashFormation(game, origin)
-    local map = game:getSystem("MapRenderer")
-    local fog = game:getSystem("FogOfWar")
-    local entrance = game.churchEntrancePos or (map and map.entrancePos)
-    for _, direction in ipairs(STEP_SLASH_DIRECTIONS) do
-        local step = {x = origin.x + direction.dx, y = origin.y + direction.dy}
-        local center = {x = step.x + direction.dx, y = step.y + direction.dy}
-        local flankX, flankY = -direction.dy, direction.dx
-        local targets = {
-            center,
-            {x = center.x + flankX, y = center.y + flankY},
-            {x = center.x - flankX, y = center.y - flankY},
-        }
-        local stepIsEntrance = entrance and entrance.x == step.x and entrance.y == step.y
-        local valid = not stepIsEntrance and passable(game, step.x, step.y) and
-            not occupiedForActor(game, step.x, step.y) and not tileHasGroundItem(game, step.x, step.y) and
-            (not fog or fog:isVisible(step.x, step.y))
-        for _, target in ipairs(targets) do
-            if not passable(game, target.x, target.y) or occupiedForActor(game, target.x, target.y) or
-                tileHasGroundItem(game, target.x, target.y) or
-                (fog and not fog:isVisible(target.x, target.y)) or
-                not Coordinates.hasLineOfSight(step.x, step.y, target.x, target.y,
-                    function(tx, ty) return map:isSolid(tx, ty) end) then
-                valid = false
-                break
-            end
-            local pushX = target.x + (target.x > step.x and 1 or target.x < step.x and -1 or 0)
-            local pushY = target.y + (target.y > step.y and 1 or target.y < step.y and -1 or 0)
-            if not passable(game, pushX, pushY) or occupiedForActor(game, pushX, pushY) or
-                tileHasGroundItem(game, pushX, pushY) then
-                valid = false
-                break
-            end
-        end
-        if valid then return {step = step, center = center, targets = targets} end
+    if smoke.hoverItemSpawned and smoke.hoverItemEntityId
+        and game.world:getComponent(smoke.hoverItemEntityId, "Position") then
+        game.world:despawn(smoke.hoverItemEntityId, "story smoke temporary hover item complete")
     end
-    error("smoke could not find an empty adjacent Step Slash tile with a visible center/flank arc")
-end
-
-local function bindSkillE2ETrace(game, smoke)
-    if smoke.skillE2ETraceListenersBound then return end
-    local bus = busOf(game)
-    check(bus and type(bus.on) == "function", "skill E2E smoke cannot observe the live event bus")
-    local function current(data)
-        local trace = smoke.skillE2ETrace
-        return trace and data and data.entity == trace.playerId and data.abilityId == trace.abilityId
-            and trace or nil
+    game.world:processDespawns()
+    local id = playerId(game)
+    check(id and smoke.storyPlayerSnapshot, "smoke lost its real player fixture snapshot")
+    for _, name in ipairs(PLAYER_FIXTURE_COMPONENTS) do
+        local saved = smoke.storyPlayerSnapshot[name]
+        if saved then game.world:setComponent(id, name, copy(saved)) end
     end
-    bus:on("AbilityUse", function(data)
-        local trace = current(data)
-        if trace then
-            trace.requests[#trace.requests + 1] = {x = data.targetX, y = data.targetY}
-        end
-    end)
-    bus:on("AbilityUsed", function(data)
-        local trace = current(data)
-        if trace then
-            trace.successes[#trace.successes + 1] = {
-                x = data.targetX, y = data.targetY, castId = data.castId,
-            }
-        end
-    end)
-    bus:on("AbilityUseFailed", function(data)
-        local trace = current(data)
-        if trace then trace.failures[#trace.failures + 1] = data.reason end
-    end)
-    bus:on("PlayerTurnEnd", function()
-        local trace = smoke.skillE2ETrace
-        if trace then trace.playerTurnEnds = trace.playerTurnEnds + 1 end
-    end)
-    bus:on("TurnEnd", function()
-        local trace = smoke.skillE2ETrace
-        if trace then trace.turnEnds = trace.turnEnds + 1 end
-    end)
-    bus:on("EnergyRestored", function(data)
-        local trace = smoke.skillE2ETrace
-        if trace and data and data.target == trace.playerId and data.effectId == "turn_end_regen" then
-            trace.turnEndEnergyRestores = trace.turnEndEnergyRestores + 1
-            trace.turnEndEnergyRestored = trace.turnEndEnergyRestored + (data.actualAmount or data.amount or 0)
-        end
-    end)
-    local function recordTargetResult(data, outcome)
-        local trace = smoke.skillE2ETrace
-        if not trace or not data or data.source ~= trace.playerId or data.abilityId ~= trace.abilityId then
-            return
-        end
-        if not trace.expectedTargets or not trace.expectedTargets[data.target] then
-            trace.unexpectedTargetEvents = trace.unexpectedTargetEvents + 1
-            return
-        end
-        local result = trace.targetResults[data.target]
-        result[outcome] = result[outcome] + 1
-        if outcome == "damage" then result.actualDamage = result.actualDamage + (data.actualDamage or 0) end
+    if game.inputSystem then
+        game.inputSystem:cancelAim()
+        game.inputSystem:stopAutoMove()
+        game.inputSystem:flushKeyBuffer()
     end
-    bus:on("DamageDealt", function(data) recordTargetResult(data, "damage") end)
-    bus:on("AttackMissed", function(data) recordTargetResult(data, "miss") end)
-    smoke.skillE2ETraceListenersBound = true
-end
-
-local function beginSkillE2EAction(game, smoke, abilityId, targetIds)
-    local stats = game.world:getComponent(smoke.playerId, "Stats")
-    local ability = game.world:getComponent(smoke.playerId, "Ability")
-    local definition = game.ruleEngine:getAbilityDef(abilityId)
-    check(stats and ability and definition, "skill E2E action lacks actual stats, ability, or definition")
-    local expectedTargets
-    local targetResults = {}
-    if targetIds then
-        expectedTargets = {}
-        for _, id in ipairs(targetIds) do
-            expectedTargets[id] = true
-            targetResults[id] = {damage = 0, miss = 0, actualDamage = 0}
-        end
-    end
-    smoke.skillE2ETrace = {
-        playerId = smoke.playerId,
-        abilityId = abilityId,
-        expectedTargets = expectedTargets,
-        targetResults = targetResults,
-        requests = {},
-        successes = {},
-        failures = {},
-        playerTurnEnds = 0,
-        turnEnds = 0,
-        unexpectedTargetEvents = 0,
-        turnCountBefore = game.turnSystem:getTurnCount(),
-        energyBefore = stats.current.energy,
-        energyMaximum = stats.max.energy,
-        turnEndEnergyRestores = 0,
-        turnEndEnergyRestored = 0,
-        cooldownBefore = ability.cooldowns[abilityId] or 0,
-        definition = definition,
-    }
-end
-
-local function assertSkillActionEvents(trace, requestTarget, resolvedTarget)
-    check(#trace.requests == 1 and #trace.successes == 1 and #trace.failures == 0,
-        trace.abilityId .. " must resolve exactly one successful real AbilityUse")
-    check(trace.requests[1].x == requestTarget.x and trace.requests[1].y == requestTarget.y,
-        trace.abilityId .. " AbilityUse did not use the clicked tile")
-    check(trace.successes[1].x == resolvedTarget.x and trace.successes[1].y == resolvedTarget.y,
-        trace.abilityId .. " AbilityUsed did not report its actual resolved target")
-    check(trace.playerTurnEnds == 1 and trace.turnEnds <= 1 and trace.unexpectedTargetEvents == 0,
-        trace.abilityId .. " emitted duplicate turn ends or unrelated target results")
-end
-local function dispatchSkillE2EClick(game, smoke, abilityId, keyName, clickTile, resolvedTile, targetIds)
-    check(isInputAllowed(game) and not (game.characterModal and game.characterModal:isOpen()) and
-        not game.inventoryVisible and game.gameState == "playing",
-        "skill E2E input started outside normal gameplay")
-    local tween = game.world:getComponent(smoke.playerId, "PositionTween")
-    check(not (tween and tween.active), "skill E2E mouse click must not occur during a position tween")
-    local input = game.inputSystem
-    local slot = tonumber(keyName)
-    check(input:getHotbarAbility(slot) == abilityId,
-        abilityId .. " is not available on its real fixed keyboard hotbar slot")
-    local before = copy(getPosition(game, smoke.playerId))
-    beginSkillE2EAction(game, smoke, abilityId, targetIds)
-    local trace = smoke.skillE2ETrace
-    local x, y = screenPointForTile(game, clickTile.x, clickTile.y)
-    local mappedX, mappedY = input:_screenToWorldTile(x, y)
-    check(mappedX == clickTile.x and mappedY == clickTile.y and
-        not Layout.inside(Layout.DOCK, x, y) and not Layout.inside(Layout.CONSOLE, x, y),
-        abilityId .. " E2E mouse click does not map to its legal world tile")
-    key(keyName)
-    check(input.aimMode and input:getPendingAbility() == abilityId and
-        #trace.requests == 0 and #trace.successes == 0 and trace.playerTurnEnds == 0 and
-        game.turnSystem:getTurnCount() == trace.turnCountBefore,
-        abilityId .. " keyboard activation did not enter aim without consuming a turn")
-    mouse(x, y, 1)
-    check(not input.aimMode and not input.pendingAbilityId,
-        abilityId .. " real mouse callback did not release its aim")
-    assertSkillActionEvents(trace, clickTile, resolvedTile)
-    check(game.turnSystem:getTurnCount() == trace.turnCountBefore and trace.turnEnds == 0,
-        abilityId .. " ended a turn more than once before normal enemy-turn completion")
-    local ability = game.world:getComponent(smoke.playerId, "Ability")
-    local stats = game.world:getComponent(smoke.playerId, "Stats")
-    local cost = (trace.definition.cost or {}).energy or 0
-    check(stats.current.energy == trace.energyBefore - cost and
-        ability.cooldowns[abilityId] == (trace.definition.cooldown or 0),
-        abilityId .. " failed to apply exactly one immediate cost/cooldown")
-    local position = getPosition(game, smoke.playerId)
-    check(position and position.x == clickTile.x and position.y == clickTile.y and
-        (position.x ~= before.x or position.y ~= before.y),
-        abilityId .. " successful input did not move the player to its legal clicked tile")
-    for _, targetId in ipairs(targetIds or {}) do
-        local result = trace.targetResults[targetId]
-        check(result and result.damage + result.miss == 1 and
-            (result.miss == 1 or result.actualDamage > 0),
-            abilityId .. " did not emit exactly one damage-or-miss result for target " .. tostring(targetId))
-    end
-    check(trace.unexpectedTargetEvents == 0,
-        abilityId .. " emitted damage-or-miss feedback for an unexpected target")
-    return trace
-end
-
-local function abilityTurnComplete(game, smoke, trace, reason)
-    local turnSystem = game.turnSystem
-    if trace.turnEnds == 0 or not isInputAllowed(game) or
-        turnSystem:getTurnCount() < trace.turnCountBefore + 1 then
-        waitFrame(smoke, smoke.phase, reason)
-        return false
-    end
-    check(trace.turnEnds == 1 and turnSystem:getTurnCount() == trace.turnCountBefore + 1,
-        trace.abilityId .. " did not consume exactly one complete turn")
-    check(trace.playerTurnEnds == 1 and isInputAllowed(game),
-        trace.abilityId .. " did not return exactly once to the player turn")
-    local ability = game.world:getComponent(smoke.playerId, "Ability")
-    local stats = game.world:getComponent(smoke.playerId, "Stats")
-    local expectedCooldown = math.max(0,
-        trace.cooldownBefore + (trace.definition.cooldown or 0) - 1)
-    check(ability.cooldowns[trace.abilityId] == expectedCooldown,
-        trace.abilityId .. " cooldown did not advance exactly once at TurnEnd")
-    local cost = (trace.definition.cost or {}).energy or 0
-    local expectedEnergy = math.min(trace.energyMaximum,
-        trace.energyBefore - cost + trace.turnEndEnergyRestored)
-    check(trace.turnEndEnergyRestores == 1 and stats.current.energy == expectedEnergy,
-        trace.abilityId .. " did not charge once and apply only its actual TurnEnd energy restore")
-    return true
+    game.selectedAbility = nil
+    smoke.phase = "story_resume"
+    print("Runtime smoke technical regressions passed; resuming the authored story")
 end
 
 function RuntimeSmokeExtended.afterUpdate(game, smoke)
     if smoke.captureInFlight and smoke.phase ~= "post_aim_click" then return end
-    if smoke.artFixture then
-        RuntimeSmokeArt.afterUpdate(game, smoke, RuntimeSmokeExtended.requestCapture)
-        return
-    end
     local id = playerId(game)
 
     if smoke.phase == "post_setup" then
-        check(game.currentMapType == "forest", "extended smoke did not begin after the forest round trip")
+        check(game.story and game.story.area == game.currentMapType and
+            game.story.phase == "camp" and not game.story.panel,
+            "extended smoke must begin in the live prologue camp after survivor selection")
         check(game.gameState == "playing", "game did not start smoke interactions in playing state")
         check(id and game.world and game.inputSystem, "live player/input system is unavailable")
+        smoke.storyPlayerSnapshot = snapshotPlayerFixtureComponents(game, id)
+        check(smoke.storyPlayerSnapshot.Stats and smoke.storyPlayerSnapshot.Ability and
+            smoke.storyPlayerSnapshot.Equipment and smoke.storyPlayerSnapshot.Inventory,
+            "smoke could not snapshot the real survivor loadout before isolated UI/combat fixtures")
         local ability = game.world:getComponent(id, "Ability")
         check(ability and ability.hotbar and ability.hotbar[1] == "basic_attack" and
             ability.abilities and ability.abilities.basic_attack,
@@ -1502,7 +1142,8 @@ function RuntimeSmokeExtended.afterUpdate(game, smoke)
             smoke.targetId, "hud_hover_enemy", "post_hover_item_prepare")
 
     elseif smoke.phase == "post_hover_item_prepare" then
-        smoke.hoverItemPosition, smoke.hoverItemEntityId = findOrSpawnVisibleGroundItem(game)
+        smoke.hoverItemPosition, smoke.hoverItemEntityId, smoke.hoverItemSpawned =
+            findOrSpawnVisibleGroundItem(game)
         beginHoverCapture(game, smoke, "tile", smoke.hoverItemPosition, smoke.hoverItemEntityId,
             "hud_hover_item", "post_inventory_setup")
 
@@ -1690,234 +1331,24 @@ function RuntimeSmokeExtended.afterUpdate(game, smoke)
         check(game.characterModal:isOpen(), "K callback did not reopen the character modal")
         key("k")
         check(not game.characterModal:isOpen(), "K callback did not close the character modal")
-        print("Runtime smoke: boss ID restore, HUD mouse toggles, aim cancel, bag lift/place, quick use and socket equip verified")
+        print("Runtime smoke: aim cancel, bag lift/place, quick use and socket equip verified")
         if smoke.captureDir then
             local slot = Layout.hotbarSlot(3)
             setPointerToLayoutRect(slot, "hud", "hotbar", 3, nil, "unlocked Greatsword hotbar slot 3")
             smoke.phase = "post_hotbar_hover_draw"
             RuntimeSmokeExtended.requestCapture(smoke, "hud_hotbar_unlock_hover")
         else
-            triggerBossFixture(game, smoke, false)
+            finishTechnicalRegression(game, smoke)
         end
 
     elseif smoke.phase == "post_hotbar_hover_capture_pending" then
         local playerPosition = getPosition(game, smoke.playerId)
         setPointerToTile(game, playerPosition.x, playerPosition.y)
-        triggerBossFixture(game, smoke, false)
+        finishTechnicalRegression(game, smoke)
 
-    elseif smoke.phase == "post_boss_visibility_wait" then
-        local position = getPosition(game, smoke.bossId)
-        local fog = game.world:getSystem("FogOfWar")
-        local visible = position and fog and fog:isVisible(position.x, position.y)
-        local selected = game.visibleBoss
-        local visibleId = type(selected) == "table" and (selected.entity or selected.id or selected.entityId) or selected
-        if visible and visibleId == smoke.bossId then
-            assertVisibleBoss(game, smoke)
-            smoke.phase = "post_boss_capture"
-            if smoke.bossFixtureCount == 1 then RuntimeSmokeExtended.requestCapture(smoke, "hud_boss") end
-            resetWait(smoke)
-        else
-            waitFrame(smoke, smoke.phase, "visible boss selection did not reach the HUD")
-        end
-
-
-    elseif smoke.phase == "post_boss_capture" then
-        assertVisibleBoss(game, smoke)
-        local feedback = feedbackOf(game)
-        smoke.feedbackBeforeBossDeath = feedback
-        smoke.bossDeathLogBefore = logCount(feedback)
-        local result = killWithRuleEngine(game, smoke.playerId, smoke.bossId)
-        check(result.newHealth == 0 or game.world:getComponent(smoke.bossId, "Stats").current.hp == 0,
-            "RuleEngine boss fixture damage was not lethal")
-        check(game.gameState == "victory", "legitimate RuleEngine boss death did not set Victory")
-        check(feedback.handledDeaths[smoke.bossId] == true and containsLog(feedback, "狂怒蓝狼已被击败"),
-            "CombatFeedback did not capture boss death before despawn")
-        check(logCount(feedback) > smoke.bossDeathLogBefore, "boss death did not append combat feedback")
-        smoke.phase = smoke.bossFixtureCount == 1 and "post_first_victory" or "post_second_victory"
-        if smoke.bossFixtureCount == 1 then RuntimeSmokeExtended.requestCapture(smoke, "victory") end
-
-    elseif smoke.phase == "post_first_victory" then
-        check(game.gameState == "victory", "Victory overlay state was not preserved for a full draw frame")
-        local card = Layout.END_CARD
-        check(Layout.hitTest(card.x + card.w / 2, card.y + card.h / 2, "end") == "end_card",
-            "victory overlay has no authored end-card hit target")
-        local world, runId = game.world, game.runId
-        key("return")
-        check(game.gameState == "playing" and game.world == world and game.runId == runId and
-            game.bossDefeated == true,
-            "Enter did not continue exploring in the same defeated run")
-        triggerBossFixture(game, smoke, true)
-
-    elseif smoke.phase == "post_second_victory" then
-        check(game.gameState == "victory", "second isolated boss fixture did not produce Victory")
-        restartThroughCallback(game, smoke, "victory R restart")
-        smoke.phase = "post_fresh_victory_run"
-
-    elseif smoke.phase == "post_fresh_victory_run" then
-        check(game.gameState == "playing", "R from Victory did not continue into a fresh run")
-        assertFreshHintOnly(game, smoke.freshRun, "victory R restart")
-        local freshPlayer = playerId(game)
-        smoke.deathAttackerId = seedDeathAttacker(game)
-        local deathResult = killWithRuleEngine(game, smoke.deathAttackerId, freshPlayer)
-        check(deathResult.newHealth == 0 or game.world:getComponent(freshPlayer, "Stats").current.hp == 0,
-            "RuleEngine death fixture did not reduce player health to zero")
-        check(game.gameState == "gameover", "legitimate RuleEngine player death did not set gameover")
-        check(smoke.freshRun.feedback.handledDeaths[freshPlayer] == true and
-            containsLog(smoke.freshRun.feedback, "你已倒下"),
-            "CombatFeedback did not record the real player death")
-        smoke.phase = "post_gameover_draw"
-        RuntimeSmokeExtended.requestCapture(smoke, "death")
-
-    elseif smoke.phase == "post_gameover_draw" then
-        check(game.gameState == "gameover", "gameover overlay state was not preserved for a full draw frame")
-        check(#game.world:query({"Player"}) == 0, "real player death did not remove the Player from the ECS")
-        local card = Layout.END_CARD
-        check(Layout.hitTest(card.x + card.w / 2, card.y + card.h / 2, "end") == "end_card",
-            "death overlay has no authored end-card hit target")
-        restartThroughCallback(game, smoke, "gameover R restart")
-        smoke.phase = "post_fresh_gameover_run"
-
-    elseif smoke.phase == "post_fresh_gameover_run" then
-        assertFreshHintOnly(game, smoke.freshRun, "gameover R restart")
-        if not RuntimeSmokeArt.start(game, smoke) then
-            smoke.phase = "post_action_e2e_prepare"
-            resetWait(smoke)
-        end
-
-    elseif smoke.phase == "post_action_e2e_prepare" then
-        if isInputAllowed(game) then
-            check(game.gameState == "playing" and game.currentMapType == "forest",
-                "post-restart ability E2E requires the final fresh forest run")
-            local id = playerId(game)
-            local player = game.world:getComponent(id, "Player")
-            local ability = game.world:getComponent(id, "Ability")
-            check(player and ability and player.level == 1 and player.currentXP == 0 and
-                player.skillPoints == 0 and ability.abilities.gs_step_slash and
-                not ability.abilities.gs_wolf_leap,
-                "ability E2E did not start from the verified clean starter progression")
-            local xpNeeded = player.nextLevelXP - player.currentXP
-            check(xpNeeded > 0 and game.progression and
-                type(game.progression.awardExperience) == "function",
-                "ability E2E cannot earn a real skill point through progression")
-            local awarded, reason = game.progression:awardExperience(id, xpNeeded, id, nil)
-            check(awarded and player.level == 2 and player.skillPoints == 1 and
-                ability.skillPoints == 1 and player.currentXP == 0,
-                "normal Progression level-up did not award exactly one Wolf Leap skill point: " ..
-                tostring(reason))
-            smoke.playerId = id
-            for _, result in ipairs(allActors(game)) do
-                if result.components.AIState then game.world:removeComponent(result.id, "AIState") end
-            end
-            bindSkillE2ETrace(game, smoke)
-            local modal = game.characterModal
-            check(modal and not modal:isOpen() and not game.inventoryVisible,
-                "ability E2E must open the normal K modal from gameplay")
-            key("k")
-            check(modal:isOpen(), "K callback did not open for the real Wolf Leap unlock")
-            smoke.phase = "post_action_e2e_unlock_draw"
-            resetWait(smoke)
-        else
-            waitFrame(smoke, smoke.phase, "player turn did not return before ability E2E progression")
-        end
-
-    elseif smoke.phase == "post_action_e2e_unlock_draw" then
-        local modal = game.characterModal
-        check(modal and modal:isOpen(), "K modal closed before its real Wolf Leap unlock draw")
-        local rows = assertDrawnKSkillRows(modal)
-        local button = rows[5]
-        check(button.id == "gs_wolf_leap" and button.enabled == true,
-            "real progression point did not enable Wolf Leap's fixed hotbar slot 5")
-        local points = game.world:getComponent(smoke.playerId, "Player").skillPoints
-        clickLayoutTarget(button, "k", "skill_action", 5, "drawn Wolf Leap unlock action")
-        local ability = game.world:getComponent(smoke.playerId, "Ability")
-        local player = game.world:getComponent(smoke.playerId, "Player")
-        check(player.skillPoints == points - 1 and ability.abilities.gs_wolf_leap == true and
-            ability.hotbar[5] == "gs_wolf_leap",
-            "real K modal mouse callback did not spend the earned point and unlock Wolf Leap")
-        key("k")
-        check(not modal:isOpen(), "K callback did not close after the real Wolf Leap unlock")
-        smoke.e2eLeapOrigin = copy(getPosition(game, smoke.playerId))
-        smoke.e2eLeapLanding = findEmptyLeapLanding(game, smoke.e2eLeapOrigin)
-        smoke.phase = "post_action_e2e_leap_dispatch"
-        resetWait(smoke)
-
-    elseif smoke.phase == "post_action_e2e_leap_dispatch" then
-        local tween = game.world:getComponent(smoke.playerId, "PositionTween")
-        if not isInputAllowed(game) or (tween and tween.active) then
-            waitFrame(smoke, smoke.phase, "Wolf Leap click is waiting for a legal idle player frame")
-        else
-            local trace = dispatchSkillE2EClick(game, smoke, "gs_wolf_leap", "5",
-                smoke.e2eLeapLanding, smoke.e2eLeapLanding, nil)
-            check(trace.targetResults and next(trace.targetResults) == nil,
-                "empty-tile Wolf Leap unexpectedly emitted entity damage/miss results")
-            smoke.phase = "post_action_e2e_leap_wait"
-            resetWait(smoke)
-        end
-
-    elseif smoke.phase == "post_action_e2e_leap_wait" then
-        local trace = smoke.skillE2ETrace
-        if abilityTurnComplete(game, smoke, trace, "Wolf Leap TurnEnd did not complete") then
-            local position = getPosition(game, smoke.playerId)
-            check(position and position.x == smoke.e2eLeapLanding.x and
-                position.y == smoke.e2eLeapLanding.y and
-                trace.successes[1].x == smoke.e2eLeapLanding.x and
-                trace.successes[1].y == smoke.e2eLeapLanding.y,
-                "real Wolf Leap did not relocate the ECS player and resolve to the empty landing tile")
-            local tween = game.world:getComponent(smoke.playerId, "PositionTween")
-            if tween and tween.active then
-                waitFrame(smoke, smoke.phase, "Wolf Leap position tween did not finish before Step Slash")
-            else
-                smoke.phase = "post_action_e2e_step_prepare"
-                resetWait(smoke)
-            end
-        end
-
-    elseif smoke.phase == "post_action_e2e_step_prepare" then
-        if not isInputAllowed(game) then
-            waitFrame(smoke, smoke.phase, "player turn did not return before Step Slash fixture setup")
-        else
-            local position = getPosition(game, smoke.playerId)
-            local fixture = findStepSlashFormation(game, position)
-            fixture.targetIds = {}
-            for _, targetPosition in ipairs(fixture.targets) do
-                fixture.targetIds[#fixture.targetIds + 1] =
-                    spawnPrototypeActor(game, "rat", targetPosition)
-            end
-            smoke.e2eStepSlash = fixture
-            smoke.phase = "post_action_e2e_step_dispatch"
-            resetWait(smoke)
-        end
-
-    elseif smoke.phase == "post_action_e2e_step_dispatch" then
-        local fixture = smoke.e2eStepSlash
-        local tween = game.world:getComponent(smoke.playerId, "PositionTween")
-        if not isInputAllowed(game) or (tween and tween.active) then
-            waitFrame(smoke, smoke.phase, "Step Slash click is waiting for a legal idle player frame")
-        else
-            local trace = dispatchSkillE2EClick(game, smoke, "gs_step_slash", "2",
-                fixture.step, fixture.center, fixture.targetIds)
-            smoke.phase = "post_action_e2e_step_wait"
-            resetWait(smoke)
-        end
-
-    elseif smoke.phase == "post_action_e2e_step_wait" then
-        local trace = smoke.skillE2ETrace
-        if abilityTurnComplete(game, smoke, trace, "Step Slash TurnEnd did not complete") then
-            local position = getPosition(game, smoke.playerId)
-            check(position and position.x == smoke.e2eStepSlash.step.x and
-                position.y == smoke.e2eStepSlash.step.y,
-                "real Step Slash did not move the ECS player into its empty adjacent step tile")
-            for _, targetId in ipairs(smoke.e2eStepSlash.targetIds) do
-                local result = trace.targetResults[targetId]
-                check(result and result.damage + result.miss == 1 and
-                    (result.miss == 1 or result.actualDamage > 0),
-                    "Step Slash center/flank arc missed its real target result for id " .. tostring(targetId))
-            end
-            print("Runtime smoke ability E2E passed: empty two-tile Wolf Leap and empty-step center/flank Step Slash")
-            smoke.phase = "done"
-            resetWait(smoke)
-        end
-end
+    else
+        error("unsupported runtime smoke regression phase: " .. tostring(smoke.phase))
+    end
 end
 
 return RuntimeSmokeExtended
