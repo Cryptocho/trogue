@@ -948,6 +948,28 @@ function love.keypressed(key, scancode, isrepeat)
         return
     end
 
+    if key == "escape" then
+        if game.gameState ~= "playing" then
+            love.event.quit(0)
+            return
+        end
+        if game.characterModal and game.characterModal:isOpen() then
+            game.characterModal:close()
+            return
+        end
+        if game.inventoryVisible then
+            game:setInventoryVisible(false)
+            return
+        end
+        if game.inputSystem and game.inputSystem:isInAimMode() then
+            game.inputSystem:cancelAim()
+            game.selectedAbility = nil
+            return
+        end
+        love.event.quit(0)
+        return
+    end
+
     if not isGameplayAllowed() then
         if game.runLifecycle and (key == "r" or key == "enter" or key == "return") then
             local lifecycleKey = key == "return" and "enter" or key

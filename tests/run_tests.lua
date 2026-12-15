@@ -18,6 +18,7 @@ local modules = {
     "tests.test_inventory_view",
     "tests.test_hud_art",
     "tests.test_layout_2k",
+    "tests.test_escape_exit",
     "tests.test_icon_registry",
 }
 

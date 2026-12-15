@@ -290,7 +290,7 @@ return function(register)
         for _, case in ipairs({{"5", 0}, {"5", 1}, {"5", -1}, {"5", 3}, {"2", 0, -1}}) do
             callbacks.keypressed(case[1])
             callbacks.mousepressed(1280 + 80 * case[2], 720 + 80 * (case[3] or 0), 1)
-            callbacks.keypressed("escape")
+            if game.inputSystem:isInAimMode() then callbacks.keypressed("escape") end
         end
         assertEqual(trace.requests, 0)
         assertEqual(trace.rolls, 0)
@@ -829,7 +829,6 @@ return function(register)
         env.love.keypressed("i")
         assertEqual(#f.inputSystem.keyBuffer, 0)
         env.love.mousepressed(mx, my, 1)
-        env.love.keypressed("escape")
         game.characterModal = require("src.ui.character_modal").create()
         env.love.keypressed("k")
         env.love.mousepressed(1360, 720, 1)

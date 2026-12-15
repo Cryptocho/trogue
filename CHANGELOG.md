@@ -17,6 +17,11 @@ All notable changes to this project will be documented in this file.
 - 普通启动不加载烟测、扩展或美术夹具；`--smoke` 保留真实桌面无边框 2K 启动、首帧呈现/输入和截图尺寸检查。移除逐帧模式验证、重复日志及仅复述固定常量的 shell 检查，保持私有 Xvfb、认证隔离、真实显示尺寸与环境校验。
 - 森林入口或可达首领无效时最多按确定性种子重生成五次，失败返回具体原因，验证通过前不触碰 ECS；保留掉落物占格回退，不捕获地图生成器程序错误。移除对已删除图标文件的断言，继续验证当前实际资源与不加载旧纹理。
 
+### Escape 直接退出
+
+- 影响的文件: `src/main.lua`, `tests/run_tests.lua`, `tests/test_controls.lua`, `tests/test_escape_exit.lua`
+- 单次 Escape 依次关闭角色面板、关闭背包、取消瞄准；没有活动层时干净退出且不耗回合。胜利/失败界面直接退出，不改动 Enter 继续探索；关闭背包后物品仍保留在原格，重复 Escape 不触发动作。
+
 ### 无边框全屏与启动兼容
 
 - 影响的文件: `src/conf.lua`, `src/main.lua`, `src/runtime_smoke_extended.lua`, `tests/test_controls.lua`
