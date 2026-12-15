@@ -299,8 +299,8 @@ function RuntimeSmoke.afterDraw(game)
     if not smoke then return end
 
     local ok, message = pcall(function()
-        RuntimeSmokeExtended.assertPresentedViewport(game, "runtime smoke frame")
         if smoke.phase == "initial_draw" then
+            RuntimeSmokeExtended.assertPresentedViewport(game, "initial presented smoke frame")
             completeInitialDraw(game, smoke)
         elseif smoke.phase == "post_aim_click" then
             local input = game.inputSystem

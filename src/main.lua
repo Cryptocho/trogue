@@ -284,10 +284,88 @@ function game:failRuntimeSmoke(message)
     love.event.quit(1)
 end
 
+function game:generateForestCandidate()
+    local FOREST_GENERATION_ATTEMPTS = 5
+    local lastReason = "unknown generation failure"
+    local basePoissonSeed = self.smokeMode and 1337 or math.random(1, 2147000000)
+    for attempt = 1, FOREST_GENERATION_ATTEMPTS do
+        local mapData, enemySpawns, itemSpawns = MapGenerator.generateMap("forest", 60, 60, {
+            treeMinDist = 2.24,
+            densityThreshold = 0.5,
+            fbmOctaves = 6,
+            fbmPersistence = 0.5,
+            fbmScale = 4.0,
+            poissonMaxAttempts = 5,
+            itemTypes = FOREST_ITEM_TYPES,
+            poissonSeed = basePoissonSeed + attempt - 1,
+        })
+
+        local entrance = ForestPassage.placeEntrance(mapData, enemySpawns)
+        if not entrance then
+            lastReason = "generated forest has no safe church entrance"
+        else
+            local centerX, centerY = 30, 30
+            local bestX, bestY, bestDist = nil, nil, math.huge
+            for y = 1, 60 do
+                for x = 1, 60 do
+                    if mapData[y]:sub(x, x) == "." then
+                        local distance = math.abs(x - centerX) + math.abs(y - centerY)
+                        if distance < bestDist then
+                            bestDist, bestX, bestY = distance, x, y
+                        end
+                    end
+                end
+            end
+            if not bestX then
+                lastReason = "generated forest has no passable player spawn tile"
+            else
+                local occupiedPositions = {}
+                for _, spawn in ipairs(enemySpawns or {}) do
+                    occupiedPositions[#occupiedPositions + 1] = {x = spawn.x, y = spawn.y}
+                end
+                for _, spawn in ipairs(itemSpawns or {}) do
+                    occupiedPositions[#occupiedPositions + 1] = {x = spawn.x, y = spawn.y}
+                end
+                local bossSpawn, bossReason = BossPlacement.select(
+                    mapData, {x = bestX, y = bestY}, {occupiedPositions = occupiedPositions})
+                if not bossSpawn then
+                    -- Ground items do not block movement, so retain only actor blockers
+                    -- before treating this map as invalid.
+                    bossSpawn, bossReason = BossPlacement.select(
+                        mapData, {x = bestX, y = bestY}, {occupiedPositions = enemySpawns or {}})
+                end
+                if bossSpawn then
+                    return {
+                        mapData = mapData,
+                        enemySpawns = enemySpawns,
+                        itemSpawns = itemSpawns,
+                        entrance = entrance,
+                        playerX = bestX,
+                        playerY = bestY,
+                        bossSpawn = bossSpawn,
+                    }
+                end
+                lastReason = "generated forest cannot place a reachable Mad Blue Wolf: "
+                    .. tostring(bossReason)
+            end
+        end
+    end
+    return nil, string.format("Unable to generate a valid forest after %d attempts: %s",
+        FOREST_GENERATION_ATTEMPTS, lastReason)
+end
+
 function game:initializeFreshRun()
     local previous = {}
     for _, field in ipairs(RUN_STATE_FIELDS) do previous[field] = self[field] end
     local nextRunId = (self.runId or 0) + 1
+
+    if self.smokeMode then
+        math.randomseed(4122026 + nextRunId)
+    else
+        math.randomseed(os.time() + nextRunId)
+    end
+    local forestCandidate, generationReason = self:generateForestCandidate()
+    if not forestCandidate then return false, generationReason end
 
     self:_clearTransitionTransients()
     self.currentMapType = "forest"
@@ -321,12 +399,6 @@ function game:initializeFreshRun()
     self.combatFeedback = nil
     self.playerId = nil
 
-    if self.smokeMode then
-        math.randomseed(4122026 + nextRunId)
-    else
-        math.randomseed(os.time() + nextRunId)
-    end
-
     self.world = ECS.createWorld()
     self.events = EventBusModule.createEventBus()
     self.world.eventBus = self.events
@@ -337,10 +409,10 @@ function game:initializeFreshRun()
     Greatsword.register(self.ruleEngine)
     WolfAbilities.register(self.ruleEngine)
 
-    local ok, result = pcall(initGameWorld, nextRunId)
+    local ok, initError = pcall(initGameWorld, nextRunId, forestCandidate)
     if not ok then
         for _, field in ipairs(RUN_STATE_FIELDS) do self[field] = previous[field] end
-        return false, tostring(result)
+        error(initError, 0)
     end
 
     self.runId = nextRunId
@@ -983,57 +1055,12 @@ function game:getSystem(systemName)
     return self.world and self.world:getSystem(systemName) or nil
 end
 
-function initGameWorld(runId)
-    local mapData, enemySpawns, itemSpawns = MapGenerator.generateMap("forest", 60, 60, {
-        treeMinDist = 2.24,
-        densityThreshold = 0.5,
-        fbmOctaves = 6,
-        fbmPersistence = 0.5,
-        fbmScale = 4.0,
-        poissonMaxAttempts = 5,
-        itemTypes = FOREST_ITEM_TYPES,
-        poissonSeed = game.smokeMode and 1337 or nil,
-    })
-
-    game.churchEntrancePos = ForestPassage.placeEntrance(mapData, enemySpawns)
-    if not game.churchEntrancePos then error("Generated forest has no safe church entrance") end
-
-    -- Select the actual player tile before choosing the distant boss tile.
-    local centerX, centerY = 30, 30
-    local bestX, bestY = centerX, centerY
-    local bestDist = math.huge
-    for y = 1, 60 do
-        for x = 1, 60 do
-            if mapData[y]:sub(x, x) == "." then
-                local distance = math.abs(x - centerX) + math.abs(y - centerY)
-                if distance < bestDist then
-                    bestDist = distance
-                    bestX, bestY = x, y
-                end
-            end
-        end
-    end
-
-    local occupiedPositions = {}
-    for _, spawn in ipairs(enemySpawns or {}) do
-        occupiedPositions[#occupiedPositions + 1] = {x = spawn.x, y = spawn.y}
-    end
-    for _, spawn in ipairs(itemSpawns or {}) do
-        occupiedPositions[#occupiedPositions + 1] = {x = spawn.x, y = spawn.y}
-    end
-    local bossSpawn, bossReason = BossPlacement.select(mapData, {x = bestX, y = bestY}, {
-        occupiedPositions = occupiedPositions,
-    })
-    if not bossSpawn then
-        -- Ground items do not block movement, so retain only actor blockers for
-        -- the selector's reachability pass before treating this map as invalid.
-        bossSpawn, bossReason = BossPlacement.select(mapData, {x = bestX, y = bestY}, {
-            occupiedPositions = enemySpawns or {},
-        })
-    end
-    if not bossSpawn then
-        error("Generated forest cannot place a reachable Mad Blue Wolf: " .. tostring(bossReason))
-    end
+function initGameWorld(runId, candidate)
+    local mapData, enemySpawns, itemSpawns = candidate.mapData,
+        candidate.enemySpawns, candidate.itemSpawns
+    local bestX, bestY = candidate.playerX, candidate.playerY
+    local bossSpawn = candidate.bossSpawn
+    game.churchEntrancePos = candidate.entrance
 
     game.bossSpawn = {
         x = bossSpawn.x,

@@ -98,7 +98,6 @@ guard_child() {
     while IFS= read -r name; do
         case "$name" in WAYLAND|WAYLAND_*|XDG|XDG_*|DBUS|DBUS_*) die "forbidden environment variable $name" ;; esac
     done < <(compgen -e)
-    [[ "$SCREEN_SIZE" == 2560x1440 ]] || die 'invalid fixed smoke screen size'
     [[ "$artifacts" == "$repo_root/"* && "$run_dir" == "$artifacts/.isolated-smoke."* && "${run_dir%/*}" == "$artifacts" ]] || die 'private paths escaped the repository artifact directory'
     [[ "${HOME-}" == "$home" && "${TMPDIR-}" == "$tmp" && "${XAUTHORITY-}" == "$auth" ]] || die 'HOME, TMPDIR, or XAUTHORITY is not private'
     private_dir "$run_dir" && private_dir "$home" && private_dir "$tmp" || die 'private directory ownership/mode check failed'

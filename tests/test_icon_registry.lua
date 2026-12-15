@@ -133,15 +133,6 @@ return function(register)
         end
     end)
 
-    register("the removed ornamental frames are gone", function()
-        for _, path in ipairs({"src/assets/ui/main_frame.png", "src/assets/ui/gear_frame.png",
-            "src/assets/ui/status_bar.png", "src/assets/ui/button_a.png",
-            "src/assets/ui/character_frame.png", "src/assets/ui/medieval_frame_atlas.png",
-            "src/assets/ui/end_banner.png"}) do
-            assertTrue(readPngHeader(path) == nil, path .. " must be deleted")
-        end
-    end)
-
     register("world sprites exist at the art size the renderer draws", function()
         local expected = {
             ["src/assets/sprites/player_greatsword.png"] = {32, 32},

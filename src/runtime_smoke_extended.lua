@@ -1,6 +1,6 @@
 -- Run graphical smoke only through tests/run_isolated_smoke.sh; never launch LÖVE directly.
 -- Native production smoke: tests/run_isolated_smoke.sh --artifacts-dir="$(pwd -P)/artifacts/.native-smoke" --smoke --smoke-captures="$(pwd -P)/artifacts/.native-smoke/captures"
--- The isolated display, desktop fullscreen mode, drawable and captures are always 2560x1440.
+-- The guarded GUI smoke display, desktop fullscreen mode, drawable and captures are 2560x1440.
 -- Captures: hud_calm, aim_in_motion, hud_missing_sprite_fallback, hud_combat,
 -- hud_hover_enemy, hud_hover_item, hud_hotbar_unlock_hover, hud_status,
 -- hud_status_overflow_hover, hud_boss, k_initial, k_allocated, bag_items,
@@ -126,7 +126,6 @@ end
 
 function RuntimeSmokeExtended.assertPresentedViewport(game, context)
     context = context or "presented native smoke viewport"
-    RuntimeSmokeExtended.assertNativeFullscreen(context)
     check(game.lastWorldWidth == Layout.W and game.lastWorldHeight == Layout.H,
         string.format("%s world draw dimensions mismatch (expected %dx%d, drew %sx%s)",
             context, Layout.W, Layout.H, tostring(game.lastWorldWidth),
@@ -139,8 +138,6 @@ function RuntimeSmokeExtended.assertPresentedViewport(game, context)
     check(rendered and rendered.scale == Layout.WORLD_SCALE and
         rendered.screenWidth == Layout.W and rendered.screenHeight == Layout.H,
         context .. " input transform does not match the presented native viewport")
-    print(string.format("Runtime smoke viewport verified: %dx%d worldScale=%d",
-        Layout.W, Layout.H, Layout.WORLD_SCALE))
 end
 
 function RuntimeSmokeExtended.configure(game, smoke, args)
@@ -156,7 +153,6 @@ function RuntimeSmokeExtended.configure(game, smoke, args)
     }) do
         smoke.captureManifest[name] = "not-requested"
     end
-    RuntimeSmokeExtended.assertNativeFullscreen("initial smoke startup")
     check(type(Viewport.worldScale) == "function" and
         Viewport.worldScale(Layout.W, Layout.H) == Layout.WORLD_SCALE and
         Config.TILE_SIZE * Layout.WORLD_SCALE == Layout.TILE,

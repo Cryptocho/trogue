@@ -11,6 +11,12 @@ All notable changes to this project will be documented in this file.
 - 增加 2K identity、1080p、更大画布、非 16:9 黑边、HUD/角色悬停、背包与世界/瞄准点击回归；不运行小分辨率 GUI 测试。
 - 角色面板使用同一悬停逆变换；属性/技能提交只调用一次 progression 验证操作，组件、状态、显示与回调错误不再被静默吞掉。
 
+### 按需烟测与确定性森林重试
+
+- 影响的文件: `src/conf.lua`, `src/main.lua`, `src/runtime_smoke.lua`, `src/runtime_smoke_extended.lua`, `tests/run_isolated_smoke.sh`, `tests/run_tests.lua`, `tests/test_controls.lua`, `tests/test_forest_generation.lua`, `tests/test_icon_registry.lua`
+- 普通启动不加载烟测、扩展或美术夹具；`--smoke` 保留真实桌面无边框 2K 启动、首帧呈现/输入和截图尺寸检查。移除逐帧模式验证、重复日志及仅复述固定常量的 shell 检查，保持私有 Xvfb、认证隔离、真实显示尺寸与环境校验。
+- 森林入口或可达首领无效时最多按确定性种子重生成五次，失败返回具体原因，验证通过前不触碰 ECS；保留掉落物占格回退，不捕获地图生成器程序错误。移除对已删除图标文件的断言，继续验证当前实际资源与不加载旧纹理。
+
 ### 无边框全屏与启动兼容
 
 - 影响的文件: `src/conf.lua`, `src/main.lua`, `src/runtime_smoke_extended.lua`, `tests/test_controls.lua`
