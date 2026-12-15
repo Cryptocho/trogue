@@ -839,6 +839,44 @@ return function(register)
         assertEqual(f.counts.moves, 1, "closed dock must not prevent the enemy approach")
     end)
 
+    register("map edges block player and control-resolved actor movement", function()
+        local f = createFixture({enemyPosition = {x = 2, y = 11}})
+        local renderer = require("src.systems.map_renderer")
+        f.mapRenderer.width, f.mapRenderer.height = 60, 60
+        f.mapRenderer.tiles = {}
+        for y = 1, f.mapRenderer.height do
+            f.mapRenderer.tiles[y] = {}
+            for x = 1, f.mapRenderer.width do f.mapRenderer.tiles[y][x] = 0 end
+        end
+        f.mapRenderer.isChurchMap = false
+        f.mapRenderer.isSolid = renderer.isSolid
+
+        for _, edge in ipairs({
+            {0, 1}, {f.mapRenderer.width + 1, 1},
+            {1, 0}, {1, f.mapRenderer.height + 1},
+        }) do
+            assertTrue(f.mapRenderer:isSolid(edge[1], edge[2]),
+                "out-of-bounds tiles must be solid")
+        end
+        assertEqual(f.mapRenderer:isSolid(1, 1), false)
+        assertTrue(f.mapRenderer:isSolid(56, 64), "the reported forest tile must be outside the solid map")
+
+        f.world:setComponent(f.playerId, "Position", {x = f.mapRenderer.width, y = 49})
+        f.events:emit("MoveAttempt", {
+            entity = f.playerId, dx = 1, dy = 0, isPlayer = true, controlResolved = true,
+        })
+        local playerPos = f.world:getComponent(f.playerId, "Position")
+        assertEqual(playerPos.x, f.mapRenderer.width, "player must not cross the eastern edge")
+
+        f.world:setComponent(f.enemyId, "Position", {x = 56, y = 63})
+        f.events:emit("MoveAttempt", {
+            entity = f.enemyId, dx = 0, dy = 1, isPlayer = false, controlResolved = true,
+        })
+        local enemyPos = f.world:getComponent(f.enemyId, "Position")
+        assertEqual(enemyPos.x, 56)
+        assertEqual(enemyPos.y, 63, "a live actor must not cross into the reported y=64 tile")
+    end)
+
     register("passive HUD bounds do not split explored church tiles or intercept pathing", function()
         for _, case in ipairs({
             {1964, 320, 29, 2}, {2000, 320, 29, 2}, -- same tile, straddles inspector edge

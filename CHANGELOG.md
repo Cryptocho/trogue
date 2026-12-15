@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### M5 地图边界与旅行浮字清理
+
+- 影响的文件: `src/systems/map_renderer.lua`, `src/systems/combat_feedback.lua`, `src/main.lua`, `tests/test_controls.lua`, `tests/test_combat_feedback.lua`, `tests/test_story_runtime_callbacks.lua`
+- 地图外坐标视为阻挡格；回归覆盖 60×60 森林边界及已完成控制判定的玩家/角色移动。
+- 地图切换时清除短暂战斗浮字，保留战斗日志；营火休息仍只叙述安稳休息与期限风险，不承诺恢复伤势。
+
 ### M5 木料回退与瞄准界面可读性
 
 - 影响的文件: `src/story/prologue.lua`, `tests/test_prologue.lua`, `src/ui/story_art.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`

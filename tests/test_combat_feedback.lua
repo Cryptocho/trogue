@@ -79,6 +79,23 @@ return function(register)
         assert(feedback.pendingTicks[enemy] == nil)
     end)
 
+    register("clearing floating labels preserves the combat history", function()
+        local _, bus, feedback, player, enemy = createFixture()
+        bus:emit("DamageDealt", {
+            source = player, target = enemy, actualDamage = 4, wasCrit = false, isDot = false,
+        })
+        local history = feedback:getLog()
+        assert(#feedback.labels == 1)
+        assert(#history == 1)
+
+        feedback:clearLabels()
+
+        assert(#feedback.labels == 0)
+        local retained = feedback:getLog()
+        assert(#retained == #history)
+        assert(retained[1].text == history[1].text)
+    end)
+
     register("combat feedback distinguishes blocks and wall collisions", function()
         local _, bus, feedback, player, enemy = createFixture()
         bus:emit("DamageDealt", {

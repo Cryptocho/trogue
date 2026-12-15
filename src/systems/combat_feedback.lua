@@ -334,6 +334,10 @@ local function createCombatFeedback(world, bus)
         return copy
     end
 
+    function self:clearLabels()
+        self.labels = {}
+    end
+
     function self:update(dt)
         if not isFinite(dt) or dt <= 0 then return end
         self.clock = self.clock + dt

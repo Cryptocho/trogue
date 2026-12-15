@@ -59,6 +59,31 @@ return function(register)
         assert(clicks == 0, "world clicks cannot issue tactics during the wolf action animation")
     end)
 
+    register("area transfer clears floating combat labels but keeps the log", function()
+        local game = makeGame()
+        assert(game:startStorySurvivor("sword"))
+        game.story.panel, game.story.phase = nil, "camp"
+        local feedback = game.combatFeedback
+        local playerId = game:getPlayerId()
+        game.events:emit("DamageDealt", {
+            source = playerId, target = playerId, actualDamage = 2,
+            wasCrit = false, wasBlocked = false, isDot = false,
+        })
+        local history = feedback:getLog()
+        assert(#feedback.labels > 0 and #history > 0)
+
+        game.story.pendingTravelArea = "convoy"
+        game.story.pendingTravelCostMinutes = 120
+        game.story.pendingTravelFrom = "village"
+        local arrived, reason = game:arriveStoryArea("convoy")
+        assert(arrived, reason)
+
+        assert(#feedback.labels == 0, "map transitions should not carry combat float text")
+        local retained = feedback:getLog()
+        assert(#retained == #history and retained[#retained].text == history[#history].text,
+            "combat history remains available after travel")
+    end)
+
     register("inventory and character panels keep keys without leaking story shortcuts", function()
         local game, love = makeGame()
         game.story.panel = nil

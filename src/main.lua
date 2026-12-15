@@ -235,6 +235,9 @@ end
 
 function game:_clearTransitionTransients()
     self:cancelWorldInput()
+    if self.combatFeedback and self.combatFeedback.clearLabels then
+        self.combatFeedback:clearLabels()
+    end
     self.inventoryVisible = false
     self._blockedChurchEntry = false
     self._down_p = false

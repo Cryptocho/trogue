@@ -348,7 +348,7 @@ end
 
 function MapRenderer:isSolid(x, y)
     if not Coordinates.isInBounds(x, y, self.width, self.height) then
-        return false
+        return true
     end
     local t = self.tiles[y][x]
     if self.isChurchMap then
