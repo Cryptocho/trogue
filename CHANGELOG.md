@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### M5 序章故事状态与地图旅程
+
+- 影响的文件: `src/story/prologue.lua`, `tests/test_prologue.lua`, `tests/run_tests.lua`
+- 串联身份选择、奥米乌斯三日期限、木料请求、货车调查、报信/交货和教堂重逢；所有分支可返回，不依赖击杀蓝狼。
+- 游戏内时间改为分钟：世界行动每次 +1 分钟、旅程按路线计时、营火休息明确预览 8 小时及期限风险。
+- 地图出发需确认，旅途费用在到达后提交；单独记录货物、报告、字条、狼线索与工地状态。
+- 注册独立序章状态回归，覆盖路线、奖励互斥、期限及回归次数。
+
 ### 序章程序化音效
 
 - 影响的文件: `src/conf.lua`, `src/story/audio.lua`, `tests/run_tests.lua`, `tests/test_story_audio.lua`, `tests/run_isolated_smoke.sh`

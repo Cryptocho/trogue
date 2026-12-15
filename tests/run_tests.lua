@@ -21,6 +21,7 @@ local modules = {
     "tests.test_escape_exit",
     "tests.test_icon_registry",
     "tests.test_story_audio",
+    "tests.test_prologue",
 }
 
 local registered = {}
