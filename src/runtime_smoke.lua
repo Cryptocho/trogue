@@ -432,6 +432,115 @@ function RuntimeSmoke.afterUpdate(game)
             check(not game.selectedAbility and not game.inventoryVisible and
                   (not input or (not input.aimMode and not input.pendingAbilityId and not input.autoMoveActive)),
                 "transient input state leaked across the transition")
+
+            -- Thorsby round trip through the forest trailhead.
+            local villageEntrance = mapRenderer.villageEntrancePos
+            check(villageEntrance, "forest village entrance was not generated")
+            check(game.villageEntrancePos and game.villageEntrancePos.x == villageEntrance.x
+                  and game.villageEntrancePos.y == villageEntrance.y,
+                "village entrance state does not match the forest map")
+            local villageRow = game.lastMapData[villageEntrance.y]
+            check(villageRow and villageRow:sub(villageEntrance.x, villageEntrance.x) == "V",
+                "village entrance tile is missing from the forest map")
+            smoke.forestBeforeVillage = {
+                map = canonical(mapRenderer.savedMapData),
+                actors = copy(smoke.actors),
+                items = copy(smoke.items),
+                explored = copy(fogOfWar.explored),
+                viewRange = fogOfWar.viewRange,
+            }
+            game.world:setComponent(playerId, "Position", copy(villageEntrance))
+            game:_resetPositionTween(playerId, villageEntrance)
+            smoke.phase = "village_entry_queued"
+        elseif smoke.phase == "village_entry_queued" then
+            check(game.currentMapType == "village", "forest village entrance did not load Thorsby")
+            local mapRenderer = game:getSystem("MapRenderer")
+            check(mapRenderer.isVillageMap and mapRenderer.exitPos,
+                "village map renderer or exit tile was not loaded")
+            local fogOfWar = game:getSystem("FogOfWar")
+            check(fogOfWar and fogOfWar.viewRange >= mapRenderer.width and
+                  fogOfWar:isVisible(1, 1) and fogOfWar:isVisible(mapRenderer.width, mapRenderer.height),
+                "Thorsby is not fully revealed on entry")
+            local npcs = game.world:query({"Npc", "Position", "Solid"})
+            check(#npcs == 10, "Thorsby villagers were not all spawned")
+            local firstNpc = npcs[1]
+            local firstNpcPos = firstNpc.components.Position
+            local movement = game:getSystem("MovementSystem")
+            check(firstNpcPos and not mapRenderer:isSolid(firstNpcPos.x, firstNpcPos.y) and
+                  movement:checkCollision(playerId, firstNpcPos.x, firstNpcPos.y) == firstNpc.id,
+                "a Thorsby villager does not block its tile through Solid")
+            check(#game.world:query({"Actor", "Position"}) == 0, "forest enemies leaked into Thorsby")
+            check(#game.world:query({"InventoryItem"}) == 0, "forest loot leaked into Thorsby")
+            check(game.forestState and #game.forestState.entities > 0,
+                "forest state was not stashed in Thorsby")
+            -- The frame spent standing on the trailhead legitimately explored
+            -- its 15x15 view; that is the baseline the return must preserve.
+            smoke.villageEntryExplored = copy(game.forestState.explored)
+            local pos = game.world:getComponent(playerId, "Position")
+            check(pos.x == mapRenderer.exitPos.x and pos.y == mapRenderer.exitPos.y - 1,
+                "player did not enter Thorsby above the trailhead exit")
+            check(not mapRenderer:isSolid(pos.x, pos.y), "Thorsby spawn is inside a solid tile")
+            check(#mapRenderer.villageScenery >= 30 and #mapRenderer.villageGlows == 1,
+                "Thorsby props or campfire glow were not loaded")
+            local fire = mapRenderer.villageGlows[1]
+            check(mapRenderer:isSolid(fire.x, fire.y), "the Thorsby campfire is not solid")
+            RuntimeSmokeExtended.requestCapture(smoke, "thorsby_entrance")
+            smoke.phase = "village_entrance_draw"
+        elseif smoke.phase == "village_entrance_draw" then
+            -- Step to the clear ground in front of the big tent for the camp vista.
+            local mapRenderer = game:getSystem("MapRenderer")
+            local campPos = {x = 27, y = 20}
+            check(not mapRenderer:isSolid(campPos.x, campPos.y), "Thorsby camp viewpoint is solid")
+            game.world:setComponent(playerId, "Position", campPos)
+            game:_resetPositionTween(playerId, campPos)
+            smoke.phase = "village_camp_draw"
+        elseif smoke.phase == "village_camp_draw" then
+            -- Let one frame present the camp before the capture so the real
+            -- camera and hover state are settled (not the entrance frame).
+            local inputSystem = game.inputSystem
+            local rendered = inputSystem and inputSystem.renderedCamera
+            check(rendered and rendered.x == 27 and rendered.y == 20,
+                "Thorsby camp camera did not follow the player")
+            RuntimeSmokeExtended.requestCapture(smoke, "thorsby_camp")
+            smoke.phase = "village_camp_capture"
+        elseif smoke.phase == "village_camp_capture" then
+            local mapRenderer = game:getSystem("MapRenderer")
+            game.world:setComponent(playerId, "Position", copy(mapRenderer.exitPos))
+            game:_resetPositionTween(playerId, mapRenderer.exitPos)
+            smoke.phase = "village_exit_queued"
+        elseif smoke.phase == "village_exit_queued" then
+            check(game.currentMapType == "forest", "village exit did not restore the forest")
+            local mapRenderer = game:getSystem("MapRenderer")
+            local fogOfWar = game:getSystem("FogOfWar")
+            check(not mapRenderer.isVillageMap and mapRenderer.entrancePos and
+                  mapRenderer.villageEntrancePos,
+                "forest passages were not restored after leaving Thorsby")
+            local pos = game.world:getComponent(playerId, "Position")
+            local entrance = game.villageEntrancePos
+            check(pos and math.abs(pos.x - entrance.x) + math.abs(pos.y - entrance.y) == 1,
+                "player did not return beside the Thorsby trailhead")
+            check(not mapRenderer:isSolid(pos.x, pos.y), "player returned inside a solid tile")
+            check(not (pos.x == entrance.x and pos.y == entrance.y),
+                "player returned onto the Thorsby trailhead trigger")
+            check(#game.world:query({"Npc"}) == 0, "Thorsby villagers leaked into the forest")
+            check(canonical(mapRenderer.savedMapData) == smoke.forestBeforeVillage.map,
+                "forest map data changed during the Thorsby round trip")
+            local actualActors = entitySignatures(game.world, {"Actor", "Position"})
+            local sameActors, actorEvidence = signaturesEqual(actualActors, smoke.forestBeforeVillage.actors)
+            check(sameActors, "forest actor ECS state changed during the Thorsby round trip: " ..
+                actorEvidence)
+            local actualItems = entitySignatures(game.world, {"Position", "InventoryItem"})
+            local sameItems, itemEvidence = signaturesEqual(actualItems, smoke.forestBeforeVillage.items)
+            check(sameItems, "forest ground item ECS state changed during the Thorsby round trip: " ..
+                itemEvidence)
+            check(game.bossSpawn and game.bossSpawn.entity and
+                  game.world:getComponent(game.bossSpawn.entity, "Actor") and
+                  game.bossSpawn.entityId == game.bossSpawn.entity,
+                "Thorsby return did not restore the live boss references")
+            check(fogOfWar and fogOfWar.viewRange == smoke.forestBeforeVillage.viewRange,
+                "forest fog view range was not restored after Thorsby")
+            checkExploredPreserved(smoke.villageEntryExplored, fogOfWar.explored,
+                pos, fogOfWar.viewRange)
             smoke.phase = "return_draw"
         elseif smoke.phase == "done" then
             local input = game.inputSystem

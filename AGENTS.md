@@ -101,7 +101,8 @@ src/
 │   ├── position_tween.lua # 移动动画插值状态
 │   ├── inventory.lua    # 背包网格 (10×8, slots/items)
 │   ├── inventory_item.lua # 地面物品标记
-│   └── equipment.lua    # 装备槽 (main_hand/off_hand/armor/helmet)
+│   ├── equipment.lua    # 装备槽 (main_hand/off_hand/armor/helmet)
+│   └── npc.lua          # 村庄 NPC 标记 {id, name, title} (静态、和平、阻挡)
 ├── systems/
 │   ├── input.lua        # 统一输入处理 (WASD+斜向/点击移动+A*/数字键选技能)
 │   ├── movement.lua     # 移动系统 (碰撞检测)
@@ -121,11 +122,12 @@ src/
 │   │   ├── buff.lua    # Buff 定义 (shield/burning/strength)
 │   │   ├── item.lua    # 物品定义 (grid尺寸/类型/掉落表)
 │   │   └── weapon.lua  # 武器定义库 (22 种武器)
-│   └── prototypes/
-│       └── entities.lua # 实体原型 (player/goblin/rat/orc/_item_placeholder)
+│   ├── prototypes/
+│   │   └── entities.lua # 实体原型 (player/goblin/rat/orc/_item_placeholder)
+│   └── thorsby.lua      # 索尔比村庄固定地图: rows/ground、物件脚印、散点、篝火与村民站位
 ├── utils/
 │   ├── prototype.lua    # 原型管理器 (深拷贝/覆盖)
-│   ├── map_generator.lua # 程序化地图生成器 (Perlin+FBM+Poisson → forest)
+│   ├── map_generator.lua # 地图生成器 (forest 程序化; church / thorsby 固定场景)
 │   ├── perlin.lua       # Perlin 噪声
 │   ├── fbm.lua          # Fractional Brownian Motion
 │   ├── poisson_disk.lua # Poisson 圆盘采样
@@ -168,6 +170,24 @@ TurnEnd (priority=100)
 ```
 
 详见 [回合流程](#14-回合流程完整) 和 [事件类型表](#15-事件类型与流动)。
+
+---
+
+## 场景与地图
+
+当前有 3 种地图类型 (`game.currentMapType`)：
+
+| 类型 | 来源 | 说明 |
+|------|------|------|
+| `forest` | `MapGenerator.generateMap("forest", 60, 60)` | 程序化森林，含教堂入口 `E` 与索尔比路牌 `V`（`ForestPassage.placeEntrance` / `placeVillageEntrance`，彼此相距 ≥10 格） |
+| `church` | `MapGenerator.generateMap("church", ...)` | 固定 ASCII 地图 + Wang 木地板 + 物件，`E` 在底部 |
+| `village` | `MapGenerator.generateMap("thorsby", 54, 42)` | `src/data/thorsby.lua` 的索尔比村庄，`E` 在南侧小径尽头 |
+
+- 场景切换：踏入森林 `E`/`V` → `loadChurchMap()` / `loadVillageMap()`；`_captureForestState()` 冻结森林实体与迷雾（非玩家实体全部 despawn 后存入 `forestState`），离开时 `returnFromChurch()` / `returnFromVillage()` 恢复森林地图、树变体、实体、Buff 来源与已探索格；Boss 引用由 `game.bossSpawn.entity/entityId` 重新绑定。入口无安全落点时置 `_blockedChurchEntry` / `_blockedVillageEntry`，离开触发格后重试。
+- `MapRenderer:loadMap(mapData, mapType)`：`"thorsby"` 时 `isVillageMap=true`。村庄有两层：`Thorsby.rows`（物件锚点/树/出口）与 `Thorsby.ground`（地面 `.` 草 / `,` 泥）。Wang 拐角取「该角左上格」的地形（与教堂地板同规则，泥为 upper）。物件按底部中心锚定，`Thorsby.objects[ch].solid` 给出阻挡偏移，写入 `villageSolid`；`villageScenery` 由 `getTreePositions()` 返回与角色一起 y-sort，`drawSingleTree` 走村庄色调并支持前景半透明。
+- 村庄为安全据点：`loadVillageMap` 把 `FogOfWar.viewRange` 临时调为地图尺寸（全图可见），`returnFromVillage` 还原 `savedFogViewRange`；`love.draw` 在 `village` 地图把相机夹在 32×18 画面内，避免露出地图外空虚。森林/教堂保持原 15×15 战争迷雾。
+- 篝火：`Thorsby.fires` 位置在 `MapRenderer:drawVillage` 地面层叠加 `fire_glow.png`（additive、闪烁），篝火物件用 `campfire_sheet.png` 9 帧 `villageFireQuads` 按 9fps 播放；`villageFireFrame` 在每帧 `drawVillage` 内更新。
+- 村民：`game:spawnVillageNpcs()` 按 `Thorsby.npcs` 生成 `Position + Solid + Renderable + Npc` 实体（**不是** `Actor`，不参与回合/AI/攻击/瞄准，`MovementSystem` 通过 Solid 阻挡）；`returnFromVillage` 离开前 despawn 村庄全部非玩家实体。`RenderSystem:getEntityPositions` 已纳入 `Npc`。
 
 ---
 
@@ -710,5 +730,6 @@ MapGenerator.generateMap("forest", 60, 60, {
 8. **TILE_SIZE 同步**: `config.lua` (Config.TILE_SIZE) 和 `coordinates.lua` (局部 TILE_SIZE) 都硬编码为 16，修改时需同步
 9. **Component 添加**: `addComponent("Position")` 自动注册 SpatialHash；`removeComponent("Position")` 自动注销
 10. **System enable/disable**: 设置 `system.enabled = false` 可跳过该系统的 update 调用
-11. **中文 IME 兼容**: 中文输入法可能拦截字母键（如 `i`/`p`），导致 `love.keypressed` 和 `love.keyboard.isDown` 无法检测。背包开关（Tab）/拾取（P）在 `love.update` 中使用 `love.keyboard.isDown` 轮询，英文键盘模式下可正常工作
-12. **pixellab 使用说明**： 当询问使用pixellab时，应当访问 "https://api.pixellab.ai/mcp/docs" 知晓pixellab工具如何使用
+11. **村庄细节**：村庄村民是 `Solid + Npc + Renderable`，绝不要加 `Actor`（会被当敌人攻击/参与 AI）；`Thorsby.rows` 里的物件锚点不决定地面，加载时按 `Thorsby.ground` 取地形，改地图时两层一起改（`/tmp` 之外的生成脚本不入库，直接编辑 `src/data/thorsby.lua` 即可）；村庄物件坐标 `(x - 0.5) * TILE_SIZE - w / 2, y * TILE_SIZE - h`，脚印偏移相对锚点格。
+12. **中文 IME 兼容**: 中文输入法可能拦截字母键（如 `i`/`p`），导致 `love.keypressed` 和 `love.keyboard.isDown` 无法检测。背包开关（Tab）/拾取（P）在 `love.update` 中使用 `love.keyboard.isDown` 轮询，英文键盘模式下可正常工作
+13. **pixellab 使用说明**： 当询问使用pixellab时，应当访问 "https://api.pixellab.ai/mcp/docs" 知晓pixellab工具如何使用

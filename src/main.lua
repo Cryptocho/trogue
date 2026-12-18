@@ -27,6 +27,7 @@ local CombatFeedback = require("src.systems.combat_feedback")
 local RunLifecycle = require("src.core.run_lifecycle")
 local GameHUD = require("src.ui.game_hud")
 local CharacterModal = require("src.ui.character_modal")
+local Thorsby = require("src.data.thorsby")
 
 -- Load configuration
 local Config = require("src.config")
@@ -116,10 +117,11 @@ local RUN_STATE_FIELDS = {
     "progression", "recovery", "combatFeedback", "weaponSystem", "selectedAbility",
     "inventoryVisible", "gameState", "runId", "enemiesKilled", "bossDefeated",
     "levelReached", "turnCount", "runSummary", "bossSpawn", "visibleBoss",
-    "bossSighted", "currentMapType", "churchEntrancePos", "playerReturnPos",
+    "bossSighted", "currentMapType", "churchEntrancePos", "villageEntrancePos", "playerReturnPos",
     "lastMapData", "lastEnemySpawns", "forestState", "initialItemSpawnCount",
     "lastCameraX", "lastCameraY", "lastWorldScale", "lastWorldWidth", "lastWorldHeight", "playerId",
-    "hoveredTile", "hoveredEntity", "_blockedChurchEntry",
+    "hoveredTile", "hoveredEntity", "_blockedChurchEntry", "_blockedVillageEntry",
+    "savedFogViewRange",
 }
 
 local game = {
@@ -152,6 +154,7 @@ local game = {
     -- Map switching state
     currentMapType = "forest",
     churchEntrancePos = {x = 25, y = 25},
+    villageEntrancePos = nil,
     playerReturnPos = nil,
     lastMapData = nil,
     lastEnemySpawns = nil,
@@ -208,6 +211,7 @@ function game:_clearTransitionTransients()
     self:cancelWorldInput()
     self.inventoryVisible = false
     self._blockedChurchEntry = false
+    self._blockedVillageEntry = false
     self._down_p = false
     self._down_tab = false
     self._down_i = false
@@ -301,8 +305,12 @@ function game:generateForestCandidate()
         })
 
         local entrance = ForestPassage.placeEntrance(mapData, enemySpawns)
+        local villageEntrance = entrance
+            and ForestPassage.placeVillageEntrance(mapData, enemySpawns, entrance)
         if not entrance then
             lastReason = "generated forest has no safe church entrance"
+        elseif not villageEntrance then
+            lastReason = "generated forest has no safe Thorsby entrance"
         else
             local centerX, centerY = 30, 30
             local bestX, bestY, bestDist = nil, nil, math.huge
@@ -340,6 +348,7 @@ function game:generateForestCandidate()
                         enemySpawns = enemySpawns,
                         itemSpawns = itemSpawns,
                         entrance = entrance,
+                        villageEntrance = villageEntrance,
                         playerX = bestX,
                         playerY = bestY,
                         bossSpawn = bossSpawn,
@@ -370,6 +379,7 @@ function game:initializeFreshRun()
     self:_clearTransitionTransients()
     self.currentMapType = "forest"
     self.churchEntrancePos = {x = 25, y = 25}
+    self.villageEntrancePos = nil
     self.playerReturnPos = nil
     self.lastMapData = nil
     self.lastEnemySpawns = nil
@@ -390,6 +400,7 @@ function game:initializeFreshRun()
     self.levelReached = 1
     self.turnCount = 1
     self.runSummary = nil
+    self.savedFogViewRange = nil
     self.gameState = "playing"
     self.weaponSystem = nil
     self.turnSystem = nil
@@ -566,10 +577,22 @@ function love.update(dt)
                     else
                         game._blockedChurchEntry = false
                     end
+                    if game.currentMapType == "forest" and mapRenderer.villageEntrancePos
+                       and pos.x == mapRenderer.villageEntrancePos.x
+                       and pos.y == mapRenderer.villageEntrancePos.y then
+                        if not game._blockedVillageEntry then game:loadVillageMap() end
+                    else
+                        game._blockedVillageEntry = false
+                    end
                 elseif game.currentMapType == "church" then
                     local exitPos = mapRenderer.exitPos
                     if exitPos and pos.x == exitPos.x and pos.y == exitPos.y then
                         game:returnFromChurch()
+                    end
+                elseif game.currentMapType == "village" then
+                    local exitPos = mapRenderer.exitPos
+                    if exitPos and pos.x == exitPos.x and pos.y == exitPos.y then
+                        game:returnFromVillage()
                     end
                 end
             end
@@ -701,6 +724,143 @@ function game:returnFromChurch()
     print("Returned to forest")
 end
 
+-- Thorsby villagers are harmless static townsfolk: Solid + Npc keep them
+-- blocking and drawn with zero turn/AI involvement.
+function game:spawnVillageNpcs()
+    local units = 3 / Viewport.WORLD_SCALE
+    for _, npc in ipairs(Thorsby.npcs) do
+        self.world:spawn({
+            Position = {x = npc.x, y = npc.y},
+            Solid = {},
+            Renderable = {
+                sprite = "assets/thorsby/npcs/" .. npc.sprite .. ".png",
+                drawWidth = 32 * units,
+                drawHeight = 32 * units,
+                inkWidth = npc.inkW * units,
+                inkHeight = npc.inkH * units,
+            },
+            Npc = {id = npc.id, name = npc.name, title = npc.title},
+        })
+    end
+end
+
+function game:loadVillageMap()
+    if self.currentMapType ~= "forest" then return end
+    local players = self.world:query({"Player", "Position"})
+    if #players == 0 then return end
+
+    local mapRenderer = self:getSystem("MapRenderer")
+    if not mapRenderer then return end
+    local entrance = mapRenderer.villageEntrancePos or self.villageEntrancePos
+    if not entrance then return end
+    -- Freeze the forest like the church does; reserve a landing next to the
+    -- trailhead before despawning anything.
+    local safeReturnPos = ForestPassage.findReturnTile(
+        mapRenderer.savedMapData, entrance,
+        function(x, y) return tileHasBlocker(self.world, players[1].id, x, y) end)
+    if not safeReturnPos then
+        self._blockedVillageEntry = true
+        return false
+    end
+
+    local fogOfWar = self:getSystem("FogOfWar")
+    local forestState = self:_captureForestState(mapRenderer, fogOfWar, players[1].id)
+    if not forestState then return end
+
+    self.playerReturnPos = safeReturnPos
+    self.forestState = forestState
+    self.lastMapData = copyMapData(forestState.mapData)
+    self.visibleBoss = nil
+    if self.bossSpawn then
+        self.bossSpawn.entity, self.bossSpawn.entityId = nil, nil
+    end
+
+    local mapData = MapGenerator.generateMap("thorsby", Thorsby.width, Thorsby.height)
+    local spawnX, spawnY = nil, nil
+    for y, row in ipairs(mapData) do
+        for x = 1, #row do
+            if row:sub(x, x) == "E" then
+                spawnX, spawnY = x, y - 1
+                break
+            end
+        end
+        if spawnX then break end
+    end
+    if not spawnX then return end
+
+    mapRenderer:loadMap(mapData, "thorsby")
+    local villagePosition = {x = spawnX, y = spawnY}
+    self.world:setComponent(players[1].id, "Position", villagePosition)
+    self:_clearTransitionTransients()
+    self:_resetPositionTween(players[1].id, villagePosition)
+    self:spawnVillageNpcs()
+
+    if fogOfWar then
+        -- Thorsby is a known, safe clearing: show the whole village instead of
+        -- a 15x15 keyhole, and restore the forest's view range on the way out.
+        self.savedFogViewRange = fogOfWar.viewRange
+        fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
+        fogOfWar.viewRange = math.max(mapRenderer.width, mapRenderer.height)
+        fogOfWar:update(self.world, 0)
+    end
+    self.currentMapType = "village"
+    self.lastCameraX = nil
+    self.lastCameraY = nil
+    print("Entered Thorsby")
+end
+
+function game:returnFromVillage()
+    if self.currentMapType ~= "village" or not self.playerReturnPos or not self.forestState then return end
+
+    local players = self.world:query({"Player", "Position"})
+    if #players == 0 then return end
+    local mapRenderer = self:getSystem("MapRenderer")
+    if not mapRenderer then return end
+
+    local state = self.forestState
+    local mapData = copyMapData(state.mapData)
+    local returnPos = copyTable(self.playerReturnPos)
+
+    -- Drop the village's static villagers before restoring the forest snapshot.
+    local playerId = players[1].id
+    for _, result in ipairs(self.world:query({"Position"})) do
+        if result.id ~= playerId then
+            self.world:despawn(result.id, "map_switch")
+        end
+    end
+    self.world:processDespawns()
+
+    mapRenderer:loadMap(mapData)
+    mapRenderer.savedMapData = copyMapData(mapData)
+    mapRenderer.treeVariantMap = copyTable(state.treeVariantMap)
+    mapRenderer.grassVariantMap = copyTable(state.grassVariantMap)
+    mapRenderer.bushVariantMap = copyTable(state.bushVariantMap)
+
+    self:_restoreForestEntities(state)
+
+    self.world:setComponent(playerId, "Position", returnPos)
+    self:_clearTransitionTransients()
+    self:_resetPositionTween(playerId, returnPos)
+    self.currentMapType = "forest"
+    self.lastMapData = copyMapData(mapData)
+
+    local fogOfWar = self:getSystem("FogOfWar")
+    if fogOfWar then
+        fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
+        fogOfWar.explored = copyTable(state.explored or fogOfWar.explored)
+        fogOfWar.viewRange = self.savedFogViewRange or fogOfWar.viewRange
+        self.savedFogViewRange = nil
+        fogOfWar:update(self.world, 0)
+    end
+    self:updateVisibleBoss()
+
+    self.forestState = nil
+    self.playerReturnPos = nil
+    self.lastCameraX = nil
+    self.lastCameraY = nil
+    print("Returned to forest from Thorsby")
+end
+
 
 function love.draw()
     if game.world then
@@ -726,6 +886,16 @@ function love.draw()
             local pos = players[1].components.Position
             local tween = players[1].components.PositionTween
             cameraX, cameraY = Viewport.cameraPosition(pos, tween)
+            if game.currentMapType == "village" and mapRenderer then
+                -- Thorsby is fully revealed, so clamp the 32x18 frame inside
+                -- the authored map instead of showing the void past its edge.
+                local halfWidth = (Viewport.WIDTH / Viewport.worldScale()) / (2 * Config.TILE_SIZE)
+                local halfHeight = (Viewport.HEIGHT / Viewport.worldScale()) / (2 * Config.TILE_SIZE)
+                cameraX = math.max(halfWidth + 0.5,
+                    math.min(mapRenderer.width - halfWidth + 0.5, cameraX))
+                cameraY = math.max(halfHeight + 0.5,
+                    math.min(mapRenderer.height - halfHeight + 0.5, cameraY))
+            end
         else
             -- Player dead or not found, keep last rendered position.
             cameraX = game.lastCameraX or (mapRenderer and math.max(1, mapRenderer.width / 2) or 0)
@@ -778,8 +948,12 @@ function love.draw()
                     w = width or Config.TILE_SIZE, h = height or Config.TILE_SIZE,
                 }
             end
-            local passage = mapRenderer.entrancePos or mapRenderer.exitPos
-            if passage and visible(passage.x, passage.y) then protect(passage.x, passage.y) end
+            local function protectPassage(passage)
+                if passage and visible(passage.x, passage.y) then protect(passage.x, passage.y) end
+            end
+            protectPassage(mapRenderer.entrancePos)
+            protectPassage(mapRenderer.villageEntrancePos)
+            protectPassage(mapRenderer.exitPos)
             for _, item in ipairs(game.world:query({"Position", "InventoryItem"})) do
                 local pos = item.components.Position
                 if visible(pos.x, pos.y) then protect(pos.x, pos.y) end
@@ -1074,6 +1248,7 @@ function initGameWorld(runId, candidate)
     local bestX, bestY = candidate.playerX, candidate.playerY
     local bossSpawn = candidate.bossSpawn
     game.churchEntrancePos = candidate.entrance
+    game.villageEntrancePos = candidate.villageEntrance
 
     game.bossSpawn = {
         x = bossSpawn.x,

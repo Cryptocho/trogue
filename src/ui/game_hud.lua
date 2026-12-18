@@ -75,10 +75,13 @@ end
 local function drawObjective(g, game)
     local box = Layout.OBJECTIVE
     local church = game.currentMapType == "church"
-    local goal = church and "走向出口，返回森林" or (game.bossDefeated and "蓝狼已伏，继续探索" or
-        (game.visibleBoss and "击败狂怒蓝狼" or "追踪林中的狂怒蓝狼"))
+    local village = game.currentMapType == "village"
+    local location = church and "教堂" or (village and "索尔比" or "森林")
+    local goal = church and "走向出口，返回森林" or (village and "在篝火旁稍作休整" or
+        (game.bossDefeated and "蓝狼已伏，继续探索" or
+        (game.visibleBoss and "击败狂怒蓝狼" or "追踪林中的狂怒蓝狼")))
     Skin.drawSoftPlate(box.x, box.y, 336, box.h, 0.64)
-    text(g, church and "教堂" or "森林", box.x + 18, box.y + 12, 100, 20, P.brassHi, "left", true)
+    text(g, location, box.x + 18, box.y + 12, 100, 20, P.brassHi, "left", true)
     text(g, goal, box.x + 18, box.y + 44, box.w - 36, 24, P.text, "left", true)
 end
 
@@ -122,13 +125,29 @@ local function drawInspect(g, game, playerId)
     if not id then
         local tile = game.hoveredTile
         local map = tile and world.getSystem and world:getSystem("MapRenderer")
-        local gate = map and (map.isChurchMap and map.exitPos or map.entrancePos)
-        if gate and tile.x == gate.x and tile.y == gate.y then
+        local gate, label, hint
+        local function onGate(pos)
+            return pos and tile.x == pos.x and tile.y == pos.y
+        end
+        if map and tile then
+            if map.isVillageMap then
+                if onGate(map.exitPos) then
+                    gate, label, hint = map.exitPos, "通往森林的小路", "走到灯下，返回森林。"
+                end
+            elseif map.isChurchMap then
+                if onGate(map.exitPos) then
+                    gate, label, hint = map.exitPos, "教堂出口", "走到灯下，返回森林。"
+                end
+            elseif onGate(map.villageEntrancePos) then
+                gate, label, hint = map.villageEntrancePos, "通往索尔比的小路", "走到灯下，前往索尔比。"
+            elseif onGate(map.entrancePos) then
+                gate, label, hint = map.entrancePos, "教堂入口", "走到灯下，进入教堂。"
+            end
+        end
+        if gate then
             Skin.drawPanel(box.x, box.y, box.w, 112)
-            text(g, map.isChurchMap and "教堂出口" or "教堂入口", box.x + 24, box.y + 19,
-                box.w - 48, 26, P.brassHi)
-            text(g, map.isChurchMap and "走到灯下，返回森林。" or "走到灯下，进入教堂。",
-                box.x + 24, box.y + 62, box.w - 48, 21, P.text)
+            text(g, label, box.x + 24, box.y + 19, box.w - 48, 26, P.brassHi)
+            text(g, hint, box.x + 24, box.y + 62, box.w - 48, 21, P.text)
         end
         return
     end
@@ -143,6 +162,14 @@ local function drawInspect(g, game, playerId)
         text(g, Names.RARITY[def.rarity] or "物品", x, y + 4, w, 21, P.brassHi, "right")
         text(g, Names.itemInfo(def), x + 84, y + 43, w - 84, 21, P.text)
         text(g, "走到物品所在格，按 P 拾取", x + 84, y + 86, w - 84, 20, P.textDim)
+        return
+    end
+    local npc = world:getComponent(id, "Npc")
+    if npc then
+        Skin.drawPanel(box.x, box.y, box.w, 112)
+        text(g, npc.name or "村民", x, y, 228, 26, P.text)
+        text(g, "索尔比", x + 200, y + 3, w - 200, 22, P.brassHi, "right")
+        text(g, npc.title or "篝火旁的幸存者", x, y + 44, w, 21, P.text)
         return
     end
     local actor = world:getComponent(id, "Actor")

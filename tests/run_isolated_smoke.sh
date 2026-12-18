@@ -77,9 +77,14 @@ private_xvfb_pids() {
     for pid in $candidates; do
         [[ -O /proc/$pid && /proc/$pid/exe -ef /usr/bin/Xvfb ]] || continue
         mapfile -d '' -t argv 2>/dev/null < "/proc/$pid/cmdline" || continue
-        if [[ ${#argv[@]} -ge 4 && ${argv[1]} =~ ^:[0-9]+$ &&
-              ( -z "$display" || ${argv[1]} == "$display" ) &&
-              ${argv[-2]} == -auth && ${argv[-1]} == "$auth_path" ]]; then
+        [[ ${#argv[@]} -ge 2 && ${argv[1]} =~ ^:[0-9]+$ ]] || continue
+        [[ -z "$display" || ${argv[1]} == "$display" ]] || continue
+        # xvfb-run passes the private cookie either as `-auth FILE` or, in
+        # newer releases, in Xvfb's own XAUTHORITY environment.
+        if [[ ${#argv[@]} -ge 4 && ${argv[-2]} == -auth && ${argv[-1]} == "$auth_path" ]]; then
+            printf '%s\n' "$pid"
+        elif /usr/bin/tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null \
+            | /usr/bin/grep -Fxq "XAUTHORITY=$auth_path"; then
             printf '%s\n' "$pid"
         fi
     done
@@ -142,7 +147,14 @@ guard_child() {
     local -a app_args=(src --smoke)
     [[ -z "$captures" ]] || app_args+=("--smoke-captures=$captures")
     printf 'guard passed: DISPLAY=%s size=%s\n' "$DISPLAY" "$dimensions"
-    exec "$LOVE" "${app_args[@]}"
+    # Bare Xvfb has no EWMH window manager, and SDL only reports a borderless
+    # desktop fullscreen window as fullscreen when one is present. Openbox is a
+    # private helper inside this display and dies with Xvfb when love exits.
+    if [[ -x /usr/bin/openbox ]]; then
+        /usr/bin/openbox >/dev/null 2>&1 &
+        sleep 0.6
+    fi
+    "$LOVE" "${app_args[@]}"
 }
 
 if [[ "${1-}" == --__guard_child ]]; then

@@ -528,6 +528,14 @@ function InputSystem:getHoveredEntityAt(x, y)
         end
     end
 
+    local npcs = self.world:query({"Position", "Npc"})
+    for _, result in ipairs(npcs) do
+        local pos = result.components.Position
+        if pos and pos.x == x and pos.y == y then
+            return result.id
+        end
+    end
+
     local items = self.world:query({"Position", "InventoryItem"})
     for _, result in ipairs(items) do
         local pos = result.components.Position

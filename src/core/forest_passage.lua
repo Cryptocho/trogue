@@ -35,6 +35,47 @@ function ForestPassage.placeEntrance(mapData, enemySpawns)
     return placeIn(20, 40) or placeIn(1, math.huge)
 end
 
+-- Place the Thorsby trailhead on open forest floor, spread apart from the
+-- church entrance so both passages read as separate destinations.
+function ForestPassage.placeVillageEntrance(mapData, enemySpawns, churchEntrance)
+    if type(mapData) ~= "table" or type(churchEntrance) ~= "table" then return nil end
+    local occupied = {}
+    for _, spawn in ipairs(enemySpawns or {}) do
+        occupied[spawn.x .. "," .. spawn.y] = true
+    end
+    occupied[churchEntrance.x .. "," .. churchEntrance.y] = true
+    local function isOccupied(x, y)
+        return occupied[x .. "," .. y] == true
+    end
+
+    local function find(minimumDistance)
+        local best, bestScore = nil, math.huge
+        for y = 1, #mapData do
+            local row = mapData[y]
+            for x = 1, #row do
+                if row:sub(x, x) == "." and not isOccupied(x, y)
+                    and adjacentFloor(mapData, x, y, isOccupied) then
+                    local distance = Coordinates.manhattanDistance(
+                        x, y, churchEntrance.x, churchEntrance.y)
+                    if distance >= minimumDistance then
+                        local score = math.abs(distance - 16)
+                        if score < bestScore then
+                            best, bestScore = {x = x, y = y}, score
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    local position = find(10) or find(4)
+    if not position then return nil end
+    local row = mapData[position.y]
+    mapData[position.y] = row:sub(1, position.x - 1) .. "V" .. row:sub(position.x + 1)
+    return position
+end
+
 function ForestPassage.findReturnTile(mapData, entrance, isBlocked)
     if not mapData or not entrance then return nil end
     local adjacent = adjacentFloor(mapData, entrance.x, entrance.y, isBlocked)

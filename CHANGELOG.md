@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 索尔比村庄场景（Thorsby）
+
+- 影响的文件: `src/data/thorsby.lua` (新建), `src/components/npc.lua` (新建), `src/assets/thorsby/tileset/tileset.png`, `src/assets/thorsby/tileset/tileset.lua`, `src/assets/thorsby/objects/*.png`, `src/assets/thorsby/objects/campfire_sheet.png`, `src/assets/thorsby/npcs/*.png`, `src/assets/thorsby/fx/fire_glow.png`, `src/systems/map_renderer.lua`, `src/systems/render.lua`, `src/systems/input.lua`, `src/core/forest_passage.lua`, `src/core/boss_placement.lua`, `src/utils/map_generator.lua`, `src/main.lua`, `src/ui/game_hud.lua`, `src/runtime_smoke.lua`, `tests/test_thorsby.lua` (新建), `tests/run_tests.lua`, `tests/run_isolated_smoke.sh`
+- 用 PixelLab 生成索尔比村庄素材：16px 草地/泥地 Wang 地面（修补三块接缝瓦片）、大帐篷、三种小帐篷、篝火（9 帧燃烧动画）、焦树两档、两种倒塌房屋、木料堆、营地补给、路牌、断栅栏、水井、铁砧，以及奥米乌斯、村长、木匠、铁匠与三名难民共 7 个 32px NPC 精灵；地面与物件统一黄昏冷色，篝火叠加闪烁的暖色加法光晕。
+- `src/data/thorsby.lua` 记录 54×42 固定地图、独立地面层、物件锚点/阻挡脚印、草丛与石块散点、篝火位置与 10 个村民站位；`MapGenerator.generateMap("thorsby")` 返回浅拷贝。
+- `MapRenderer:loadMap(mapData, mapType)` 支持 `"thorsby"`：按 ground 层做 Wang 拐角拼接（物件站在泥地上也保持无缝）、物件按底部中心 Y-sort 并参与前景半透明、树木沿用森林树变体、村口出口绘制灯标与归途箭头；地面散点用确定性哈希避免 16px 重复纹理。
+- 森林新增可步行入口 `V`（与教堂 `E` 至少相距 10 格、避开敌人与 Boss 判定），踏入进入索尔比；村庄出口 `E` 返回森林并完整恢复地图、敌人、掉落物、Boss 引用与已探索迷雾。村庄为安全据点：整张地图可见、相机以 32×18 画面夹在场景内，离开时恢复森林视野范围。
+- 村民为 `Solid + Npc + Renderable` 静态实体：阻挡移动、可被悬停检视姓名与身份，不参与回合/AI/攻击；`getEntityPositions` 纳入 NPC 绘制。
+- HUD 目标栏在索尔比显示地名与「在篝火旁稍作休整」，检视面板支持村庄出口、林中通往索尔比的小路与 NPC。
+- 隔离烟测加入 Thorsby 往返验证与两张实机截图（`thorsby_entrance`、`thorsby_camp`）；`tests/test_thorsby.lua` 覆盖地图连通性、入口距离、村民阻挡与森林状态恢复。
+
+### 隔离烟测兼容当前 xvfb-run
+
+- 影响的文件: `tests/run_isolated_smoke.sh`
+- `private_xvfb_pids` 同时识别 `-auth FILE` 参数与 Xvfb 自身 `XAUTHORITY` 环境变量两种 xvfb-run 传参方式。
+- 无窗口管理器的裸 Xvfb 下 SDL 不把桌面全屏报告为 fullscreen：在私有显示内启动 `/usr/bin/openbox` 辅助（存在时），随 Xvfb 退出。
+
 ### 修正背包首次焦点与烟测退出
 
 - 影响的文件: `src/main.lua`, `src/runtime_smoke.lua`, `SPEC.md`, `tests/test_inventory_view.lua`

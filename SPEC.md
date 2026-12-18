@@ -358,3 +358,23 @@ The following decisions fill gaps or reconcile minor conflicts from the original
 7. **Enemy HP re-baseline:** Rat (`14`), Goblin (`36`), Orc (`65`), Mad Blue Wolf (`150`) tuned to match `greatsword` (`baseDamage = 18`) instead of legacy `punch` (`5`).
 8. **Armor Penetration units:** Use **flat subtraction** (`effDefense = max(0, defense - armorPenetration)`) consistently to match existing `weapon.lua` values (`greatsword.armorPenetration = 10`), with `gs_heavy_cleave` adding `math.floor(4 + Sen * 0.5)` flat armor penetration.
 9. **Boss discovery cue:** At forest run start, log a subtle 8-direction hint in the combat log (e.g., `"You hear distant howling to the northeast..."`) pointing toward the Mad Blue Wolf's spawn quadrant.
+
+---
+
+## 7. Thorsby Village Scene (Delivered)
+
+The first story village, Thorsby (`doc/Story/story.md` §1.3), is a fixed top-down scene reached from the forest and returned from the same way as the church.
+
+### 7.1 Experience & Constraints
+
+- **Entry / exit:** the forest generator adds a walkable trailhead `V` (`ForestPassage.placeVillageEntrance`) at Manhattan distance ≥ 10 from the church `E`, avoiding enemy spawns and the Boss clearing. Stepping on `V` loads Thorsby; its south path ends at `E`, which freezes the same forest snapshot contract as the church (map, actors, loot, boss references, explored fog, view range).
+- **Scene:** 54×42 authored clearing (`src/data/thorsby.lua`: `rows`, `ground`, `objects`, `decals`, `fires`, `npcs`). 5 tents (1 large + 4 small), 1 animated campfire with additive glow, 10 villagers (Aumius, village chief, carpenter, blacksmith, 6 refugees), 4 burnt cottage ruins, charred trees, timber pile, camp supplies, well, anvil, broken fences, signpost, forest-edge trees.
+- **Look:** PixelLab-generated 16 px Wang ground (grass lower / mud upper; corner terrain from the cell above-left of each corner), dusk tint `0.76, 0.78, 0.88` on ground and props, 9-frame campfire strip at 9 fps, flickering warm ground glow, deterministic grass/stone decals.
+- **No fog in the village:** a safe clearing shows the whole map (`FogOfWar.viewRange` temporarily the map size, restored on exit); the camera clamps the 32×18 frame inside the authored map so no void shows past its edge. Forest and church keep the 15×15 fog.
+- **Villagers:** static entities with `Position + Solid + Renderable + Npc` (`src/components/npc.lua`), never `Actor`: they block movement, sort with actors via `getEntityPositions`, show name + title in the inspect panel when hovered, and take no turns. Leaving despawns them before restoring the forest snapshot.
+
+### 7.2 Verification
+
+- Headless: `tests/test_thorsby.lua` (map/ground/renderer agreement, exit + spawn connectivity, prop footprints, trailhead distance, village round-trip with stashed actors/loot/boss/villagers/fog).
+- Isolated 2K smoke (`tests/run_isolated_smoke.sh`): after the church round trip, smoke walks the real `V` → Thorsby → `E` round trip, asserts villagers, full-map visibility, camera clamp and forest restoration, and saves `thorsby_entrance` + `thorsby_camp` captures.
+- Smoke launcher compatibility: `private_xvfb_pids` recognises both `-auth FILE` and the newer xvfb-run `XAUTHORITY` environment, and a private `openbox` (when installed) is started inside the Xvfb display so SDL reports desktop fullscreen.

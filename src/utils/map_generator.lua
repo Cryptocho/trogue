@@ -1,6 +1,7 @@
 local Perlin = require("src.utils.perlin")
 local FBM = require("src.utils.fbm")
 local Poisson = require("src.utils.poisson_disk")
+local Thorsby = require("src.data.thorsby")
 
 --- Generate a procedural map based on type.
 -- @param type string: Map type identifier ("forest" supported).
@@ -238,6 +239,14 @@ local function generateMap(type, width, height, options)
             "xxxxxx#...............E...................#xxxxxx",
             "xxxxxx#####################################xxxxxx",
         }
+        return mapData, nil, nil
+    elseif type == "thorsby" then
+        -- Fixed hand-authored village map (data/thorsby.lua). Strings are
+        -- immutable, so a shallow copy keeps callers from mutating the source.
+        local mapData = {}
+        for index, row in ipairs(Thorsby.rows) do
+            mapData[index] = row
+        end
         return mapData, nil, nil
     end
 
