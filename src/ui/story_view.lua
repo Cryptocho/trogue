@@ -1,0 +1,456 @@
+local Skin = require('src.ui.skin')
+local Images = require('src.ui.story_images')
+local Layout = require('src.ui.story_layout')
+local Viewport = require('src.ui.viewport')
+local Names = require('src.ui.names')
+local P = Skin.PAL
+local View = {hitTest = Layout.hitTest, target = Layout.target}
+local floor = math.floor
+
+local function fill(x, y, w, h, c, alpha)
+    local g = love.graphics
+    g.setColor(c[1], c[2], c[3], alpha or 1)
+    g.rectangle('fill', x, y, w, h)
+end
+
+local function text(s, x, y, w, size, c, align, shadow)
+    Skin.text(love.graphics, s, x, y, w, size, c or P.text, align, shadow)
+end
+
+-- Noto's CJK text does not have word spaces. Wrap on actual glyph widths,
+-- keeping a closing punctuation mark and its preceding character together.
+-- Prefer a clause boundary in the latter half of the line. In particular,
+-- don't leave one or two characters of a time unit on an isolated line.
+local function lines(s, w, size)
+    local font, result = Skin.getFont(size), {}
+    local closing = '，。！？、；：”’）】》'
+    for chunk in (s .. '\n'):gmatch('(.-)\n') do
+        local line, last, boundary = '', '', nil
+        for char in chunk:gmatch('[%z\1-\127\194-\244][\128-\191]*') do
+            if line ~= '' and font:getWidth(line .. char) > w then
+                local cut = boundary or #line
+                if closing:find(char, 1, true) then cut = math.min(cut, #line - #last) end
+                result[#result + 1] = line:sub(1, cut)
+                line, boundary = line:sub(cut + 1), nil
+            end
+            if char ~= ' ' or line ~= '' then line, last = line .. char, char end
+            if closing:find(char, 1, true) and font:getWidth(line) >= w * 0.5 then
+                boundary = #line
+            end
+        end
+        result[#result + 1] = line
+    end
+    return result
+end
+
+local function paragraph(s, x, y, w, height, size, c, gap, align)
+    local rows = lines(s, w, size)
+    while #rows * (size + gap) - gap > height and size > 18 do
+        size = size - 1
+        rows = lines(s, w, size)
+    end
+    for i, line in ipairs(rows) do
+        text(line, x, y + (i - 1) * (size + gap), w, size, c, align)
+    end
+end
+
+local function image(name, x, y, scale, frame, opacity)
+    love.graphics.setColor(1, 1, 1, opacity or 1)
+    Images.draw(name, x, y, scale, scale, frame)
+end
+
+local function centered(name, x, y, scale, frame)
+    local w, h = Images.get(name):getDimensions()
+    if frame then w = h end
+    image(name, floor(x - w * scale / 2), floor(y - h * scale / 2), scale, frame)
+end
+
+local art = Skin.drawArt
+
+-- Action words are printed on the scene, not in boxes. A bronze pointer
+-- tracks keyboard focus; the lifted, brighter stroke tracks the mouse.
+local function button(r, label, detail, selected, hovered, disabled, centeredLabel)
+    local active = (selected or hovered) and not disabled
+    local ink = disabled and P.textDim or active and P.focus or P.text
+    local size = r.h < 85 and 24 or 32
+    local top = floor(r.y + (r.h - size - (detail and 40 or 0)) / 2)
+    local x = centeredLabel and floor(r.x + (r.w - Skin.getFont(size):getWidth(label)) / 2) or r.x + 64
+    if hovered and not disabled then
+        Skin.drawSoftPlate(r.x, r.y, r.w, r.h, 0.76)
+        x = x + 6
+    end
+    if selected and not disabled and r.w >= 320 then
+        local left = centeredLabel and r.x + floor((r.w - 320) / 2) or x - 26
+        art('vermilion', left, top, 1, hovered and 1 or 0.73)
+    end
+    if r.h >= 85 or active then
+        local opacity = active and (selected and 1 or 0.80) or 0.43
+        art('dart', x - 42, top + floor((size - 32) / 2), 1, opacity)
+    end
+    text(label, x, top, r.w - 64, size, ink, 'left', true)
+    if detail then
+        paragraph(detail, centeredLabel and r.x or x, top + size + 14,
+            centeredLabel and r.w or r.w - 82, 28, 23,
+            active and P.text or P.textDim, 4, centeredLabel and 'center' or 'left')
+    end
+end
+
+local function actionButtons(v, start)
+    local p = v.panel
+    for i = start or 1, #p.choices do
+        local option = p.choices[i]
+        local detail, disabled = option.detail, option.enabled == false
+        if option.id == 'travel_confirm' then detail = nil end
+        if option.id == 'confirm_survivor' then
+            disabled = not v.story.selectedSurvivor
+            if not disabled then
+                for _, candidate in ipairs(p.choices) do
+                    if candidate.id == v.story.selectedSurvivor then detail = candidate.label end
+                end
+            end
+        end
+        local middle = p.kind == 'selection' or p.kind == 'journal' or p.kind == 'note'
+        button(v.controls[i], option.label, detail, i == p.selected, i == v.hover, disabled, middle)
+    end
+    if v.controls.back then button(v.controls.back, 'Esc  返回', nil, false, v.hover == 'back', false, true) end
+end
+
+local function balance(story)
+    return string.format('金币  %d G      索尔比声望  %d', story.gold, story.reputation)
+end
+
+local function plate(game, obj)
+    if not obj.interactive or obj.id == 'fire' then return end
+    if game.story.area == 'church' then
+        local fog = game:getSystem('FogOfWar')
+        if fog and not fog:isVisible(obj.x, obj.y) then return end
+    elseif game.story.area ~= 'village' then return end
+    local x = floor(1280 + (obj.x - game.lastCameraX) * 80)
+    local y = floor(720 + (obj.y - game.lastCameraY) * 80) - 103
+    local w = Skin.getFont(21):getWidth(obj.label) + 36
+    -- No tag over a player's head, the console, or the clock and objectives.
+    if math.abs(x - 1280) <= (w + 80) / 2 and math.abs(y - 700) <= 83 then return end
+    if y < 10 or y >= 1278 or x <= w / 2 or x >= 2560 - w / 2 then return end
+    if x - w / 2 < 590 and y <= 470 then return end
+    return {x = floor(x - w / 2), y = y - 8, w = w, h = 45}
+end
+
+-- Additional click surfaces. Ordinary actors and bodies still use the
+-- combat grid. Only the cart has a larger, already impassable footprint.
+function View.pickObject(game, x, y)
+    if not game.storyScene or not game.lastCameraX or not game.lastCameraY or Layout.aiming(game) then return end
+    for _, obj in ipairs(game.storyScene.objects) do
+        if Layout.contains(plate(game, obj), x, y) then return obj.id end
+        if obj.id == 'cart' then
+            local cx = 1280 + (obj.x - game.lastCameraX) * 80
+            local cy = 720 + (obj.y - game.lastCameraY) * 80
+            if x >= cx - 120 and x < cx + 120 and y >= cy - 120 and y < cy + 40 then
+                return obj.id
+            end
+        end
+    end
+end
+
+local function nameplates(v)
+    if v.story.area ~= 'village' and v.story.area ~= 'church' then return end
+    local game = v.game
+    if not game.lastCameraX or not game.storyScene then return end
+    if v.story.area == 'church' then
+        local map, fog = game:getSystem('MapRenderer'), game:getSystem('FogOfWar')
+        local exit = map and map.exitPos
+        if exit and (not fog or fog:isVisible(exit.x, exit.y)) then
+            local x = floor(1280 + (exit.x - game.lastCameraX) * 80)
+            local y = floor(720 + (exit.y - game.lastCameraY) * 80) + 114
+            if y < 1260 then
+                Skin.drawSoftPlate(x - 84, y - 13, 168, 54, 0.95)
+                text('林地出口', x - 84, y, 168, 22, P.brassHi, 'center', true)
+            end
+        end
+    end
+    for _, obj in ipairs(game.storyScene.objects) do
+        local r = plate(game, obj)
+        if r then
+            local close = game.storyFocus and game.storyFocus.id == obj.id
+            local hover = Layout.contains(r, v.mx, v.my)
+            Skin.drawSoftPlate(r.x, r.y, r.w, r.h, hover and 1 or 0.81)
+            if hover or close then art('dart', r.x - 17, r.y + 6, 1) end
+            text(obj.label, r.x, r.y + 10, r.w, 21, (hover or close) and P.focus or P.text, 'center', true)
+        end
+    end
+end
+
+local function hud(v)
+    local story, game = v.story, v.game
+    local summary = story:summary()
+    local inThorsby = game.currentMapType == "thorsby"
+    if inThorsby then
+        summary.location = "索尔比"
+        summary.objective = "村庄暂时安宁。在篝火旁稍作休整。"
+    end
+    if not Layout.aiming(game) then nameplates(v) end
+    Skin.drawSoftPlate(8, 10, 586, 322, 0.76)
+    text(summary.location, 64, 46, 270, 38, P.brassHi, 'left', true)
+    text(summary.time, 332, 56, 195, 24, P.text, 'right', true)
+    art('sprig', 42, 85, 1, 0.84)
+    text(summary.deadline, 64, 119, 490, 24, P.brassHi, 'left', true)
+    paragraph(summary.objective:gsub('。 ', '。\n'), 64, 161, 490, 90, 24, P.text, 9)
+    local function shortcut(key, label)
+        local r, hover = v.controls[key], v.hover == key
+        if hover then Skin.drawSoftPlate(r.x, r.y, r.w, r.h, 0.9) end
+        if key == 'map' then art('compass', r.x + 8, r.y + 2, 1)
+        else image('book', r.x + 12, r.y + 3, 2) end
+        text(label, r.x + 68, r.y + 16, 94, 24, hover and P.focus or P.text, 'left', true)
+    end
+    if not inThorsby then shortcut('map', 'M  地图') end
+    shortcut('journal', 'J  札记')
+    if v.controls.interact then
+        local r = v.controls.interact
+        Skin.drawSoftPlate(r.x, r.y, r.w, r.h, 0.94)
+        button(r, 'F    ' .. game.storyFocus.label, nil, true, v.hover == 'interact')
+    end
+    if story.gold > 0 or story.reputation > 0 then
+        local by = v.controls.interact and 410 or 336
+        Skin.drawSoftPlate(34, by, 476, 58, 0.95)
+        text(balance(story), 58, by + 15, 436, 22, P.brassHi, 'left', true)
+    end
+    if game.storyVictoryUntil and game.storyClock < game.storyVictoryUntil then
+        Skin.drawSoftPlate(902, 14, 756, 92, 1)
+        Skin.drawArt('boss', 958, 26)
+        text('已击败狂怒蓝狼', 1024, 38, 560, 37, P.focus, 'center', true)
+    end
+end
+
+local function inspectArt(v, x, y)
+    local p = v.panel
+    local id = (p.context or ''):match('^body_(.+)')
+    if id then
+        centered(id, x + 192, y + 192, 6)
+    elseif p.kind == 'inspect' then
+        centered('cart', x + 192, y + 194, 3)
+    else
+        centered('fire', x + 192, y + 192, 8, floor(v.game.storyClock * 12) % 9)
+    end
+end
+
+local function conversation(v)
+    local p = v.panel
+    -- The charred skyline rises only at the perimeter. The middle stays
+    -- clear down to y=930, including the player and the subject at hand.
+    if not art('ruins', 0, 256) then fill(0, 938, 2560, 502, P.void, 0.98) end
+    if p.kind == 'intro' then
+        Skin.drawSoftPlate(984, 24, 592, 120, 0.70)
+        text('序章    索尔比', 900, 54, 760, 46, P.brassHi, 'center', true)
+        art('sprig', 1030, 108, 1)
+    end
+    if p.portrait then
+        local face = p.portrait .. '_face'
+        if not art(face, 242, 832, 3) then image(face, 338, 982, 2) end
+    else
+        inspectArt(v, 334, 968)
+    end
+    local heading = p.speaker or p.title
+    text(heading, 850, 994, 550, 46, P.brassHi, 'left', true)
+    if p.speaker and p.speaker ~= p.title then
+        text(p.title, 1360, 1008, 366, 26, P.textDim, 'right')
+    end
+    art('sprig', 838, 1054, 1, 0.72)
+    paragraph(p.text, 850, 1104, 900, 198, p.kind == 'intro' and 42 or 34, P.text, 17)
+    if p.reward then
+        local earned = string.format('金币  +%d G      索尔比声望  +%d', p.reward.gold, p.reward.reputation)
+        text(earned, 850, 1294, 880, 28, P.focus)
+    end
+    text(p.kind == 'intro' and 'Enter  回应' or 'W / S  选择     Enter  确认',
+        850, 1350, 760, 22, P.textDim)
+    actionButtons(v)
+end
+
+local function selection(v)
+    local p = v.panel
+    art('embers', 0, 0)
+    text(p.title, 840, 68, 880, 58, P.brassHi, 'center', true)
+    art('sprig', 1030, 140, 1)
+    text(p.text, 500, 194, 1560, 29, P.text, 'center', true)
+    for i = 1, 2 do
+        local r, option = v.controls[i], p.choices[i]
+        local x, y = r.x, r.y
+        local chosen = v.story.selectedSurvivor == option.id
+        local hover = v.hover == i
+        local active = hover or p.selected == i
+        local face = option.portrait .. '_face'
+        if not art(face, x + 12, y + (hover and -6 or 6), 3, (active or chosen) and 1 or 0.74) then
+            image(face, x + 108, y + 90, 2)
+        end
+        if hover then Skin.drawSoftPlate(x + 92, y + 550, 470, 102, 0.75) end
+        if chosen then art('vermilion', x + 122, y + 590, 1) end
+        if p.selected == i then art('dart', x + 112, y + 588, 1) end
+        image(option.id .. '_still', x + 12, y + 550, 4)
+        text(option.label, x + 162, y + 582, 316, 42, active and P.focus or P.text, 'left', true)
+        if chosen then text('已选择', x + 462, y + 594, 124, 24, P.focus, 'left', true) end
+        art('blade', x + 114, y + 646, 1, (active or chosen) and 1 or 0.48)
+        local abilities = Names.ITEM.weapon_greatsword .. '    ' .. Names.SKILL.basic_attack
+            .. '  /  ' .. Names.SKILL.gs_step_slash
+        text(abilities, x, y + 718, r.w, 28, P.text, 'center', true)
+        text(option.detail, x, y + 774, r.w, 26, P.brassHi, 'center', true)
+    end
+    local confirm = v.controls[3]
+    Skin.drawSoftPlate(confirm.x, confirm.y - 12, confirm.w, confirm.h + 24, 0.86)
+    actionButtons(v, 3)
+    text('A / D  选择人物      W / S  切换选项      Enter  确认', 680, 1334, 1200, 23, P.textDim, 'center', true)
+end
+
+local location = {village = '索尔比', convoy = '旧路', forest = '东侧林地', church = '三圣一教堂'}
+
+local function atlas(v)
+    local panel, story = v.panel, v.story
+    local known = {village = true, [story.area] = true}
+    local target = panel.destination
+    for i, route in ipairs(panel.choices) do
+        if route.destination then
+            known[route.destination] = true
+            if i == (v.hover or panel.selected) then target = route.destination end
+        end
+    end
+    if story.jobStatus and story.jobStatus ~= 'not_started' and story.jobStatus ~= 'requested' then
+        known.convoy = true
+    end
+    if story.wolfTrailKnown or story.noteRead then known.forest = true end
+    if story.noteRead or story.area == 'church' then known.church = true end
+    if known.church then known.forest = true end
+    if not art('atlas', 196, 236) then image('atlas', 196, 236, 2) end
+    local routeLength = known.forest and 4 or known.convoy and 3 or 0
+    if routeLength > 0 then
+        text('罗森福斯方向', 524, 582, 482, 25, P.brassHi, 'center', true)
+        for i = 1, routeLength do
+            local x = 390 + (i - 1) * 260
+            for dash = 1, 12 do fill(x + 20 * dash, 662, 12, 4, P.brassHi) end
+            if i < 3 or (i == 3 and not known.convoy) then
+                fill(x + 252, 656, 16, 16, P.brassHi)
+                fill(x + 256, 660, 8, 8, P.voidHi)
+            end
+        end
+    end
+    for id, r in pairs(Layout.nodes) do
+        if known[id] then
+            local here, active = id == story.area, id == target
+            local name = location[id]
+            local ink = here and P.focus or active and P.brassHi or P.text
+            if id == 'church' then
+                Skin.drawSoftPlate(r.x, r.y, r.w, r.h, 1)
+                centered('map_church', r.x + 82, r.y + 74, 2)
+                text(name, r.x + 160, r.y + 38, 218, 28, ink)
+                text(here and '当前位置' or '林地通道', r.x + 160, r.y + 88, 218, 22, P.text)
+                if active then art('dart', r.x + 122, r.y + 38, 1) end
+            else
+                local cx = r.x + r.w / 2
+                centered('map_' .. id, cx, 580, 2)
+                if id == 'convoy' then centered('pin', cx + 52, 570, 2) end
+                fill(cx - 12, 652, 24, 24, active and P.focus or P.brassHi)
+                if not here then fill(cx - 7, 657, 14, 14, P.voidHi) end
+                text(name, r.x, 694, r.w, 29, ink, 'center', true)
+                if here then text('当前位置', r.x, 743, r.w, 22, P.focus, 'center', true) end
+                if active then art('dart', cx - 48 - floor(Skin.getFont(29):getWidth(name) / 2), 693, 1) end
+            end
+        end
+    end
+end
+
+local function map(v)
+    local summary, p = v.story:summary(), v.panel
+    atlas(v)
+    text(p.title, 1704, 246, 620, 43, P.brassHi)
+    text(summary.time, 1704, 320, 620, 26, P.text)
+    text(summary.deadline, 1704, 365, 620, 24, P.brassHi)
+    art('pine', 1698, 381, 1, 0.68)
+    paragraph(p.text, 1704, 435, 620, 96, 23, p.warning and P.focus or P.text, 8)
+    actionButtons(v)
+    text('W / S  选择     Enter  确认', 1912, 1160, 412, 23, P.textDim, 'right')
+end
+
+-- Keep the last thing the player learned at the top. Reserve the bullet
+-- gutter on continuation lines, and fit the whole finite prologue log above
+-- the footer even after both the church and timber paths have been visited.
+local ink, seal = {0.16, 0.11, 0.09}, {0.43, 0.14, 0.09}
+local function journalLog(entries)
+    local x, y, w, bottom = 1412, 316, 690, 1060
+    local size, rows = 26
+    for trial = size, 20, -1 do
+        local height = 0
+        rows, size = {}, trial
+        for i = #entries, 1, -1 do
+            local entry = lines(entries[i].text, w, size)
+            rows[#rows + 1] = entry
+            height = height + #entry * (size + 6) + 8
+        end
+        if height <= bottom - y then break end
+    end
+    for _, entry in ipairs(rows) do
+        if y + #entry * (size + 6) > bottom then break end
+        text('·', x - 32, y, 24, size, seal, 'center')
+        for _, line in ipairs(entry) do
+            text(line, x, y, w, size, ink)
+            y = y + size + 6
+        end
+        y = y + 8
+    end
+end
+
+local function journal(v)
+    local p, story = v.panel, v.story
+    if not art('journal', 320, 54) then fill(352, 96, 1856, 1090, {0.88, 0.77, 0.59}) end
+    text(p.title, 462, 200, 420, 52, ink)
+    text(p.time, 848, 222, 304, 26, seal, 'right')
+    art('pine', 470, 276, 1, 0.92, ink)
+    local function thread(y, portrait, title, summary)
+        art(portrait .. '_face', 440, y, 1)
+        text(title, 670, y + 10, 462, 35, seal)
+        paragraph(summary, 670, y + 78, 476, 142, 27, ink, 12)
+    end
+    thread(370, 'omi', '三日之约', p.invitation)
+    thread(654, 'carpenter', '寻找木料', p.job)
+    text(balance(story), 570, 936, 574, 26, seal, 'right')
+    text('沿途所记', 1380, 212, 690, 38, seal)
+    art('sprig', 1370, 264, 1, 0.86, ink)
+    journalLog(story.journalEntries)
+    actionButtons(v)
+end
+
+local function note(v)
+    image('paper', 704, 292, 2)
+    text(v.panel.title, 864, 462, 832, 42, seal)
+    art('pine', 852, 512, 1, 0.86, ink)
+    paragraph(v.panel.text, 864, 622, 814, 290, 39, ink, 26)
+    actionButtons(v)
+end
+
+local function ending(v)
+    if not art('departure', 60, 144, 3) then image('departure', 60, 144, 3) end
+    text(v.panel.title, 1820, 456, 528, 54, P.brassHi)
+    art('sprig', 1806, 540, 1)
+    paragraph(v.panel.text, 1820, 604, 536, 138, 30, P.text, 14)
+    actionButtons(v)
+end
+
+local views = {selection = selection, map = map, journal = journal, note = note, ending = ending}
+
+function View.draw(game)
+    local controls = Layout.controls(game)
+    if not next(controls) then return end
+    local g = love.graphics
+    local x, y = love.mouse.getPosition()
+    local mx, my = Viewport.mouseToLogical(x, y, g)
+    local hit, index = Layout.hitTest(game, mx, my)
+    local panel = game.story.panel
+    local v = {game = game, story = game.story, panel = panel, controls = controls,
+        hover = index or hit, mx = mx, my = my}
+    g.push('all')
+    if panel then
+        local draw = views[panel.kind]
+        fill(0, 0, 2560, 1440, P.void, draw and 0.90 or 0.09)
+        if draw then draw(v) else conversation(v) end
+    else
+        hud(v)
+    end
+    g.pop()
+end
+
+return View

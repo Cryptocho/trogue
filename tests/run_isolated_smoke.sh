@@ -16,12 +16,15 @@ usage() {
 Usage:
   tests/run_isolated_smoke.sh --artifacts-dir=/absolute/repo/path --smoke \
       [--smoke-captures=/absolute/repo/path]
+  tests/run_isolated_smoke.sh --artifacts-dir=/absolute/repo/path --play
   tests/run_isolated_smoke.sh --preflight --artifacts-dir=/absolute/repo/path
 
-The isolated Xvfb desktop, production fullscreen mode, and smoke drawable are
-always 2560x1440. Artifacts and captures must use absolute paths inside the
-repository/artifact directory. --preflight runs the isolated display guard
-only; it never starts LÖVE.
+The private Xvfb desktop and production fullscreen mode are always 2560x1440.
+--smoke runs bounded technical startup checks (120s); optional captures save
+only the first authored intro frames. --play runs the normal interactive game
+for up to 60 minutes and prints a private X11 environment-file path for manual
+controls. Artifacts and captures must be private directories inside the
+repository. --preflight runs display guards only; it never starts LÖVE.
 EOF
 }
 
@@ -94,16 +97,16 @@ private_xvfb_pids() {
 guard_child() {
     [[ $# -eq 6 ]] || die 'malformed internal guard invocation'
     local host_display=$1 repo_root=$2 artifacts=$3 run_dir=$4
-    local preflight=$5 captures=${6}
+    local mode=$5 captures=${6}
     local home="$run_dir/home" tmp="$run_dir/tmp" auth="$run_dir/tmp/Xauthority"
-    local number host_number name dimensions server_pid
+    local number host_number name dimensions server_pid connection_file
 
     [[ "$PATH" == "$SAFE_PATH" && "${LANG-}" == C && "${LC_ALL-}" == C ]] || die 'unstable child PATH or locale'
     [[ "${SDL_VIDEODRIVER-}" == x11 ]] || die 'SDL_VIDEODRIVER is not x11'
     while IFS= read -r name; do
         case "$name" in WAYLAND|WAYLAND_*|XDG|XDG_*|DBUS|DBUS_*) die "forbidden environment variable $name" ;; esac
     done < <(compgen -e)
-    [[ "$artifacts" == "$repo_root/"* && "$run_dir" == "$artifacts/.isolated-smoke."* && "${run_dir%/*}" == "$artifacts" ]] || die 'private paths escaped the repository artifact directory'
+    [[ "$artifacts" == "$repo_root/"* && "$run_dir" == "$artifacts/.isolated-runtime."* && "${run_dir%/*}" == "$artifacts" ]] || die 'private paths escaped the repository artifact directory'
     [[ "${HOME-}" == "$home" && "${TMPDIR-}" == "$tmp" && "${XAUTHORITY-}" == "$auth" ]] || die 'HOME, TMPDIR, or XAUTHORITY is not private'
     private_dir "$run_dir" && private_dir "$home" && private_dir "$tmp" || die 'private directory ownership/mode check failed'
     private_file "$auth" || die 'private XAUTHORITY is not readable with mode 0600'
@@ -136,17 +139,32 @@ guard_child() {
     ') || die 'LuaJIT Xlib could not query the private display'
     [[ "$dimensions" == "$SCREEN_SIZE" ]] || die "X display is $dimensions, expected $SCREEN_SIZE"
 
-    if [[ "$preflight" == 1 ]]; then
+    if [[ "$mode" == preflight ]]; then
         [[ -z "$captures" ]] || die 'preflight received app smoke options'
         printf 'guard passed (preflight): DISPLAY=%s size=%s\n' "$DISPLAY" "$dimensions"
         return 0
     fi
-    [[ "$preflight" == 0 && -x "$LOVE" ]] || die 'invalid app mode or fixed LÖVE binary is unavailable'
-    if [[ -n "$captures" ]]; then [[ ( "$captures" == "$artifacts" || "$captures" == "$artifacts/"* ) && -d "$captures" && ! -L "$captures" ]] || die 'capture path is not a private directory inside artifacts'; fi
+    [[ ( "$mode" == smoke || "$mode" == play ) && -x "$LOVE" ]] || die 'invalid app mode or fixed LÖVE binary is unavailable'
+    if [[ -n "$captures" ]]; then
+        [[ "$mode" == smoke ]] || die 'captures are only supported by --smoke'
+        [[ ( "$captures" == "$artifacts" || "$captures" == "$artifacts/"* ) && -d "$captures" && ! -L "$captures" ]] || die 'capture path is not a private directory inside artifacts'
+        private_dir "$captures" || die 'capture directory ownership/mode check failed'
+    fi
 
-    local -a app_args=(src --smoke)
-    [[ -z "$captures" ]] || app_args+=("--smoke-captures=$captures")
-    printf 'guard passed: DISPLAY=%s size=%s\n' "$DISPLAY" "$dimensions"
+    local -a app_args=(src)
+    if [[ "$mode" == smoke ]]; then
+        app_args+=(--smoke)
+        [[ -z "$captures" ]] || app_args+=("--smoke-captures=$captures")
+        printf 'guard passed: DISPLAY=%s size=%s\n' "$DISPLAY" "$dimensions"
+    else
+        connection_file="$run_dir/x11.env"
+        printf 'DISPLAY_NUMBER=%q\nDISPLAY=%q\nXAUTHORITY=%q\n' "$number" "$DISPLAY" "$auth" > "$connection_file"
+        chmod 600 -- "$connection_file"
+        private_file "$connection_file" || die 'private X11 connection file ownership/mode check failed'
+        printf 'guard passed: DISPLAY=%s size=%s (interactive play)\n' "$DISPLAY" "$dimensions"
+        printf 'manual X11 controls: source %q; then use env -i PATH=/usr/bin:/bin DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" xdotool ...\n' "$connection_file"
+        printf 'manual capture: env -i PATH=/usr/bin:/bin DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" import -window root /absolute/repo/path/frame.png\n'
+    fi
     # Bare Xvfb has no EWMH window manager, and SDL only reports a borderless
     # desktop fullscreen window as fullscreen when one is present. Openbox is a
     # private helper inside this display and dies with Xvfb when love exits.
@@ -154,7 +172,7 @@ guard_child() {
         /usr/bin/openbox >/dev/null 2>&1 &
         sleep 0.6
     fi
-    "$LOVE" "${app_args[@]}"
+    exec "$LOVE" "${app_args[@]}"
 }
 
 if [[ "${1-}" == --__guard_child ]]; then
@@ -166,13 +184,14 @@ fi
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 script_path="$script_dir/$(basename -- "${BASH_SOURCE[0]}")"
 repo_root=$(cd -- "$script_dir/.." && pwd -P)
-preflight=0 artifacts_arg= smoke=0 captures_arg=
+preflight=0 artifacts_arg= smoke=0 play=0 captures_arg=
 while (($#)); do
     case "$1" in
         -h|--help) usage; exit 0 ;;
         --preflight) [[ "$preflight" == 0 ]] || die 'duplicate --preflight'; preflight=1 ;;
         --artifacts-dir=*) [[ -z "$artifacts_arg" ]] || die 'duplicate --artifacts-dir'; artifacts_arg=${1#*=}; [[ -n "$artifacts_arg" ]] || die 'empty artifact path' ;;
         --smoke) [[ "$smoke" == 0 ]] || die 'duplicate --smoke'; smoke=1 ;;
+        --play) [[ "$play" == 0 ]] || die 'duplicate --play'; play=1 ;;
         --smoke-captures=*) [[ -z "$captures_arg" ]] || die 'duplicate --smoke-captures'; captures_arg=${1#*=}; [[ -n "$captures_arg" ]] || die 'empty capture path' ;;
         *) die "unrecognized argument '$1'" ;;
     esac
@@ -180,16 +199,28 @@ while (($#)); do
 done
 [[ -n "$artifacts_arg" ]] || die 'require --artifacts-dir=/absolute/path'
 if [[ "$preflight" == 1 ]]; then
-    [[ "$smoke" == 0 && -z "$captures_arg" ]] || die '--preflight cannot use app smoke flags'
+    [[ "$smoke" == 0 && "$play" == 0 && -z "$captures_arg" ]] || die '--preflight cannot use app flags'
 else
-    [[ "$smoke" == 1 ]] || die 'normal runs require explicit --smoke'
+    [[ $((smoke + play)) == 1 ]] || die 'normal runs require exactly one of --smoke or --play'
 fi
 
 [[ -x "$ENV" && -x "$TIMEOUT" && -x "$XVFB_RUN" && -x "$BASH" && -x /usr/bin/Xvfb && -x /usr/bin/xauth && -x /usr/bin/mcookie && -x "$LUAJIT" && -x /usr/bin/ps && -x /usr/bin/awk && -x /usr/bin/pidwait ]] || die 'required isolated smoke tools are unavailable in the stable system paths'
 [[ "$preflight" == 1 || -x "$LOVE" ]] || die 'fixed LÖVE binary /usr/bin/love is unavailable'
+if [[ "$play" == 1 ]]; then
+    [[ -x /usr/bin/xdotool && -x /usr/bin/import ]] || die 'manual X11 controls require /usr/bin/xdotool and /usr/bin/import'
+fi
 artifacts=$(resolve_dir "$artifacts_arg" "$repo_root" 0) || die 'artifact directory must be an absolute path below the repository with an existing parent'
+if [[ -n "$captures_arg" ]]; then [[ "$smoke" == 1 ]] || die '--smoke-captures requires --smoke'; fi
 captures=
 if [[ -n "$captures_arg" ]]; then [[ "$captures_arg" == "$artifacts" || "$captures_arg" == "$artifacts/"* ]] || die 'capture path must be inside the artifact directory'; fi
+
+if [[ "$preflight" == 1 ]]; then
+    mode=preflight timeout_duration=120s
+elif [[ "$smoke" == 1 ]]; then
+    mode=smoke timeout_duration=120s
+else
+    mode=play timeout_duration=3600s
+fi
 
 artifacts_created=0 captures_created=0 run_dir=
 wait_for_xvfb() {
@@ -236,12 +267,14 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 umask 077
 if [[ ! -d "$artifacts" ]]; then mkdir -m 700 -- "$artifacts" || die 'cannot create artifact directory'; artifacts_created=1; fi
+private_dir "$artifacts" || die 'artifact directory must be owned by this user with mode 0700'
 if [[ -n "$captures_arg" ]]; then
     captures=$(resolve_dir "$captures_arg" "$artifacts" 1) || die 'capture directory must be inside the artifact directory'
     if [[ "$captures" != "$artifacts" && ! -d "$captures" ]]; then mkdir -m 700 -- "$captures" || die 'cannot create capture directory'; captures_created=1; fi
+    private_dir "$captures" || die 'capture directory must be owned by this user with mode 0700'
 fi
 cd -- "$repo_root"
-run_dir=$(mktemp -d -- "$artifacts/.isolated-smoke.XXXXXX") || die 'cannot create private run directory'
+run_dir=$(mktemp -d -- "$artifacts/.isolated-runtime.XXXXXX") || die 'cannot create private run directory'
 chmod 700 -- "$run_dir"
 mkdir -m 700 -- "$run_dir/home" "$run_dir/tmp"
 auth="$run_dir/tmp/Xauthority"
@@ -250,7 +283,7 @@ chmod 600 -- "$auth"
 host_display=${DISPLAY-}
 server_args="-screen 0 ${SCREEN_SIZE}x24 -nolisten tcp"
 "$ENV" -i "PATH=$SAFE_PATH" "HOME=$run_dir/home" "TMPDIR=$run_dir/tmp" "XAUTHORITY=$auth" \
-    LANG=C LC_ALL=C SDL_VIDEODRIVER=x11 "$TIMEOUT" --signal=TERM --kill-after=5s 120s \
+    LANG=C LC_ALL=C SDL_VIDEODRIVER=x11 ALSOFT_DRIVERS=null "$TIMEOUT" --signal=TERM --kill-after=5s "$timeout_duration" \
     "$XVFB_RUN" --auto-servernum --auth-file="$auth" --server-args="$server_args" \
     "$BASH" "$script_path" --__guard_child "$host_display" "$repo_root" "$artifacts" \
-        "$run_dir" "$preflight" "$captures"
+        "$run_dir" "$mode" "$captures"

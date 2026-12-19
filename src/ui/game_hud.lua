@@ -27,18 +27,15 @@ local function fraction(current, maximum)
     return math.max(0, math.min(1, (current or 0) / math.max(maximum or 1, 1)))
 end
 
-local function bar(g, box, current, maximum, color, background, label)
+local function bar(g, box, current, maximum, track, label)
     local x, y, w, h = box.x, box.y, box.w, box.h
-    local amount = math.floor((w - 4) * fraction(current, maximum) + 0.5)
-    fill(g, x, y, w, h, P.outline)
-    fill(g, x + 2, y + 2, w - 4, h - 4, background)
-    fill(g, x + 2, y + 2, amount, h - 4, color)
-    fill(g, x + 2, y + 2, amount, 2, P.text, 0.36)
-    fill(g, x + 2, y + h - 5, amount, 3, P.outline, 0.32)
-    if label then
-        text(g, string.format("%s  %d / %d", label, current or 0, maximum or 0),
-            x, y + 5, w, 21, P.text, "center", true)
+    local amount = math.floor(w * fraction(current, maximum) + 0.5)
+    if not Skin.drawMeter(track, x, y, amount) then
+        fill(g, x, y, w, h, P.outline)
+        fill(g, x, y, amount, h, track == "life" and P.hp or P.mp)
     end
+    text(g, string.format("%s  %d / %d", label, current or 0, maximum or 0),
+        x, y + 5, w, 21, P.text, "center", true)
 end
 
 local function drawLog(g, feedback)
@@ -57,7 +54,7 @@ local function drawLog(g, feedback)
     if count == 0 then return end
     local height = count * Layout.LOG_LINE_H + 16
     local top = box.y + box.h - height
-    Skin.drawSoftPlate(box.x, top, box.w, height, 0.78)
+    Skin.drawSoftPlate(box.x - 20, top - 14, box.w + 24, height + 24, 0.76)
     local font = Skin.getFont(21)
     for i = 1, count do
         local record = records[#records - count + i]
@@ -101,7 +98,7 @@ local function drawBoss(g, world, id)
     local current, maximum = stats.current or {}, stats.max or {}
     local box = Layout.BOSS
     local x, y, w = box.x, box.y, box.w
-    Skin.drawSoftPlate(x, y, w, box.h, 1)
+    Skin.drawSoftPlate(x, y, w, box.h, 0.92)
     Skin.drawArt("boss", x + 10, y + 6)
     text(g, Names.actor("mad_blue_wolf"), x + 86, y + 10, 170, 28, P.text, "left", true)
     text(g, string.format("%d / %d", current.hp or 0, maximum.hp or 1), x + w - 192,
@@ -113,8 +110,15 @@ local function drawBoss(g, world, id)
         text(g, entry.duration, sx + 35, y + 13, 54, 20, P.brassHi)
     end
     if #active > 4 then text(g, "+" .. (#active - 4), x + 606, y + 13, 58, 20, P.brassHi) end
-    bar(g, {x = x + 86, y = y + 48, w = w - 108, h = 16}, current.hp, maximum.hp,
-        P.hp, P.hpBg)
+    local amount = math.floor(688 * fraction(current.hp, maximum.hp) + 0.5)
+    fill(g, x + 88, y + 46, 688, 18, P.hpBg)
+    fill(g, x + 88, y + 46, amount, 18, P.hp)
+    Skin.drawArt("fang", x + 86, y + 43, 1)
+end
+
+local function marginalia(x, y, w, h)
+    Skin.drawSoftPlate(x - 8, y - 16, w + 30, h + 34, 0.91)
+    Skin.drawArt("pine", x - 8, y - 32, 1, 0.74)
 end
 
 local function drawInspect(g, game, playerId)
@@ -145,7 +149,7 @@ local function drawInspect(g, game, playerId)
             end
         end
         if gate then
-            Skin.drawPanel(box.x, box.y, box.w, 112)
+            marginalia(box.x, box.y, box.w, 112)
             text(g, label, box.x + 24, box.y + 19, box.w - 48, 26, P.brassHi)
             text(g, hint, box.x + 24, box.y + 62, box.w - 48, 21, P.text)
         end
@@ -156,7 +160,7 @@ local function drawInspect(g, game, playerId)
     if item then
         local def = Items.builtin[item.itemId]
         if not def then return end
-        Skin.drawPanel(box.x, box.y, box.w, 160)
+        marginalia(box.x, box.y, box.w, 160)
         Skin.icon("item_" .. item.itemId .. ".png", x, y + 14, 2)
         text(g, Names.item(item.itemId), x + 84, y, 300, 26, P.text)
         text(g, Names.RARITY[def.rarity] or "物品", x, y + 4, w, 21, P.brassHi, "right")
@@ -166,7 +170,7 @@ local function drawInspect(g, game, playerId)
     end
     local npc = world:getComponent(id, "Npc")
     if npc then
-        Skin.drawPanel(box.x, box.y, box.w, 112)
+        marginalia(box.x, box.y, box.w, 112)
         text(g, npc.name or "村民", x, y, 228, 26, P.text)
         text(g, "索尔比", x + 200, y + 3, w - 200, 22, P.brassHi, "right")
         text(g, npc.title or "篝火旁的幸存者", x, y + 44, w, 21, P.text)
@@ -177,10 +181,10 @@ local function drawInspect(g, game, playerId)
     local active = Names.statuses(world:getComponent(id, "Buffs"))
     local stats = Names.combatStats(world, id, game.weaponSystem)
     local boss = actor.isBoss or (game.visibleBoss and game.visibleBoss.id == id)
-    Skin.drawPanel(box.x, box.y, box.w, 136 + math.ceil(#active / 2) * 41)
+    marginalia(box.x, box.y, box.w, 136 + math.ceil(#active / 2) * 41)
     text(g, Names.actor(actor.prototypeId), x, y, 228, 26, P.text)
     text(g, boss and "首领" or "生命  " .. stats.hp, x + 220, y + 3, w - 220, 22, P.brassHi, "right")
-    fill(g, x, y + 44, w, 2, P.brass, 0.72)
+    Skin.drawArt("sprig", x, y + 31, 1, 0.60)
     -- Enemy attacks may use a fixed effect instead of Strike. State weapon
     -- power explicitly rather than promising that every hit deals this much.
     local power = tostring(stats.weaponBase) ..
@@ -221,7 +225,7 @@ local function drawStatusArea(g, active, mx, my)
     local hint = Layout.SKILL_HINT
     local h = 102 + math.ceil(#active / 2) * 41
     local x, y = hint.x, hint.y + hint.h - h
-    Skin.drawPanel(x, y, hint.w, h)
+    marginalia(x, y, hint.w, h)
     text(g, hover and hover.name or "当前状态", x + 22, y + 18, 160, 24, P.brassHi)
     if hover and hover.stacks > 1 then
         text(g, hover.stacks .. " 层", x + 20, y + 20, hint.w - 40, 20, P.brassHi, "right")
@@ -237,7 +241,7 @@ local function drawSkillHint(g, id, index, unlocked, cooldown)
     local cost = def.cost and def.cost.energy or 0
     local note = not unlocked and "尚未解锁 · 按 K 查看" or
         (cooldown > 0 and ("还需 " .. cooldown .. " 回合") or ("快捷键 " .. index))
-    Skin.drawPanel(b.x, b.y, b.w, b.h)
+    marginalia(b.x, b.y, b.w, b.h)
     text(g, Names.SKILL[id], b.x + 26, b.y + 22, 230, 26, P.text)
     text(g, note, b.x + 236, b.y + 26, b.w - 262, 20, P.brassHi, "right")
     text(g, string.format("精力 %d　冷却 %d 回合", cost, def.cooldown or 0),
@@ -282,7 +286,9 @@ end
 
 local function drawConsole(g, game, id, mx, my)
     local box = Layout.CONSOLE
-    Skin.drawPanel(box.x, box.y, box.w, box.h)
+    if not Skin.drawArt("belt", box.x, box.y) then
+        Skin.drawSoftPlate(box.x, box.y, box.w, box.h)
+    end
     local stats = game.world:getComponent(id, "Stats") or {}
     local player = game.world:getComponent(id, "Player") or {}
     local ability = game.world:getComponent(id, "Ability") or {}
@@ -290,22 +296,21 @@ local function drawConsole(g, game, id, mx, my)
     local turns = game.turnSystem and game.turnSystem.turnCount or game.turnCount or 1
     local points = (player.attributePoints or 0) + (player.skillPoints or 0)
     local badge = Layout.BADGE
-    text(g, "Lv." .. (player.level or 1), badge.x + 4, badge.y + 8, 82, 24, P.text)
-    text(g, "[K] 角色", badge.x, badge.y + 10, badge.w, 20, points > 0 and P.focus or P.textDim, "right")
+    local hero = Layout.inside(badge, mx, my)
+    text(g, "Lv." .. (player.level or 1), badge.x + 4, badge.y + 8, 82, 24, P.brassHi)
+    text(g, "K  角色", badge.x, badge.y + 10, badge.w, 20, (points > 0 or hero) and P.focus or P.text, "right")
     text(g, "回合 " .. turns, badge.x + 4, badge.y + 48, badge.w, 20, P.textDim)
     if points > 0 then
         text(g, "+" .. points .. " 点", badge.x, badge.y + 48, badge.w, 20, P.focus, "right")
     end
-    bar(g, Layout.HP_BAR, current.hp, maximum.hp, P.hp, P.hpBg, "生命")
-    bar(g, Layout.MP_BAR, current.energy, maximum.energy, P.mp, P.mpBg, "精力")
+    bar(g, Layout.HP_BAR, current.hp, maximum.hp, "life", "生命")
+    bar(g, Layout.MP_BAR, current.energy, maximum.energy, "energy", "精力")
     drawHotbar(g, game, ability, id, mx, my)
     drawStatusArea(g, Names.statuses(game.world:getComponent(id, "Buffs")), mx, my)
     local bag = Layout.BAG_HINT
-    Skin.drawArt("satchel", bag.x + 34, bag.y - 6)
-    text(g, "[I] 背包", bag.x, bag.y + 56, bag.w, 20, P.textDim, "center")
-    for _, x in ipairs({758, 1070, 1488, 1824}) do
-        fill(g, x, box.y + 20, 2, box.h - 40, P.brass, 0.6)
-    end
+    local hover = Layout.inside(bag, mx, my)
+    Skin.drawArt("satchel", bag.x + 34, bag.y - (hover and 10 or 6))
+    text(g, "I  背包", bag.x, bag.y + 56, bag.w, 20, hover and P.focus or P.text, "center")
 end
 
 local function drawRunEnd(g, game)
@@ -314,10 +319,10 @@ local function drawRunEnd(g, game)
     local b = Layout.END_CARD
     local s = (game.runLifecycle and game.runLifecycle:getTerminalSnapshot()) or game.runSummary or {}
     local won = game.gameState == "victory"
-    fill(g, 0, 0, Layout.W, Layout.H, P.void, 0.72)
-    Skin.drawPanel(b.x, b.y, b.w, b.h)
+    fill(g, 0, 0, Layout.W, Layout.H, P.void, 0.91)
+    Skin.drawArt("ruins", 0, 256, 2, 0.76)
     Skin.drawArt(game.gameState, b.x + 8, b.y + 8)
-    fill(g, b.x + 8, b.y + 240, b.w - 16, 2, P.brass)
+    Skin.drawArt("sprig", b.x + 174, b.y + 228, 1)
     text(g, won and "狂怒蓝狼已倒下" or "你倒在了林间", b.x, b.y + 268, b.w, 40,
         won and P.brassHi or P.text, "center")
     local rows = {{"存活回合", s.turnsSurvived or game.turnCount or 0},
@@ -328,7 +333,7 @@ local function drawRunEnd(g, game)
         text(g, row[1], x, b.y + 346, 232, 21, P.textDim, "center")
         text(g, row[2], x, b.y + 380, 232, 28, P.text, "center")
     end
-    fill(g, b.x + 60, b.y + 435, b.w - 120, 2, P.bevel)
+    Skin.drawArt("camp", b.x + 34, b.y + 500, 1)
     text(g, won and "[Enter] 继续探索　　　 [R] 重新开始" or "按 [R] 重新开始",
         b.x, b.y + 460, b.w, 23, P.brassHi, "center")
 end
@@ -351,7 +356,9 @@ local function draw(game)
         mx, my = Viewport.mouseToLogical(mouseX, mouseY, love.graphics)
         if not mx then mx, my = -1, -1 end
     end
-    drawObjective(g, game)
+    -- StoryView owns the location, objective, and clock in M5. Preserve the
+    -- rest of the combat HUD without showing the old forest-only wolf quest.
+    if not game.story then drawObjective(g, game) end
     drawLog(g, game.combatFeedback)
     if game.visibleBoss then drawBoss(g, game.world, game.visibleBoss.id) end
     if not modal then drawInspect(g, game, id) end

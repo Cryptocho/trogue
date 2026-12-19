@@ -36,6 +36,18 @@ local Viewport = require("src.ui.viewport")
 local RuntimeSmoke
 local Layout2K = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
+local StoryAreas = require("src.core.story_areas")
+local StoryControls = require("src.core.story_controls")
+local StoryPrologue, StoryScenes, StoryAudio, StoryView, StoryArt
+local spawnStoryObjects, spawnStoryActors, setStoryPlayerEnergy
+
+local function loadStoryModules()
+    StoryPrologue = StoryPrologue or require("src.story.prologue")
+    StoryScenes = StoryScenes or require("src.story.scenes")
+    StoryAudio = StoryAudio or require("src.story.audio")
+    StoryView = StoryView or require("src.ui.story_view")
+    StoryArt = StoryArt or require("src.ui.story_art")
+end
 
 local FOREST_ITEM_TYPES = {
     "weapon_shortsword",
@@ -117,11 +129,13 @@ local RUN_STATE_FIELDS = {
     "progression", "recovery", "combatFeedback", "weaponSystem", "selectedAbility",
     "inventoryVisible", "gameState", "runId", "enemiesKilled", "bossDefeated",
     "levelReached", "turnCount", "runSummary", "bossSpawn", "visibleBoss",
-    "bossSighted", "currentMapType", "churchEntrancePos", "villageEntrancePos", "playerReturnPos",
+    "bossSighted", "currentMapType", "churchEntrancePos", "playerReturnPos",
     "lastMapData", "lastEnemySpawns", "forestState", "initialItemSpawnCount",
     "lastCameraX", "lastCameraY", "lastWorldScale", "lastWorldWidth", "lastWorldHeight", "playerId",
     "hoveredTile", "hoveredEntity", "_blockedChurchEntry", "_blockedVillageEntry",
-    "savedFogViewRange",
+    "savedFogViewRange", "villageEntrancePos", "story", "storyScene",
+    "storyAreaStates", "storyClock", "storyIntro", "storyAction", "storyFocus",
+    "pendingStoryInteraction", "storyVictoryUntil", "storyRunStarted", "_storySceneSignature",
 }
 
 local game = {
@@ -155,6 +169,7 @@ local game = {
     currentMapType = "forest",
     churchEntrancePos = {x = 25, y = 25},
     villageEntrancePos = nil,
+    savedFogViewRange = nil,
     playerReturnPos = nil,
     lastMapData = nil,
     lastEnemySpawns = nil,
@@ -166,7 +181,21 @@ local game = {
     lastWorldScale = nil,
     lastWorldWidth = nil,
     lastWorldHeight = nil,
+    story = nil,
+    storyScene = nil,
+    storyAreaStates = {},
+    storyClock = 0,
+    storyIntro = nil,
+    storyAction = nil,
+    storyFocus = nil,
+    pendingStoryInteraction = nil,
+    storyVictoryUntil = nil,
+    storyRunStarted = false,
+    _storySceneSignature = nil,
 }
+
+StoryControls.attach(game)
+StoryAreas.attach(game, copyTable, copyMapData)
 
 function game:spawnGroundItems(itemSpawns)
     local count = 0
@@ -202,6 +231,7 @@ function game:cancelWorldInput()
         self.inputSystem:stopAutoMove()
         self.inputSystem:flushKeyBuffer()
     end
+    self.pendingStoryInteraction = nil
     self.selectedAbility = nil
     self.hoveredTile = nil
     self.hoveredEntity = nil
@@ -209,6 +239,9 @@ end
 
 function game:_clearTransitionTransients()
     self:cancelWorldInput()
+    if self.combatFeedback and self.combatFeedback.clearLabels then
+        self.combatFeedback:clearLabels()
+    end
     self.inventoryVisible = false
     self._blockedChurchEntry = false
     self._blockedVillageEntry = false
@@ -305,9 +338,11 @@ function game:generateForestCandidate()
         })
 
         local entrance = ForestPassage.placeEntrance(mapData, enemySpawns)
-        local centerX, centerY = 30, 30
-        local bestX, bestY, bestDist = nil, nil, math.huge
-        if entrance then
+        if not entrance then
+            lastReason = "generated forest has no safe church entrance"
+        else
+            local centerX, centerY = 30, 30
+            local bestX, bestY, bestDist = nil, nil, math.huge
             for y = 1, 60 do
                 for x = 1, 60 do
                     if mapData[y]:sub(x, x) == "." then
@@ -318,18 +353,13 @@ function game:generateForestCandidate()
                     end
                 end
             end
-        end
-        -- The Thorsby trailhead is placed relative to the player's spawn tile.
-        local villageEntrance = (entrance and bestX)
-            and ForestPassage.placeVillageEntrance(mapData, enemySpawns, entrance,
-                {x = bestX, y = bestY})
-        if not entrance then
-            lastReason = "generated forest has no safe church entrance"
-        elseif not bestX then
-            lastReason = "generated forest has no passable player spawn tile"
-        elseif not villageEntrance then
-            lastReason = "generated forest has no safe Thorsby entrance"
-        else
+            local villageEntrance = bestX and ForestPassage.placeVillageEntrance(
+                mapData, enemySpawns, entrance, {x = bestX, y = bestY}) or nil
+            if not bestX then
+                lastReason = "generated forest has no passable player spawn tile"
+            elseif not villageEntrance then
+                lastReason = "generated forest has no safe Thorsby entrance"
+            else
                 local occupiedPositions = {}
                 for _, spawn in ipairs(enemySpawns or {}) do
                     occupiedPositions[#occupiedPositions + 1] = {x = spawn.x, y = spawn.y}
@@ -361,6 +391,7 @@ function game:generateForestCandidate()
                     .. tostring(bossReason)
             end
         end
+    end
     return nil, string.format("Unable to generate a valid forest after %d attempts: %s",
         FOREST_GENERATION_ATTEMPTS, lastReason)
 end
@@ -370,18 +401,37 @@ function game:initializeFreshRun()
     for _, field in ipairs(RUN_STATE_FIELDS) do previous[field] = self[field] end
     local nextRunId = (self.runId or 0) + 1
 
+    loadStoryModules()
     if self.smokeMode then
         math.randomseed(4122026 + nextRunId)
     else
         math.randomseed(os.time() + nextRunId)
     end
-    local forestCandidate, generationReason = self:generateForestCandidate()
-    if not forestCandidate then return false, generationReason end
+
+    local story = StoryPrologue.create()
+    local initialScene = StoryScenes.build(story)
+    if type(initialScene) ~= "table" or type(initialScene.mapData) ~= "table"
+        or #initialScene.mapData == 0 then
+        return false, "Story scene builder did not provide a village map"
+    end
 
     self:_clearTransitionTransients()
-    self.currentMapType = "forest"
-    self.churchEntrancePos = {x = 25, y = 25}
+    if self.storyAudio and self.storyAudio.stop then self.storyAudio:stop() end
+    self.story = story
+    self.storyScene = initialScene
+    self.storyAreaStates = {}
+    self.storyClock = 0
+    self.storyIntro = {phase = "dispatch", elapsed = 0, duration = 1.0, cuePlayed = false}
+    self.storyAction = nil
+    self.storyFocus = nil
+    self.pendingStoryInteraction = nil
+    self.storyVictoryUntil = nil
+    self.storyRunStarted = false
+    self._storySceneSignature = nil
+    self.currentMapType = story.area or "village"
+    self.churchEntrancePos = nil
     self.villageEntrancePos = nil
+    self.savedFogViewRange = nil
     self.playerReturnPos = nil
     self.lastMapData = nil
     self.lastEnemySpawns = nil
@@ -402,7 +452,6 @@ function game:initializeFreshRun()
     self.levelReached = 1
     self.turnCount = 1
     self.runSummary = nil
-    self.savedFogViewRange = nil
     self.gameState = "playing"
     self.weaponSystem = nil
     self.turnSystem = nil
@@ -422,7 +471,16 @@ function game:initializeFreshRun()
     Greatsword.register(self.ruleEngine)
     WolfAbilities.register(self.ruleEngine)
 
-    local ok, initError = pcall(initGameWorld, nextRunId, forestCandidate)
+    local candidate = {
+        storyArea = self.currentMapType,
+        scene = initialScene,
+        mapData = initialScene.mapData,
+        enemySpawns = initialScene.enemies or {},
+        itemSpawns = initialScene.items or {},
+        playerX = initialScene.spawn and initialScene.spawn.x or 20,
+        playerY = initialScene.spawn and initialScene.spawn.y or 13,
+    }
+    local ok, initError = pcall(initGameWorld, nextRunId, candidate)
     if not ok then
         for _, field in ipairs(RUN_STATE_FIELDS) do self[field] = previous[field] end
         error(initError, 0)
@@ -443,8 +501,10 @@ function love.load(args)
     if not validateNativeDisplayMode(game.smokeMode) then return end
     love.graphics.setDefaultFilter("nearest", "nearest")
 
+    loadStoryModules()
     game.gameHUD = GameHUD.create()
     game.characterModal = CharacterModal.create()
+    if StoryAudio and StoryAudio.create then game.storyAudio = StoryAudio.create() end
 
     local runtime, reason = game:initializeFreshRun()
     if not runtime then error("Unable to initialize a fresh run: " .. tostring(reason)) end
@@ -473,6 +533,22 @@ local function isGameplayAllowed()
     if game.runLifecycle then
         return game.runLifecycle:isGameplayActionAllowed() == true
     end
+    return true
+end
+
+local function storyOverlayBlocksWorld()
+    return game.story ~= nil and (
+        game.story.panel ~= nil
+        or (game.storyIntro and game.storyIntro.phase == "dispatch")
+        or game.storyAction ~= nil
+        or game.story.phase == "departed"
+    )
+end
+
+local function canWorldInput()
+    if not isGameplayAllowed() or storyOverlayBlocksWorld() then return false end
+    if game.inventoryVisible or (game.characterModal and game.characterModal:isOpen()) then return false end
+    if game.turnSystem and not game.turnSystem:isInputAllowed() then return false end
     return true
 end
 
@@ -533,36 +609,73 @@ function game:updateVisibleBoss()
 end
 
 function love.update(dt)
+    dt = math.max(0, tonumber(dt) or 0)
+    game.storyClock = (game.storyClock or 0) + dt
+    if game.storyIntro and game.storyIntro.phase == "dispatch" then
+        local intro = game.storyIntro
+        intro.elapsed = math.min(intro.duration, intro.elapsed + dt)
+        if not intro.cuePlayed and intro.elapsed >= 0.25 then
+            intro.cuePlayed = true
+            if game.storyAudio and game.storyAudio.play then game.storyAudio:play("intro") end
+        end
+        if intro.elapsed >= intro.duration then
+            intro.phase = "ready"
+            for _, result in ipairs(game.world and game.world:query({"Actor"}) or {}) do
+                if result.components.Actor and result.components.Actor.prototypeId == "soul" then
+                    game.world:despawn(result.id, "intro_dispatch_complete")
+                end
+            end
+        end
+    end
+    if game.storyAction then
+        local action = game.storyAction
+        action.elapsed = math.min(action.duration, action.elapsed + dt)
+        if action.elapsed >= action.duration then
+            if action.action == "pounce" and action.entity then
+                local landing = game.world and game.world:getComponent(action.entity, "Position")
+                if landing then game:_resetPositionTween(action.entity, landing) end
+            end
+            game.storyAction = nil
+        end
+    end
+    if game.storyAudio and game.storyAudio.update then
+        game.storyAudio:update(game, dt)
+    end
+
     -- Keep polling as a fallback for window managers that miss text input callbacks.
-    for _, key in ipairs({"tab", "i"}) do
-        if love.keyboard.isDown(key) then
-            if not game["_down_" .. key] then
-                game["_down_" .. key] = true
-                if game.characterModal and game.characterModal:isOpen() then
-                    if key == "tab" then game.characterModal:handleKey("tab") end
-                elseif isGameplayAllowed() then
-                    game:setInventoryVisible(not game.inventoryVisible)
+    if storyOverlayBlocksWorld() then
+        game._down_tab, game._down_i, game._down_p = false, false, false
+    else
+        for _, key in ipairs({"tab", "i"}) do
+            if love.keyboard.isDown(key) then
+                if not game["_down_" .. key] then
+                    game["_down_" .. key] = true
+                    if game.characterModal and game.characterModal:isOpen() then
+                        if key == "tab" then game.characterModal:handleKey("tab") end
+                    elseif isGameplayAllowed() then
+                        game:setInventoryVisible(not game.inventoryVisible)
+                    end
+                end
+            else
+                game["_down_" .. key] = false
+            end
+        end
+
+        if love.keyboard.isDown("p") then
+            if not game._down_p then
+                game._down_p = true
+                if isGameplayAllowed() and not game.inventoryVisible and
+                   not (game.characterModal and game.characterModal:isOpen()) and game.inputSystem then
+                    game.inputSystem:handlePickup()
                 end
             end
         else
-            game["_down_" .. key] = false
+            game._down_p = false
         end
-    end
-
-    if love.keyboard.isDown("p") then
-        if not game._down_p then
-            game._down_p = true
-            if isGameplayAllowed() and not game.inventoryVisible and
-               not (game.characterModal and game.characterModal:isOpen()) and game.inputSystem then
-                game.inputSystem:handlePickup()
-            end
-        end
-    else
-        game._down_p = false
     end
 
     if game.world then
-        if isGameplayAllowed() then
+        if isGameplayAllowed() and not storyOverlayBlocksWorld() then
             game.world:update(dt)
         end
         game.world:processDespawns()
@@ -579,9 +692,8 @@ function love.update(dt)
                     else
                         game._blockedChurchEntry = false
                     end
-                    if game.currentMapType == "forest" and mapRenderer.villageEntrancePos
-                       and pos.x == mapRenderer.villageEntrancePos.x
-                       and pos.y == mapRenderer.villageEntrancePos.y then
+                    if mapRenderer.villageEntrancePos and pos.x == mapRenderer.villageEntrancePos.x and
+                       pos.y == mapRenderer.villageEntrancePos.y then
                         if not game._blockedVillageEntry then game:loadVillageMap() end
                     else
                         game._blockedVillageEntry = false
@@ -591,7 +703,7 @@ function love.update(dt)
                     if exitPos and pos.x == exitPos.x and pos.y == exitPos.y then
                         game:returnFromChurch()
                     end
-                elseif game.currentMapType == "village" then
+                elseif game.currentMapType == "thorsby" then
                     local exitPos = mapRenderer.exitPos
                     if exitPos and pos.x == exitPos.x and pos.y == exitPos.y then
                         game:returnFromVillage()
@@ -601,6 +713,25 @@ function love.update(dt)
             game:updateVisibleBoss()
         else
             game.visibleBoss = nil
+        end
+        game:updateStoryFocus()
+        local pendingId = game.pendingStoryInteraction
+        if pendingId then
+            local playerId = game:getPlayerId()
+            local position = playerId and game.world:getComponent(playerId, "Position")
+            local object
+            for _, candidate in ipairs(game.storyScene and game.storyScene.objects or {}) do
+                if candidate.id == pendingId then object = candidate; break end
+            end
+            if position and object and math.max(math.abs(position.x - object.x),
+                math.abs(position.y - object.y)) <= 1 and
+                (not game.turnSystem or game.turnSystem:isInputAllowed()) then
+                game:interactStoryObject(pendingId)
+            elseif not position or not object or
+                (game.inputSystem and not game.inputSystem.autoMoveActive
+                    and game.turnSystem and game.turnSystem:isInputAllowed()) then
+                game.pendingStoryInteraction = nil
+            end
         end
     end
 
@@ -629,6 +760,11 @@ end
 
 function game:loadChurchMap()
     if self.currentMapType ~= "forest" then return end
+    if self.story then
+        local arrived = self:arriveStoryArea("church")
+        self._blockedChurchEntry = not arrived
+        return arrived
+    end
     local players = self.world:query({"Player", "Position"})
     if #players == 0 then return end
 
@@ -686,6 +822,15 @@ function game:loadChurchMap()
 end
 
 function game:returnFromChurch()
+    if self.story then
+        if self.currentMapType ~= "church" then return false end
+        local forestState = self.storyAreaStates and self.storyAreaStates.forest
+        local returnPosition = self.playerReturnPos
+            or (forestState and forestState.entryPos)
+        local arrived = self:arriveStoryArea("forest", {spawn = returnPosition})
+        self._blockedChurchEntry = false
+        return arrived
+    end
     if self.currentMapType ~= "church" or not self.playerReturnPos or not self.forestState then return end
 
     local players = self.world:query({"Player", "Position"})
@@ -726,6 +871,7 @@ function game:returnFromChurch()
     print("Returned to forest")
 end
 
+
 -- Thorsby villagers are harmless static townsfolk: Solid + Npc keep them
 -- blocking and drawn with zero turn/AI involvement.
 function game:spawnVillageNpcs()
@@ -755,8 +901,6 @@ function game:loadVillageMap()
     if not mapRenderer then return end
     local entrance = mapRenderer.villageEntrancePos or self.villageEntrancePos
     if not entrance then return end
-    -- Freeze the forest like the church does; reserve a landing next to the
-    -- trailhead before despawning anything.
     local safeReturnPos = ForestPassage.findReturnTile(
         mapRenderer.savedMapData, entrance,
         function(x, y) return tileHasBlocker(self.world, players[1].id, x, y) end)
@@ -766,7 +910,12 @@ function game:loadVillageMap()
     end
 
     local fogOfWar = self:getSystem("FogOfWar")
-    local forestState = self:_captureForestState(mapRenderer, fogOfWar, players[1].id)
+    local forestState
+    if self.story and self._captureStoryArea then
+        forestState = self:_captureStoryArea(safeReturnPos)
+    else
+        forestState = self:_captureForestState(mapRenderer, fogOfWar, players[1].id)
+    end
     if not forestState then return end
 
     self.playerReturnPos = safeReturnPos
@@ -798,32 +947,30 @@ function game:loadVillageMap()
     self:spawnVillageNpcs()
 
     if fogOfWar then
-        -- Thorsby is a known, safe clearing: show the whole village instead of
-        -- a 15x15 keyhole, and restore the forest's view range on the way out.
         self.savedFogViewRange = fogOfWar.viewRange
         fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
         fogOfWar.viewRange = math.max(mapRenderer.width, mapRenderer.height)
         fogOfWar:update(self.world, 0)
     end
-    self.currentMapType = "village"
+    self.currentMapType = "thorsby"
     self.lastCameraX = nil
     self.lastCameraY = nil
     print("Entered Thorsby")
 end
 
 function game:returnFromVillage()
-    if self.currentMapType ~= "village" or not self.playerReturnPos or not self.forestState then return end
+    if self.currentMapType ~= "thorsby" or not self.playerReturnPos then return end
 
     local players = self.world:query({"Player", "Position"})
     if #players == 0 then return end
     local mapRenderer = self:getSystem("MapRenderer")
     if not mapRenderer then return end
 
-    local state = self.forestState
+    local state = (self.storyAreaStates and self.storyAreaStates.forest) or self.forestState
+    if not state then return end
     local mapData = copyMapData(state.mapData)
     local returnPos = copyTable(self.playerReturnPos)
 
-    -- Drop the village's static villagers before restoring the forest snapshot.
     local playerId = players[1].id
     for _, result in ipairs(self.world:query({"Position"})) do
         if result.id ~= playerId then
@@ -838,13 +985,18 @@ function game:returnFromVillage()
     mapRenderer.grassVariantMap = copyTable(state.grassVariantMap)
     mapRenderer.bushVariantMap = copyTable(state.bushVariantMap)
 
-    self:_restoreForestEntities(state)
+    if self.story and self._restoreStoryAreaEntities then
+        self:_restoreStoryAreaEntities(state)
+    else
+        self:_restoreForestEntities(state)
+    end
 
     self.world:setComponent(playerId, "Position", returnPos)
     self:_clearTransitionTransients()
     self:_resetPositionTween(playerId, returnPos)
     self.currentMapType = "forest"
     self.lastMapData = copyMapData(mapData)
+    self.villageEntrancePos = mapRenderer.villageEntrancePos
 
     local fogOfWar = self:getSystem("FogOfWar")
     if fogOfWar then
@@ -854,15 +1006,14 @@ function game:returnFromVillage()
         self.savedFogViewRange = nil
         fogOfWar:update(self.world, 0)
     end
+    self.forestState = state
     self:updateVisibleBoss()
 
-    self.forestState = nil
     self.playerReturnPos = nil
     self.lastCameraX = nil
     self.lastCameraY = nil
     print("Returned to forest from Thorsby")
 end
-
 
 function love.draw()
     if game.world then
@@ -888,7 +1039,7 @@ function love.draw()
             local pos = players[1].components.Position
             local tween = players[1].components.PositionTween
             cameraX, cameraY = Viewport.cameraPosition(pos, tween)
-            if game.currentMapType == "village" and mapRenderer then
+            if game.currentMapType == "thorsby" and mapRenderer then
                 -- Thorsby is fully revealed, so clamp the 32x18 frame inside
                 -- the authored map instead of showing the void past its edge.
                 local halfWidth = (Viewport.WIDTH / Viewport.worldScale()) / (2 * Config.TILE_SIZE)
@@ -901,7 +1052,8 @@ function love.draw()
         else
             -- Player dead or not found, keep last rendered position.
             cameraX = game.lastCameraX or (mapRenderer and math.max(1, mapRenderer.width / 2) or 0)
-            cameraY = game.lastCameraY or 0
+            cameraY = game.lastCameraY or (game.storyScene and game.storyScene.spawn
+                and game.storyScene.spawn.y) or (mapRenderer and mapRenderer.height / 2 or 0)
         end
         
         -- Unexplored tiles leave the native backdrop untouched.
@@ -914,7 +1066,7 @@ function love.draw()
         local rawMouseX, rawMouseY = love.mouse.getPosition()
         local mouseX, mouseY =
             Viewport.mouseToLogical(rawMouseX, rawMouseY, love.graphics)
-        local pointerBlocked = not isGameplayAllowed() or game.inventoryVisible
+        local pointerBlocked = not isGameplayAllowed() or storyOverlayBlocksWorld() or game.inventoryVisible
             or (game.characterModal and game.characterModal:isOpen())
             or not mouseX or isWorldPointerBlocked(mouseX, mouseY)
 
@@ -925,7 +1077,16 @@ function love.draw()
         local function visible(tileX, tileY)
             return not fogOfWar or fogOfWar:isVisible(tileX, tileY)
         end
-        if mapRenderer then
+        local sceneArea = game.story and (game.currentMapType == "village"
+            or game.currentMapType == "convoy")
+        local safeVillage = game.story and game.currentMapType == "village"
+        local function storyVisible(tileX, tileY)
+            if safeVillage then return true end
+            return visible(tileX, tileY)
+        end
+        if sceneArea and StoryArt and StoryArt.drawGround then
+            StoryArt.drawGround(game, offsetX, offsetY, safeVillage and nil or fogOfWar)
+        elseif mapRenderer then
             mapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
         end
         
@@ -933,9 +1094,13 @@ function love.draw()
         local renderSystem = game:getSystem("RenderSystem")
         if mapRenderer and renderSystem then
             -- Ground loot stays above floor tiles but below trees and actors.
-            renderSystem:drawGroundItems(game.world, offsetX, offsetY, fogOfWar)
-            local trees = mapRenderer:getTreePositions(cameraX, cameraY, offsetX, offsetY)
+            renderSystem:drawGroundItems(
+                game.world, offsetX, offsetY, safeVillage and nil or fogOfWar)
+            local trees = sceneArea and {} or
+                mapRenderer:getTreePositions(cameraX, cameraY, offsetX, offsetY)
             local entities = renderSystem:getEntityPositions(game.world)
+            local storyObjects = game.story and game.storyScene
+                and game.storyScene.objects or {}
             
             local mx = mouseX and mouseX / worldScale or -1
             local my = mouseY and mouseY / worldScale or -1
@@ -951,19 +1116,27 @@ function love.draw()
                 }
             end
             local function protectPassage(passage)
-                if passage and visible(passage.x, passage.y) then protect(passage.x, passage.y) end
+                if passage and storyVisible(passage.x, passage.y) then protect(passage.x, passage.y) end
             end
             protectPassage(mapRenderer.entrancePos)
             protectPassage(mapRenderer.villageEntrancePos)
             protectPassage(mapRenderer.exitPos)
             for _, item in ipairs(game.world:query({"Position", "InventoryItem"})) do
                 local pos = item.components.Position
-                if visible(pos.x, pos.y) then protect(pos.x, pos.y) end
+                if storyVisible(pos.x, pos.y) then protect(pos.x, pos.y) end
+            end
+            for _, object in ipairs(storyObjects) do
+                if object.interactive and object.x and object.y
+                    and storyVisible(object.x, object.y) then
+                    protect(object.x, object.y, object.drawWidth, object.drawHeight, object.y)
+                end
             end
             
-            -- Group by y: trees[y] and ents[y]
+            -- Group by y: trees, authored objects, and ECS actors share one
+            -- depth sort so the world art remains readable around its props.
             local treesByY = {}
             local entsByY = {}
+            local objectsByY = {}
             local allY = {}
             
             for _, tree in ipairs(trees) do
@@ -971,9 +1144,16 @@ function love.draw()
                 if not treesByY[y] then treesByY[y] = {}; allY[y] = true end
                 table.insert(treesByY[y], tree)
             end
+            for _, object in ipairs(storyObjects) do
+                local y = object.sortY or object.y
+                if y then
+                    if not objectsByY[y] then objectsByY[y] = {}; allY[y] = true end
+                    table.insert(objectsByY[y], object)
+                end
+            end
             for _, entity in ipairs(entities) do
                 local y = entity.logicY
-                if entity.isPlayer or visible(entity.logicX, y) then
+                if entity.isPlayer or storyVisible(entity.logicX, y) then
                     protect(entity.renderX, entity.renderY, entity.inkWidth or entity.drawWidth,
                         entity.inkHeight or entity.drawHeight, y)
                 end
@@ -986,7 +1166,40 @@ function love.draw()
             for y in pairs(allY) do table.insert(yList, y) end
             table.sort(yList)
             
-            -- Draw by y level: trees first, then entities (entities on top)
+            local function drawStoryActor(entity)
+                local actorId
+                if entity.isPlayer and game.story.survivor == "guard" then
+                    actorId = "guard"
+                else
+                    local actor = game.world:getComponent(entity.entityId, "Actor")
+                    if actor and actor.prototypeId == "soul" then actorId = "soul"
+                    elseif actor and actor.isBoss then actorId = "wolf" end
+                end
+                if not actorId or not StoryArt or not StoryArt.drawActor then
+                    renderSystem:drawSingleEntity(entity, offsetX, offsetY, fogOfWar)
+                    return
+                end
+                local tx, ty = entity.renderX, entity.renderY
+                local action, progress
+                local animation = game.storyAction
+                if animation and animation.entity == entity.entityId then
+                    action = animation.action
+                    progress = math.max(0, math.min(1, animation.elapsed / animation.duration))
+                    if action == "pounce" and animation.startX and animation.startY
+                        and animation.landingX and animation.landingY then
+                        local flight = math.min(1, progress / 0.70)
+                        tx = animation.startX + (animation.landingX - animation.startX) * flight
+                        ty = animation.startY + (animation.landingY - animation.startY) * flight
+                    end
+                end
+                local drawn = StoryArt.drawActor(
+                    game, actorId, tx, ty, offsetX, offsetY, action, progress)
+                if drawn ~= true then
+                    renderSystem:drawSingleEntity(entity, offsetX, offsetY, fogOfWar)
+                end
+            end
+
+            -- Draw by y level: vegetation/props precede actors on their row.
             for _, y in ipairs(yList) do
                 -- Draw trees at this y
                 local treeGroup = treesByY[y]
@@ -1021,14 +1234,28 @@ function love.draw()
                         end
                     end
                 end
+
+                local objectGroup = objectsByY[y]
+                if objectGroup and StoryArt and StoryArt.drawObject then
+                    for _, object in ipairs(objectGroup) do
+                        StoryArt.drawObject(
+                            game, object, offsetX, offsetY,
+                            safeVillage and nil or fogOfWar, protected)
+                    end
+                end
                 
                 -- Draw entities at this y
                 local entGroup = entsByY[y]
                 if entGroup then
                     for _, entity in ipairs(entGroup) do
-                        renderSystem:drawSingleEntity(entity, offsetX, offsetY, fogOfWar)
+                        if entity.isPlayer or storyVisible(entity.logicX, entity.logicY) then
+                            drawStoryActor(entity)
+                        end
                     end
                 end
+            end
+            if game.story and StoryArt and StoryArt.drawImpact then
+                StoryArt.drawImpact(game, offsetX, offsetY)
             end
         end
         
@@ -1084,10 +1311,15 @@ function love.draw()
 end
 
 function game:drawUI()
+    if self.story and StoryView and self.story.panel then
+        StoryView.draw(self)
+        return
+    end
     if self.gameHUD then self.gameHUD:draw(self) end
     if self.characterModal and self.characterModal:isOpen() then
         self.characterModal:draw(self, self.progression)
     end
+    if self.story and StoryView then StoryView.draw(self) end
 end
 
 function game:getPlayerId()
@@ -1095,6 +1327,484 @@ function game:getPlayerId()
     local players = self.world:query({"Player", "Position"})
     if #players == 0 then return nil end
     return players[1].id
+end
+
+function game:playStoryCue(cue)
+    if self.storyAudio and self.storyAudio.play then return self.storyAudio:play(cue) end
+    return false
+end
+
+local function updateChurchStoryObject(scene, mapData, story, playerPosition)
+    scene.objects = scene.objects or {}
+    local objects = {}
+    for _, object in ipairs(scene.objects) do
+        if object.id ~= "omi" then objects[#objects + 1] = object end
+    end
+    scene.objects = objects
+    if not story or not story.omiAtChurch then return end
+    playerPosition = playerPosition or scene.spawn or {x = 15, y = 28}
+    local preferred = {x = playerPosition.x + 2, y = playerPosition.y}
+    local position = StoryAreas.findSafePosition("church", mapData, scene, nil, preferred)
+    if not position or (position.x == playerPosition.x and position.y == playerPosition.y) then
+        preferred = {x = playerPosition.x, y = playerPosition.y + 2}
+        position = StoryAreas.findSafePosition("church", mapData, scene, nil, preferred)
+    end
+    if not position or (position.x == playerPosition.x and position.y == playerPosition.y) then return end
+    scene.objects[#scene.objects + 1] = {
+        id = "omi", art = "omi", x = position.x, y = position.y,
+        solid = true, interactive = true, label = "奥米乌斯",
+    }
+end
+
+function game:_buildStoryArea(area)
+    local state = self.storyAreaStates and self.storyAreaStates[area]
+    if area == "village" or area == "convoy" then
+        local view = copyTable(self.story)
+        view.area = area
+        local scene = StoryScenes.build(view)
+        return scene, nil, state
+    end
+
+    if state and state.scene and area ~= "church" then
+        local scene = copyTable(state.scene)
+        scene.mapData = copyMapData(state.mapData or scene.mapData)
+        return scene, nil, state
+    end
+
+    if area == "forest" then
+        local candidate, reason = self:generateForestCandidate()
+        if not candidate then return nil, reason end
+        return {
+            mapData = candidate.mapData,
+            spawn = {x = candidate.playerX, y = candidate.playerY},
+            objects = {},
+            enemies = candidate.enemySpawns or {},
+            items = candidate.itemSpawns or {},
+            entrance = candidate.entrance,
+            villageEntrance = candidate.villageEntrance,
+            bossSpawn = candidate.bossSpawn,
+        }, candidate, nil
+    end
+
+    if area == "church" then
+        local mapData = state and copyMapData(state.mapData)
+            or MapGenerator.generateMap("church", 30, 32)
+        local exit = nil
+        for y, row in ipairs(mapData) do
+            for x = 1, #row do
+                if row:sub(x, x) == "E" then exit = {x = x, y = y} end
+            end
+        end
+        local spawn = exit and {x = exit.x, y = exit.y - 1} or {x = 15, y = 28}
+        local scene = {mapData = mapData, spawn = spawn, objects = {}, enemies = {}}
+        updateChurchStoryObject(scene, mapData, self.story, spawn)
+        return scene, nil, state
+    end
+    return nil, "Unknown story area: " .. tostring(area)
+end
+
+local STORY_SCENE_STATE_FIELDS = {
+    "area", "phase", "survivor", "building", "omiPresent", "noteAvailable", "omiAtChurch",
+    "invitationStatus", "timberStatus", "jobStatus", "shipmentFound", "hasTimber",
+    "timberTaken", "timberHandedIn", "convoyReported", "churchReunion", "wolfDefeated",
+}
+
+local function storySceneSignature(story)
+    local parts = {}
+    for _, field in ipairs(STORY_SCENE_STATE_FIELDS) do
+        parts[#parts + 1] = field .. "=" .. tostring(story[field])
+    end
+    return table.concat(parts, "|")
+end
+
+function game:refreshStoryScene(force)
+    if not self.story or not self.world then return false end
+    local signature = storySceneSignature(self.story) .. "|map=" .. tostring(self.currentMapType)
+    if not force and self._storySceneSignature == signature then return false end
+    local area = self.currentMapType
+    if area ~= "village" and area ~= "convoy" and area ~= "forest" and area ~= "church" then
+        return false
+    end
+    local scene, reason = self:_buildStoryArea(area)
+    if not scene then
+        if reason then print("故事场景更新失败: " .. tostring(reason)) end
+        return false
+    end
+    local state = self.storyAreaStates[area]
+    local mapData = scene.mapData or (state and state.mapData)
+    if not mapData then return false end
+
+    local renderer = self:getSystem("MapRenderer")
+    if renderer then
+        local oldMap = renderer.savedMapData
+        local changed = not oldMap or #oldMap ~= #mapData
+        if not changed then
+            for y, row in ipairs(mapData) do
+                if oldMap[y] ~= row then changed = true; break end
+            end
+        end
+        if changed then
+            renderer:loadMap(mapData)
+            renderer.savedMapData = copyMapData(mapData)
+            self.lastMapData = copyMapData(mapData)
+            local fog = self:getSystem("FogOfWar")
+            if fog then
+                local explored = fog.explored
+                fog:loadMap(renderer.width, renderer.height)
+                fog.explored = explored or fog.explored
+                fog:update(self.world, 0)
+            end
+        end
+    end
+
+    for _, result in ipairs(self.world:query({"StoryObject"})) do
+        self.world:despawn(result.id, "story_scene_refresh")
+    end
+    self.world:processDespawns()
+    spawnStoryObjects(self.world, scene.objects)
+    scene.mapData = copyMapData(mapData)
+    self.storyScene = scene
+    if state then
+        state.scene = copyTable(scene)
+        state.mapData = copyMapData(mapData)
+    end
+    self._storySceneSignature = signature
+    self:updateStoryFocus()
+    return true
+end
+
+function game:arriveStoryArea(area, options)
+    if not self.story or not self.world or not self:getPlayerId() then return false, "玩家尚未出发" end
+    if type(area) ~= "string" or area == self.currentMapType then return false, "目标地点无效" end
+    options = options or {}
+    local scene, generated, state = self:_buildStoryArea(area)
+    if not scene then return false, generated end
+    state = state or self.storyAreaStates[area]
+    local mapData = state and state.mapData or scene.mapData
+    if not mapData then return false, "目标地点地图不可用" end
+    scene.mapData = copyMapData(mapData)
+    local preferred = options.spawn or (state and state.entryPos) or scene.spawn
+    local safe = StoryAreas.findSafePosition(area, mapData, scene, state, preferred)
+    if not safe then return false, "目标地点没有安全落脚处" end
+
+    local priorStory = copyTable(self.story)
+    local returnPosition
+    if area == "church" and self.currentMapType == "forest" then
+        local renderer = self:getSystem("MapRenderer")
+        local players = self.world:query({"Player", "Position"})
+        returnPosition = renderer and players[1] and ForestPassage.findReturnTile(
+            renderer.savedMapData, renderer.entrancePos or self.churchEntrancePos,
+            function(x, y) return tileHasBlocker(self.world, players[1].id, x, y) end)
+        if not returnPosition then return false, "森林教堂入口旁没有安全返回格" end
+    end
+
+    if self.story.arrive then
+        local arrived = self.story:arrive(area)
+        if arrived == false then
+            self.story = priorStory
+            return false, "故事状态拒绝前往该地点"
+        end
+    end
+    if area == "village" or area == "convoy" then
+        local arrivedScene = self:_buildStoryArea(area)
+        if arrivedScene then scene, mapData = arrivedScene, arrivedScene.mapData end
+    elseif area == "church" then
+        updateChurchStoryObject(scene, mapData, self.story, safe)
+    end
+    safe = StoryAreas.findSafePosition(area, mapData, scene, state, safe)
+    if not safe then
+        self.story = priorStory
+        return false, "故事状态更新后没有安全落脚处"
+    end
+
+    self:_captureStoryArea(returnPosition)
+
+    local renderer = self:getSystem("MapRenderer")
+    local fog = self:getSystem("FogOfWar")
+    if not renderer then return false, "地图系统不可用" end
+    renderer:loadMap(mapData)
+    renderer.savedMapData = copyMapData(mapData)
+    if state then
+        renderer.treeVariantMap = copyTable(state.treeVariantMap or renderer.treeVariantMap)
+        renderer.grassVariantMap = copyTable(state.grassVariantMap or renderer.grassVariantMap)
+        renderer.bushVariantMap = copyTable(state.bushVariantMap or renderer.bushVariantMap)
+    end
+
+    self.currentMapType = area
+    self.storyScene = scene
+    self.lastMapData = copyMapData(mapData)
+    self.churchEntrancePos = renderer.entrancePos
+    self.villageEntrancePos = renderer.villageEntrancePos
+    if area == "forest" and generated then
+        self.bossSpawn = copyTable(generated.bossSpawn)
+        self.lastEnemySpawns = copyTable(generated.enemySpawns or {})
+    elseif state then
+        self.bossSpawn = state.scene and state.scene.bossSpawn and copyTable(state.scene.bossSpawn) or nil
+        self.lastEnemySpawns = state.scene and copyTable(state.scene.enemies or {}) or {}
+    else
+        self.bossSpawn = nil
+        self.lastEnemySpawns = copyTable(scene.enemies or {})
+    end
+
+    if state then
+        self:_restoreStoryAreaEntities(state)
+    else
+        spawnStoryObjects(self.world, scene.objects)
+        spawnStoryActors(self.prototypes, scene.enemies)
+        if scene.bossSpawn then
+            local bossId = self.prototypes:spawn("mad_blue_wolf", {
+                Position = {x = scene.bossSpawn.x, y = scene.bossSpawn.y},
+            })
+            if not bossId then return false, "狂怒蓝狼无法生成" end
+            self.bossSpawn = copyTable(scene.bossSpawn)
+            self.bossSpawn.entity, self.bossSpawn.entityId = bossId, bossId
+        end
+        self.initialItemSpawnCount = self:spawnGroundItems(scene.items)
+        self:_sanitizeStoryBuffSources(nil)
+    end
+    if state then spawnStoryObjects(self.world, scene.objects) end
+
+    self.storyAreaStates[area] = self.storyAreaStates[area] or {
+        scene = copyTable(scene), mapData = copyMapData(mapData), entryPos = copyTable(safe),
+        entities = {}, entityIds = {},
+    }
+    self.storyAreaStates[area].scene = copyTable(scene)
+    self.storyAreaStates[area].mapData = copyMapData(mapData)
+
+    local playerId = self:getPlayerId()
+    local playerPosition = safe
+    if tileHasBlocker(self.world, playerId, safe.x, safe.y) then
+        playerPosition = StoryAreas.findSafePosition(area, mapData, scene, self.storyAreaStates[area], safe)
+    end
+    if not playerPosition then return false, "目标地点落脚格已被占用" end
+    self.world:setComponent(playerId, "Position", copyTable(playerPosition))
+    self:_clearTransitionTransients()
+    self:_resetPositionTween(playerId, playerPosition)
+    self.pendingStoryInteraction = nil
+    self.visibleBoss = nil
+    if fog then
+        fog:loadMap(renderer.width, renderer.height)
+        if state and state.explored then fog.explored = copyTable(state.explored) end
+        fog:update(self.world, 0)
+    end
+    self:updateVisibleBoss()
+    self.lastCameraX, self.lastCameraY = nil, nil
+    if area == "church" then self.playerReturnPos = returnPosition end
+    if area ~= "church" then self.playerReturnPos = nil end
+    if area == "forest" then self.forestState = self.storyAreaStates[area] end
+    self._storySceneSignature = storySceneSignature(self.story) .. "|map=" .. tostring(area)
+    self:updateStoryFocus()
+    self:playStoryCue("depart")
+    if area == "forest" and generated then
+        self.events:emit("BossHint", {
+            entity = self.bossSpawn.entity,
+            direction = self.bossSpawn.direction,
+        })
+    end
+    return true
+end
+
+function game:updateStoryFocus()
+    self.storyFocus = nil
+    if not self.story or not self.storyScene then return nil end
+    local playerId = self:getPlayerId()
+    local position = playerId and self.world:getComponent(playerId, "Position")
+    if not position then return nil end
+    local best, bestDistance
+    local fog = self:getSystem("FogOfWar")
+    local safeVillage = self.currentMapType == "village"
+    for _, object in ipairs(self.storyScene.objects or {}) do
+        if object.interactive == true then
+            local distance = math.max(math.abs(position.x - object.x), math.abs(position.y - object.y))
+            local visible = safeVillage or not fog or fog:isVisible(object.x, object.y)
+            if visible and distance <= 1 and (not best or distance < bestDistance
+                or (distance == bestDistance and tostring(object.id) < tostring(best.id))) then
+                best, bestDistance = object, distance
+            end
+        end
+    end
+    self.storyFocus = best
+    return best
+end
+
+function game:handleStoryCommand(command)
+    if type(command) ~= "table" then return false end
+    if command.type == "survivor" then return self:startStorySurvivor(command.id) end
+    if command.type == "travel" then
+        local arrived, reason = self:arriveStoryArea(command.area)
+        if arrived then return true end
+        if self.story then
+            if self.story.pendingTravelArea == command.area then
+                self.story.pendingTravelCostMinutes = nil
+                self.story.pendingTravelArea = nil
+                self.story.pendingTravelFrom = nil
+            end
+            if self.story.openMap then
+                self.story:openMap()
+                if self.story.panel then
+                    self.story.panel.warning = reason or "行程无法完成，当前地点没有改变。"
+                    self.story.panel.text = "行程未能完成；你仍在原地，未扣除旅途时间。"
+                end
+            end
+        end
+        return false
+    end
+    if command.type == "depart" then
+        self.storyRunStarted = false
+        self:playStoryCue("depart")
+        return true
+    end
+    if command.type == "restart" then
+        if self.runLifecycle then
+            self.gameState = "gameover"
+            return self.runLifecycle:restartRun()
+        end
+        return self:initializeFreshRun()
+    end
+    if command.type == "quit" then
+        love.event.quit(0)
+        return true
+    end
+    return false
+end
+
+function game:startStorySurvivor(id)
+    if not self.story or (id ~= "sword" and id ~= "guard") then return false end
+    if self:getPlayerId() then return false end
+    local scene = self.storyScene
+    local preferred = scene and scene.spawn or {x = 20, y = 13}
+    local renderer = self:getSystem("MapRenderer")
+    local position = StoryAreas.findSafePosition(self.currentMapType, renderer and renderer.savedMapData,
+        scene, nil, preferred)
+    if not position then return false end
+    local playerId = self.prototypes:spawn("player", {Position = copyTable(position)})
+    if not playerId then return false end
+    self.playerId = playerId
+    setStoryPlayerEnergy(self.world, playerId, id == "guard" and 40 or 50)
+    local inventorySystem = self:getSystem("InventorySystem")
+    if not inventorySystem:initializePlayerLoadout(playerId) then
+        self.world:despawn(playerId, "invalid_story_survivor")
+        self.world:processDespawns()
+        self.playerId = nil
+        return false
+    end
+    if id == "guard" then
+        local ability = self.world:getComponent(playerId, "Ability")
+        ability.abilities.passive_strength = true
+        self.ruleEngine:applyPassiveAbilities(playerId)
+    end
+    self.ruleEngine:recalculateStats(playerId)
+    self.storyRunStarted = true
+    self.lastCameraX, self.lastCameraY = nil, nil
+
+    for _, result in ipairs(self.world:query({"Actor"})) do
+        local actor = result.components.Actor
+        if actor and actor.prototypeId == "soul" and self.currentMapType == "village" then
+            self.world:despawn(result.id, "intro_dispatch_complete")
+        end
+    end
+    self.world:processDespawns()
+    local fog = self:getSystem("FogOfWar")
+    if fog then fog:update(self.world, 0) end
+    self:refreshStoryScene()
+    self:updateStoryFocus()
+    return true
+end
+
+function game:interactStoryObject(id)
+    if not self.story or not self.story.interact or not id then return false end
+    local object
+    for _, candidate in ipairs(self.storyScene and self.storyScene.objects or {}) do
+        if candidate.id == id then object = candidate; break end
+    end
+    local playerId = self:getPlayerId()
+    local position = playerId and self.world:getComponent(playerId, "Position")
+    if not object or not object.interactive or not position
+        or math.max(math.abs(position.x - object.x), math.abs(position.y - object.y)) > 1 then
+        return false
+    end
+    local fog = self:getSystem("FogOfWar")
+    if self.currentMapType ~= "village" and fog and not fog:isVisible(object.x, object.y) then
+        return false
+    end
+    self.pendingStoryInteraction = nil
+    local command = self.story:interact(id)
+    if id == "note" then self:playStoryCue("page")
+    elseif id == "fire" then self:playStoryCue("fire") end
+    self:handleStoryCommand(command)
+    self:refreshStoryScene()
+    self:updateStoryFocus()
+    return true
+end
+
+function game:approachStoryObject(id)
+    if not self.story or not self.inputSystem or not id then return false end
+    local object
+    for _, candidate in ipairs(self.storyScene and self.storyScene.objects or {}) do
+        if candidate.id == id and candidate.interactive then object = candidate; break end
+    end
+    if not object then return false end
+    local playerId = self:getPlayerId()
+    local position = playerId and self.world:getComponent(playerId, "Position")
+    if not position then return false end
+    local fog = self:getSystem("FogOfWar")
+    if self.currentMapType ~= "village" and fog and not fog:isVisible(object.x, object.y) then
+        return false
+    end
+    local distance = math.max(math.abs(position.x - object.x), math.abs(position.y - object.y))
+    if distance <= 1 then return self:interactStoryObject(id) end
+    local mapRenderer = self:getSystem("MapRenderer")
+    local path = self.inputSystem:findPathToAdjacent(
+        position.x, position.y, object.x, object.y, playerId, mapRenderer)
+    if not path or #path < 2 then return false end
+    self.pendingStoryInteraction = id
+    self.inputSystem:startAutoMove(path, playerId)
+    return true
+end
+
+function game:openStoryMap()
+    if self.currentMapType == "thorsby" then return false end
+    if not self.story or not self.story.openMap then return false end
+    self:cancelWorldInput()
+    self.story:openMap()
+    return true
+end
+
+function game:openStoryJournal()
+    if not self.story or not self.story.openJournal then return false end
+    self:cancelWorldInput()
+    self.story:openJournal()
+    self:playStoryCue("page")
+    return true
+end
+
+function game:chooseStory(index)
+    if not self.story or not self.story.panel or not self.story.choose then return false end
+    if index then self.story.panel.selected = index end
+    local panel = self.story.panel
+    local option = panel.choices and panel.choices[self.story.panel.selected or 1]
+    local choiceId, context = option and option.id, panel.context
+    local goldBefore, reputationBefore = self.story.gold or 0, self.story.reputation or 0
+    local timberBefore = self.story.timberTaken == true
+    local command = self.story:choose(self.story.panel.selected or 1)
+    self:handleStoryCommand(command)
+    if not timberBefore and self.story.timberTaken then self:playStoryCue("timber") end
+    if (self.story.gold or 0) > goldBefore or (self.story.reputation or 0) > reputationBefore then
+        self:playStoryCue("reward")
+    end
+    if context == "fire_rest" and choiceId == "rest_confirm" then self:playStoryCue("fire") end
+    self:refreshStoryScene()
+    self:updateStoryFocus()
+    return true
+end
+
+function game:backStoryPanel()
+    if not self.story or not self.story.panel or not self.story.back then return false end
+    local kind = self.story.panel.kind
+    if kind == "intro" or kind == "ending" then return false end
+    self.story:back()
+    self:refreshStoryScene()
+    return true
 end
 
 local function handleWorldKey(key, scancode, isrepeat)
@@ -1105,31 +1815,47 @@ local function handleWorldKey(key, scancode, isrepeat)
 end
 
 function love.keypressed(key, scancode, isrepeat)
-    if key == "tab" or key == "i" then
-        local latch = "_down_" .. key
-        local alreadyDown = game[latch]
-        game[latch] = true
-        if isrepeat or alreadyDown then return end
-        if game.characterModal and game.characterModal:isOpen() then
-            if key == "tab" then game.characterModal:handleKey("tab") end
+    if key == "escape" and isrepeat then return end
+    if not isGameplayAllowed() then
+        if isrepeat then return end
+        if key == "escape" then
+            love.event.quit(0)
             return
         end
-        if isGameplayAllowed() then game:setInventoryVisible(not game.inventoryVisible) end
-        return
-    elseif key == "p" then
-        local alreadyDown = game._down_p
-        game._down_p = true
-        if isrepeat or alreadyDown then return end
-    elseif isrepeat then
+        if game.runLifecycle and (key == "r" or key == "enter" or key == "return") then
+            local lifecycleKey = key == "return" and "enter" or key
+            local handled, reason = game.runLifecycle:handleKey(lifecycleKey)
+            if not handled and reason then print(reason) end
+        end
         return
     end
 
+    if game.story and game.story.panel then
+        local kind = game.story.panel.kind
+        if key == "escape" and (kind == "intro" or kind == "ending") then
+            love.event.quit(0)
+            return
+        end
+        if key == "backspace" and kind == "ending" then return end
+        local navigationKey = key == "up" or key == "down" or key == "left" or key == "right"
+            or key == "w" or key == "a" or key == "s" or key == "d"
+        if isrepeat and not navigationKey then return end
+        game:handleStoryPanelKey(key)
+        return
+    end
+
+    local toggleKey = key == "tab" or key == "i"
+    local toggleLatch = toggleKey and ("_down_" .. key) or nil
+    local toggleWasDown = toggleLatch and game[toggleLatch] or false
+    if toggleLatch and not isrepeat then game[toggleLatch] = true end
+
+    local characterOpen = game.characterModal and game.characterModal:isOpen()
     if key == "escape" then
         if game.gameState ~= "playing" then
             love.event.quit(0)
             return
         end
-        if game.characterModal and game.characterModal:isOpen() then
+        if characterOpen then
             game.characterModal:close()
             return
         end
@@ -1146,31 +1872,54 @@ function love.keypressed(key, scancode, isrepeat)
         return
     end
 
-    if not isGameplayAllowed() then
-        if game.runLifecycle and (key == "r" or key == "enter" or key == "return") then
-            local lifecycleKey = key == "return" and "enter" or key
-            local handled, reason = game.runLifecycle:handleKey(lifecycleKey)
-            if not handled and reason then print(reason) end
-        end
+    if characterOpen then
+        if key == "k" then game.characterModal:close()
+        else game.characterModal:handleKey(key) end
         return
     end
 
-    if game.characterModal and game.characterModal:isOpen() then
-        if key == "k" then
-            game.characterModal:close()
-        else
-            game.characterModal:handleKey(key)
-        end
-        return
-    end
-
-    if key == "k" then
+    if game.inventoryVisible and key == "k" then
         game:openCharacterModal()
         return
     end
 
     if game.inventoryVisible then
-        InventoryUI:handleKey(key, game.world)
+        if toggleKey then
+            if not isrepeat and not toggleWasDown then game:setInventoryVisible(false) end
+        else
+            InventoryUI:handleKey(key, game.world)
+        end
+        return
+    end
+
+    if isrepeat then return end
+    if toggleKey then
+        if toggleWasDown then return end
+        if canWorldInput() then game:setInventoryVisible(true) end
+        return
+    elseif key == "p" then
+        local alreadyDown = game._down_p
+        game._down_p = true
+        if alreadyDown then return end
+    end
+
+    if game.story and canWorldInput() then
+        if key == "m" then
+            if game.currentMapType ~= "thorsby" then game:openStoryMap() end
+            return
+        end
+        if key == "j" then game:openStoryJournal(); return end
+        if key == "f" then
+            game:updateStoryFocus()
+            if game.storyFocus then game:interactStoryObject(game.storyFocus.id) end
+            return
+        end
+    end
+
+    if game.story and not canWorldInput() then return end
+
+    if key == "k" then
+        game:openCharacterModal()
         return
     end
 
@@ -1202,7 +1951,22 @@ function love.mousepressed(x, y, button)
     if not isGameplayAllowed() then return end
     x, y = Viewport.mouseToLogical(x, y, love.graphics)
     if not x then return end
+    if game.story and game.story.panel then
+        if StoryView and StoryView.hitTest and button == 1 then
+            local kind, index = StoryView.hitTest(game, x, y)
+            if kind then game:storyPanelMouse(kind, index) end
+        end
+        return
+    end
     local characterOpen = game.characterModal and game.characterModal:isOpen()
+    if game.story and storyOverlayBlocksWorld() then return end
+    if game.story and StoryView and StoryView.hitTest and button == 1 then
+        local kind, index = StoryView.hitTest(game, x, y)
+        if kind then
+            if canWorldInput() then game:storyPanelMouse(kind, index) end
+            return
+        end
+    end
     -- The console stays visible below both docks. Consume even inert clicks
     -- here, before the backpack can treat an outside click as a held drop.
     if isWorldPointerBlocked(x, y) then
@@ -1225,6 +1989,31 @@ function love.mousepressed(x, y, button)
         InventoryUI:handleMouse(x, y, button, game.world)
         return
     end
+    if game.story and button == 1 and game.inputSystem
+        and not game.inputSystem:isInAimMode() and canWorldInput() then
+        local tileX, tileY = game.inputSystem:_screenToWorldTile(x, y)
+        local playerId = game:getPlayerId()
+        local targetId = tileX and game.inputSystem:getEntityAt(tileX, tileY, playerId)
+        if targetId and game.world:hasComponent(targetId, "Actor") then
+            game.inputSystem:handleClick(x, y)
+            game.selectedAbility = game.inputSystem:getPendingAbility()
+            return
+        end
+    end
+    if game.story and button == 1 and game.inputSystem
+        and not game.inputSystem:isInAimMode() and canWorldInput() then
+        local picked = StoryView and StoryView.pickObject
+            and StoryView.pickObject(game, x, y)
+        if picked and game:approachStoryObject(picked) then return end
+        local tileX, tileY = game.inputSystem:_screenToWorldTile(x, y)
+        if tileX then
+            for _, object in ipairs(game.storyScene and game.storyScene.objects or {}) do
+                if object.interactive and object.x == tileX and object.y == tileY then
+                    if game:approachStoryObject(object.id) then return end
+                end
+            end
+        end
+    end
     if game.inputSystem then
         if button == 1 then
             if game.inputSystem:isInAimMode() then
@@ -1244,42 +2033,109 @@ function game:getSystem(systemName)
     return self.world and self.world:getSystem(systemName) or nil
 end
 
+spawnStoryObjects = function(world, objects)
+    for _, object in ipairs(objects or {}) do
+        if object.x and object.y and object.solid then
+            local components = {
+                Position = {x = object.x, y = object.y},
+                StoryObject = {id = object.id},
+            }
+            components.Solid = {}
+            world:spawn(components)
+        end
+    end
+end
+
+spawnStoryActors = function(prototypes, spawns)
+    local spawned = {}
+    for _, spawn in ipairs(spawns or {}) do
+        local typeId = spawn.type or spawn.id
+        if typeId and spawn.x and spawn.y then
+            local entityId = prototypes:spawn(typeId, {Position = {x = spawn.x, y = spawn.y}})
+            if not entityId then error("Unable to spawn story actor: " .. tostring(typeId)) end
+            spawned[#spawned + 1] = entityId
+        end
+    end
+    return spawned
+end
+
+setStoryPlayerEnergy = function(world, entityId, value)
+    local stats = entityId and world:getComponent(entityId, "Stats")
+    if not stats then return false end
+    stats.max = stats.max or {}
+    stats.current = stats.current or {}
+    stats.max.energy = value
+    stats.current.energy = value
+    return true
+end
+
 function initGameWorld(runId, candidate)
     local mapData, enemySpawns, itemSpawns = candidate.mapData,
         candidate.enemySpawns, candidate.itemSpawns
     local bestX, bestY = candidate.playerX, candidate.playerY
     local bossSpawn = candidate.bossSpawn
-    game.churchEntrancePos = candidate.entrance
-    game.villageEntrancePos = candidate.villageEntrance
+    local isStoryArea = candidate.storyArea ~= nil
+    local playerId, bossEntityId
+    if isStoryArea then
+        game.currentMapType = candidate.storyArea
+        game.storyScene = candidate.scene
+        game.bossSpawn = nil
+        game.churchEntrancePos = candidate.entrance
+        game.villageEntrancePos = candidate.villageEntrance
+        game.lastEnemySpawns = copyTable(enemySpawns or {})
+        spawnStoryObjects(game.world, candidate.scene.objects)
+        spawnStoryActors(game.prototypes, enemySpawns)
+        if candidate.bossSpawn then
+            bossEntityId = game.prototypes:spawn("mad_blue_wolf", {
+                Position = {x = candidate.bossSpawn.x, y = candidate.bossSpawn.y},
+            })
+            local bossActor = bossEntityId and game.world:getComponent(bossEntityId, "Actor")
+            if not bossActor or bossActor.isBoss ~= true then
+                error("Missing or invalid mad_blue_wolf boss prototype")
+            end
+            game.bossSpawn = copyTable(candidate.bossSpawn)
+            game.bossSpawn.entity = bossEntityId
+            game.bossSpawn.entityId = bossEntityId
+        end
+        if game.story and game.story.survivor then
+            playerId = game.prototypes:spawn("player", {Position = {x = bestX, y = bestY}})
+            game.playerId = playerId
+        else
+            game.playerId = nil
+        end
+        game.initialItemSpawnCount = game:spawnGroundItems(itemSpawns)
+    else
+        game.churchEntrancePos = candidate.entrance
+        game.villageEntrancePos = candidate.villageEntrance
+        game.bossSpawn = {
+            x = bossSpawn.x,
+            y = bossSpawn.y,
+            direction = bossSpawn.direction,
+            distance = bossSpawn.distance,
+            hasClearing = bossSpawn.hasClearing,
+            usedDistanceFallback = bossSpawn.usedDistanceFallback,
+        }
+        game.lastEnemySpawns = copyTable(enemySpawns or {})
 
-    game.bossSpawn = {
-        x = bossSpawn.x,
-        y = bossSpawn.y,
-        direction = bossSpawn.direction,
-        distance = bossSpawn.distance,
-        hasClearing = bossSpawn.hasClearing,
-        usedDistanceFallback = bossSpawn.usedDistanceFallback,
-    }
-    game.lastEnemySpawns = copyTable(enemySpawns or {})
+        game.prototypes:spawn("player", {Position = {x = bestX, y = bestY}})
+        playerId = game:getPlayerId()
+        if not playerId then error("Unable to spawn player in the generated forest") end
+        game.playerId = playerId
 
-    game.prototypes:spawn("player", {Position = {x = bestX, y = bestY}})
-    local playerId = game:getPlayerId()
-    if not playerId then error("Unable to spawn player in the generated forest") end
-    game.playerId = playerId
-
-    for _, spawn in ipairs(enemySpawns or {}) do
-        game.prototypes:spawn(spawn.type, {Position = {x = spawn.x, y = spawn.y}})
+        for _, spawn in ipairs(enemySpawns or {}) do
+            game.prototypes:spawn(spawn.type, {Position = {x = spawn.x, y = spawn.y}})
+        end
+        bossEntityId = game.prototypes:spawn("mad_blue_wolf", {
+            Position = {x = bossSpawn.x, y = bossSpawn.y},
+        })
+        local bossActor = bossEntityId and game.world:getComponent(bossEntityId, "Actor")
+        if not bossActor or bossActor.isBoss ~= true then
+            error("Missing or invalid mad_blue_wolf boss prototype")
+        end
+        game.bossSpawn.entity = bossEntityId
+        game.bossSpawn.entityId = bossEntityId
+        game.initialItemSpawnCount = game:spawnGroundItems(itemSpawns)
     end
-    local bossEntityId = game.prototypes:spawn("mad_blue_wolf", {
-        Position = {x = bossSpawn.x, y = bossSpawn.y},
-    })
-    local bossActor = bossEntityId and game.world:getComponent(bossEntityId, "Actor")
-    if not bossActor or bossActor.isBoss ~= true then
-        error("Missing or invalid mad_blue_wolf boss prototype")
-    end
-    game.bossSpawn.entity = bossEntityId
-    game.bossSpawn.entityId = bossEntityId
-    game.initialItemSpawnCount = game:spawnGroundItems(itemSpawns)
 
     for entityId in pairs(game.world.components.Stats or {}) do
         game.ruleEngine:recalculateStats(entityId)
@@ -1313,8 +2169,10 @@ function initGameWorld(runId, candidate)
     game:getSystem("AISystem"):setRuleEngine(game.ruleEngine)
 
     local inventorySystem = game:getSystem("InventorySystem")
-    local initializedLoadout = inventorySystem:initializePlayerLoadout(playerId)
-    if not initializedLoadout then error("Unable to initialize the player starter loadout") end
+    if playerId then
+        local initializedLoadout = inventorySystem:initializePlayerLoadout(playerId)
+        if not initializedLoadout then error("Unable to initialize the player starter loadout") end
+    end
 
     game.progression = Progression.create(game.world, game.events, game.ruleEngine)
     game.recovery = Recovery.create(game.world, game.events)
@@ -1328,6 +2186,18 @@ function initGameWorld(runId, candidate)
         game.ruleEngine:removePassiveAbilities(data.entity)
         game.world:despawn(data.entity, "death")
     end, 5000)
+    game.events:on("EntityDied", function(data)
+        if not game.story or not data or not data.entity then return end
+        local actor = data.actor or game.world:getComponent(data.entity, "Actor")
+        if actor and actor.isBoss then
+            game.story.wolfDefeated = true
+            game.bossDefeated = true
+            game.storyVictoryUntil = (game.storyClock or 0) + 2.5
+            if game.bossSpawn then
+                game.bossSpawn.entity, game.bossSpawn.entityId = nil, nil
+            end
+        end
+    end, 9000)
     game.events:on("AbilityUsed", function(data)
         if data and data.abilityId then print("Used ability: " .. data.abilityId) end
     end)
@@ -1338,7 +2208,62 @@ function initGameWorld(runId, candidate)
         if data and data.buffId then print("Buff added: " .. data.buffId) end
     end)
 
-    if game.bossSpawn.direction then
+    if game.story then
+        game._storyAbilityStarts = {}
+        game.events:on("PlayerTurnEnd", function()
+            if not game.story or not game.story.advanceTurn then return end
+            local wasPresent = game.story.omiPresent
+            game.story:advanceTurn()
+            if wasPresent ~= game.story.omiPresent and game.refreshStoryScene then
+                game:refreshStoryScene()
+            end
+        end, 10000)
+        game.events:on("AbilityUse", function(data)
+            local actor = data and game.world:getComponent(data.entity, "Actor")
+            if actor and actor.isBoss and data.abilityId
+                and data.abilityId:match("^wolf_") then
+                local pos = game.world:getComponent(data.entity, "Position")
+                if pos then
+                    game._storyAbilityStarts[data.entity] = {
+                        x = pos.x, y = pos.y, abilityId = data.abilityId,
+                    }
+                end
+            end
+        end, -100)
+        game.events:on("AbilityUsed", function(data)
+            local abilityId = data and data.abilityId
+            local entityId = data and data.entity
+            local actor = entityId and game.world:getComponent(entityId, "Actor")
+            if not actor or not actor.isBoss or not abilityId or not abilityId:match("^wolf_") then
+                return
+            end
+            local start = game._storyAbilityStarts[entityId]
+            game._storyAbilityStarts[entityId] = nil
+            local pos = game.world:getComponent(entityId, "Position")
+            local action = abilityId == "wolf_howl" and "howl"
+                or abilityId == "wolf_pounce" and "pounce" or "claw"
+            local duration = action == "howl" and 0.90 or 0.82
+            game.storyAction = {
+                entity = entityId,
+                action = action,
+                elapsed = 0,
+                duration = duration,
+                startX = start and start.x or (pos and pos.x),
+                startY = start and start.y or (pos and pos.y),
+                targetX = data.targetX,
+                targetY = data.targetY,
+                landingX = pos and pos.x,
+                landingY = pos and pos.y,
+                impactAt = action == "pounce" and 0.70 or action == "claw" and 0.55 or nil,
+            }
+            game:playStoryCue(action)
+        end, 100)
+        game.events:on("AbilityUseFailed", function(data)
+            if data and data.entity then game._storyAbilityStarts[data.entity] = nil end
+        end, 100)
+    end
+
+    if game.bossSpawn and game.bossSpawn.direction then
         game.events:emit("BossHint", {
             entity = game.bossSpawn.entity,
             direction = game.bossSpawn.direction,

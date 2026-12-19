@@ -69,6 +69,11 @@ function TweenSystem:startTween(entityId, startX, startY)
     if not pt then
         pt = require("src.components.position_tween")()
         self.world:addComponent(entityId, "PositionTween", pt)
+    elseif pt.active then
+        -- A new move can arrive before the previous animation finishes.
+        -- Retarget from the current rendered position to avoid snapping back
+        -- to the previous logical tile.
+        startX, startY = pt.visualX, pt.visualY
     end
 
     pt.active  = true

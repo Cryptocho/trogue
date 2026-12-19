@@ -29,7 +29,7 @@ Layout.BAND_BOTTOM = rect(0, 1320, 2560, 120)
 
 -- ---------------------------------------------------------------- persistent HUD
 -- No persistent rect may intersect Layout.FOG.
-Layout.CONSOLE = rect(572, 1324, 1416, 108)
+Layout.CONSOLE = rect(508, 1320, 1544, 112)
 Layout.BADGE = rect(592, 1338, 156, 80)
 Layout.VITALS = rect(770, 1342, 288, 72)
 Layout.HP_BAR = rect(770, 1342, 288, 32)
@@ -52,7 +52,7 @@ Layout.STATUS_MAX = 3
 
 -- ---------------------------------------------------------------- modals
 -- The right dock may overlap the fog field, never Layout.NINE.
-Layout.DOCK = rect(1712, 24, 832, 1296)
+Layout.DOCK = rect(1666, 8, 884, 1312)
 Layout.DOCK_TITLE_H = 64
 Layout.DOCK_PAD = 24
 Layout.END_CARD = rect(856, 460, 848, 520)

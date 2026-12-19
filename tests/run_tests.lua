@@ -20,6 +20,11 @@ local modules = {
     "tests.test_layout_2k",
     "tests.test_escape_exit",
     "tests.test_icon_registry",
+    "tests.test_story_audio",
+    "tests.test_story_areas",
+    "tests.test_prologue",
+    "tests.test_story_controls",
+    "tests.test_story_runtime_callbacks",
     "tests.test_thorsby",
 }
 

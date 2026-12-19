@@ -118,6 +118,30 @@ return {
         Buffs = {activeBuffs = {}},
     },
 
+    soul = {
+        Renderable = {tileIndex = 3},
+        Actor = {prototypeId = "soul", displayName = "游魂", xpReward = 8},
+        AIState = {state = "idle", alertedTurn = 0, targetX = nil, targetY = nil},
+        Weapon = {weaponId = "fangs"},
+        Stats = {
+            base = {strength = 5, agility = 4, sensing = 3, spirit = 2, magic = 1, tenacity = 0},
+            current = {hp = 22, energy = 20},
+            max = {hp = 22, energy = 20},
+            computed = {
+                physicalDamageBonus = 0, blockChance = 0, blockPower = 0, dodge = 0,
+                hitRate = 0, handsPower = 0, critChance = 0.02, critMultiplier = 1.2,
+                fieldOfView = 5, sanPower = 0, naturalResistance = 0, cooling = 0,
+                magicPower = 0, magicDownFloat = 0, magicCooling = 0, magicUpFloat = 0,
+                counterChance = 0, magicResistance = 0, darkResistance = 0,
+                heroicChance = 0, damageAbsorb = 0, armorPenetration = 0,
+                defense = 0, damageReduction = 0,
+            },
+            modifiers = {},
+        },
+        Ability = {abilities = {punch = true}, cooldowns = {}},
+        Buffs = {activeBuffs = {}},
+    },
+
     rat = {
         Renderable = sprite(4, "rat", 24, 3, 22, 19),
         Actor = {prototypeId = "rat", displayName = "Rat", xpReward = 10},

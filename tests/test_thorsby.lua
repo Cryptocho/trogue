@@ -14,7 +14,7 @@ local function check(condition, message)
 end
 
 -- Real main.lua / MapRenderer / FogOfWar callbacks without graphics.
-local function makeForest(rows)
+local function makeForest(rows, storyMode)
     local env = {}
     for key, value in pairs(_G) do env[key] = value end
     env.love = {keyboard = {isDown = function() return false end}}
@@ -33,6 +33,13 @@ local function makeForest(rows)
     game.world, game.events = world, world.eventBus
     game.churchEntrancePos = assert(map.entrancePos)
     game.villageEntrancePos = assert(map.villageEntrancePos)
+    if storyMode then
+        -- Story mode always carries a story object; the frozen forest lives in
+        -- storyAreaStates.forest and is restored through the story helpers.
+        game.story = {area = "forest", phase = "camp", panel = nil}
+        game.storyAreaStates = {}
+        game.storyScene = {objects = {}}
+    end
     game.playerId = world:spawn({
         Player = {level = 3}, Position = {x = map.villageEntrancePos.x, y = map.villageEntrancePos.y},
         Stats = {current = {hp = 42}}, Buffs = {activeBuffs = {}}, PositionTween = {active = true},
@@ -234,7 +241,7 @@ return function(register)
         local forestMap = table.concat(map.savedMapData)
 
         callbacks.update(0)
-        equal(game.currentMapType, "village", "trailhead did not enter Thorsby")
+        equal(game.currentMapType, "thorsby", "trailhead did not enter Thorsby")
         check(map.isVillageMap, "village renderer was not loaded")
         equal(#world:query({"Npc"}), 10, "all villagers should be spawned")
         equal(#world:query({"Actor"}), 0, "forest actors leaked into Thorsby")
@@ -276,4 +283,63 @@ return function(register)
         callbacks.update(0)
         equal(game.currentMapType, "forest", "return must not immediately re-enter Thorsby")
     end)
+
+    register("story-mode Thorsby round trip stashes the forest in storyAreaStates", function()
+        local rows = {
+            ".........",
+            ".........",
+            "....^....",
+            "....E....",
+            "....,....",
+            "...,V,...",
+            ".........",
+            ".........",
+            ".........",
+        }
+        local game, callbacks, map, fog = makeForest(rows, true)
+        local world, player = game.world, game.playerId
+        local rat = world:spawn({
+            Position = {x = 5, y = 4}, Actor = {prototypeId = "rat"},
+            Stats = {current = {hp = 12}},
+        })
+        local item = world:spawn({
+            Position = {x = 6, y = 5}, InventoryItem = {itemId = "consumable_bandage", quantity = 1},
+        })
+        local boss = world:spawn({
+            Position = {x = 7, y = 6}, Actor = {isBoss = true, prototypeId = "mad_blue_wolf"},
+            Stats = {current = {hp = 90}},
+        })
+        game.bossSpawn = {entity = boss, entityId = boss}
+        fog.explored[9][1] = true
+        local forestMap = table.concat(map.savedMapData)
+
+        callbacks.update(0)
+        equal(game.currentMapType, "thorsby", "story forest trailhead did not enter Thorsby")
+        check(game.storyAreaStates.forest, "forest was not stashed in storyAreaStates")
+        check(game.storyAreaStates.forest.entities and #game.storyAreaStates.forest.entities >= 3,
+            "story forest entities were not snapshotted")
+        equal(#world:query({"Actor"}), 0, "story forest actors leaked into Thorsby")
+        equal(#world:query({"Npc"}), 10, "story-mode villagers were not spawned")
+
+        -- Story map travel is disabled inside Thorsby, but closing a journal
+        -- refresh must not try to rebuild a story area from the village map.
+        game:refreshStoryScene(true)
+        equal(game.currentMapType, "thorsby", "story scene refresh changed the map type")
+
+        world:setComponent(player, "Position", {x = map.exitPos.x, y = map.exitPos.y})
+        callbacks.update(0)
+        equal(game.currentMapType, "forest", "story-mode village exit did not restore the forest")
+        equal(#world:query({"Npc"}), 0, "story-mode villagers leaked into the forest")
+        equal(#world:query({"Actor"}), 2, "story forest actors were not restored")
+        equal(#world:query({"InventoryItem"}), 1, "story forest ground items were not restored")
+        equal(table.concat(map.savedMapData), forestMap, "story forest map changed on the round trip")
+        check(game.bossSpawn.entity and world:getComponent(game.bossSpawn.entity, "Actor"),
+            "story boss reference was not restored")
+        equal(fog.viewRange, 2, "story forest fog view range was not restored")
+        equal(fog.explored[9][1], true, "story forest explored memory was lost")
+        check(rat and item, "fixture entities were dropped")
+        callbacks.update(0)
+        equal(game.currentMapType, "forest", "story return must not immediately re-enter Thorsby")
+    end)
 end
+

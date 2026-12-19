@@ -175,17 +175,15 @@ TurnEnd (priority=100)
 
 ## 场景与地图
 
-当前有 3 种地图类型 (`game.currentMapType`)：
+当前有两种地图体系 (`game.currentMapType`)：
 
-| 类型 | 来源 | 说明 |
-|------|------|------|
-| `forest` | `MapGenerator.generateMap("forest", 60, 60)` | 程序化森林，含教堂入口 `E` 与索尔比路牌 `V`（`placeVillageEntrance(mapData, enemySpawns, churchEntrance, playerSpawn)` 沿步行 BFS 放在出生点约 6 格处，且离教堂 ≥4 格） |
-| `church` | `MapGenerator.generateMap("church", ...)` | 固定 ASCII 地图 + Wang 木地板 + 物件，`E` 在底部 |
-| `village` | `MapGenerator.generateMap("thorsby", 54, 42)` | `src/data/thorsby.lua` 的索尔比村庄，`E` 在南侧小径尽头 |
+- **M5 故事场景** (`village` / `convoy` / `church` / `forest`)：由 `src/story/` 与 `src/ui/story_art.lua` 驱动，场景状态存 `game.storyAreaStates[area]`，经 `arriveStoryArea()` 切换；`village`/`convoy` 由 `StoryScenes.build` 生成地图，`church`/`forest` 仍走 `MapGenerator` / `ForestPassage`。
+- **Thorsby 自由探索像素村** (`thorsby`)：`MapGenerator.generateMap("thorsby", 54, 42)` 返回 `src/data/thorsby.lua` 的固定 54×42 地图，`E` 在南侧小径尽头；从森林的 `V` 路牌（`placeVillageEntrance` 沿步行 BFS 放在出生点约 6 格处、离教堂 ≥4 格）踏入进入。
 
-- 场景切换：踏入森林 `E`/`V` → `loadChurchMap()` / `loadVillageMap()`；`_captureForestState()` 冻结森林实体与迷雾（非玩家实体全部 despawn 后存入 `forestState`），离开时 `returnFromChurch()` / `returnFromVillage()` 恢复森林地图、树变体、实体、Buff 来源与已探索格；Boss 引用由 `game.bossSpawn.entity/entityId` 重新绑定。入口无安全落点时置 `_blockedChurchEntry` / `_blockedVillageEntry`，离开触发格后重试。
-- `MapRenderer:loadMap(mapData, mapType)`：`"thorsby"` 时 `isVillageMap=true`。村庄有两层：`Thorsby.rows`（物件锚点/树/出口）与 `Thorsby.ground`（地面 `.` 草 / `,` 泥）。Wang 拐角取「该角左上格」的地形（与教堂地板同规则，泥为 upper）。物件按底部中心锚定，`Thorsby.objects[ch].solid` 给出阻挡偏移，写入 `villageSolid`；`villageScenery` 由 `getTreePositions()` 返回与角色一起 y-sort，`drawSingleTree` 走村庄色调并支持前景半透明。
-- 村庄为安全据点：`loadVillageMap` 把 `FogOfWar.viewRange` 临时调为地图尺寸（全图可见），`returnFromVillage` 还原 `savedFogViewRange`；`love.draw` 在 `village` 地图把相机夹在 32×18 画面内，避免露出地图外空虚。森林/教堂保持原 15×15 战争迷雾。
+- 森林 `V` 切换：`loadVillageMap()` 在故事模式下用 `_captureStoryArea()` 把冻结的森林存进 `storyAreaStates.forest`（无 `game.story` 的测试环境回退到 `_captureForestState()` 并存 `forestState`）；`returnFromVillage()` 恢复地图、树变体、实体、Buff 来源、Boss 引用与已探索格（故事模式经 `_restoreStoryAreaEntities()`）。入口无安全落点时置 `_blockedVillageEntry`，离开触发格后重试。教堂 `E` 仍走 `loadChurchMap()` / `returnFromChurch()`。
+- `MapRenderer:loadMap(mapData, mapType)`：`"thorsby"` 时 `isVillageMap=true`。村庄有两层：`Thorsby.rows`（物件锚点/树/出口）与 `Thorsby.ground`（地面 `.` 草 / `,` 泥）。Wang 拐角取「该角左上格」的地形（与教堂地板同规则，泥为 upper）。物件按底部中心锚定，`Thorsby.objects[ch].solid` 给出阻挡偏移，写入 `villageSolid`；`villageScenery` 由 `getTreePositions()` 返回与角色一起 y-sort，`drawSingleTree` 走村庄色调并支持前景半透明（教堂固定件走 `Church.drawFixture`）。
+- 村庄为安全据点：`loadVillageMap` 把 `FogOfWar.viewRange` 临时调为地图尺寸（全图可见），`returnFromVillage` 还原 `savedFogViewRange`；`love.draw` 在 `thorsby` 地图把相机夹在 32×18 画面内，避免露出地图外空虚。森林/教堂保持原 15×15 战争迷雾。
+- 故事模式下 Thorsby 内按 M 不打开故事地图（`openStoryMap` 直接返回 false，StoryView HUD 隐藏地图快捷键并显示「索尔比」标题）；`refreshStoryScene` 在 `thorsby` 时直接跳过，避免尝试把村庄当地图故事场景重建。
 - 篝火：`Thorsby.fires` 位置在 `MapRenderer:drawVillage` 地面层叠加 `fire_glow.png`（additive、闪烁），篝火物件用 `campfire_sheet.png` 9 帧 `villageFireQuads` 按 9fps 播放；`villageFireFrame` 在每帧 `drawVillage` 内更新。
 - 村民：`game:spawnVillageNpcs()` 按 `Thorsby.npcs` 生成 `Position + Solid + Renderable + Npc` 实体（**不是** `Actor`，不参与回合/AI/攻击/瞄准，`MovementSystem` 通过 Solid 阻挡）；`returnFromVillage` 离开前 despawn 村庄全部非玩家实体。`RenderSystem:getEntityPositions` 已纳入 `Npc`。
 

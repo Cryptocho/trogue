@@ -74,10 +74,10 @@ end
 
 -- Fog follows the logical tile. The side panels leave one tile of camera
 -- travel, but the boss and console leave no room for vertical lag.
+-- Keep the player tile under the centre of the viewport throughout movement.
 function Viewport.cameraPosition(position, tween)
-    local x, y = position.x, position.y
-    if not (tween and tween.active) then return x, y end
-    return math.max(x - 1, math.min(x + 1, tween.visualX)), y
+    if tween and tween.active then return tween.visualX, tween.visualY end
+    return position.x, position.y
 end
 
 return Viewport

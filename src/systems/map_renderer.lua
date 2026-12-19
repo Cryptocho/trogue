@@ -6,6 +6,7 @@ local Coordinates = require("src.core.coordinates")
 local Viewport = require("src.ui.viewport")
 local Autotile = require("src.utils.autotile")
 local Thorsby = require("src.data.thorsby")
+local Church = require("src.ui.story_church")
 
 local TILE_FLOOR = 0
 local TILE_WALL = 1
@@ -541,7 +542,7 @@ end
 
 function MapRenderer:isSolid(x, y)
     if not Coordinates.isInBounds(x, y, self.width, self.height) then
-        return false
+        return true
     end
     local t = self.tiles[y][x]
     if self.isVillageMap then
@@ -696,6 +697,24 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
     end
 
     if self.isChurchMap then
+        if Church.matches(self) then
+            -- Hand-painted nave: retain the exact same explored cells and
+            -- exit marker. Its solid fixtures share the actor depth pass.
+            for y = startY, endY do
+                for x = startX, endX do
+                    local fog = fogOfWar and fogOfWar:getFogAlpha(x, y) or 0
+                    if fog < 1 and self.tiles[y][x] ~= TILE_EMPTY then
+                        local sx, sy = drawPosition(x, y, offsetX, offsetY)
+                        Church.drawTile(x, y, sx, sy, fog)
+                        if self:isExitTile(x, y) then
+                            drawPassage(self, sx, sy, fog)
+                            love.graphics.setColor(1, 1, 1, 1)
+                        end
+                    end
+                end
+            end
+            return
+        end
         -- Keep the floor, sorted objects and fog in separate passes.
         -- Pass 1: floors, walls, empty (all ground layer)
         for y = startY, endY do
@@ -841,6 +860,9 @@ end
 
 function MapRenderer:getTreePositions(cameraX, cameraY, offsetX, offsetY)
     local startX, endX, startY, endY = viewBounds(self, cameraX, cameraY)
+    if Church.matches(self) then
+        return Church.foreground(self, startX, endX, startY, endY, offsetX, offsetY)
+    end
 
     local objects = {}
     if self.isVillageMap then
@@ -903,6 +925,7 @@ function MapRenderer:getTreePositions(cameraX, cameraY, offsetX, offsetY)
 end
 
 function MapRenderer:drawSingleTree(tree, alpha)
+    if tree.churchFixture then return Church.drawFixture(tree, alpha) end
     if tree.tileType == "village" then
         local object = tree.object
         if not object or not object.image then return end

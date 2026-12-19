@@ -15,7 +15,40 @@ local function freshGame()
     local env = {}
     for key, value in pairs(_G) do env[key] = value end
     env.love = {}
+    local baseRequire = require
+    env.require = function(name)
+        if name == "src.systems.map_renderer" or name == "src.systems.render" then
+            local module = assert(loadfile(name:gsub("%.", "/") .. ".lua", "t", env))()
+            module.init = nil
+            return module
+        end
+        return baseRequire(name)
+    end
     return assert(loadfile("src/main.lua", "t", env))()
+end
+
+local function chooseStoryId(game, id)
+    local panel = assert(game.story and game.story.panel, "expected a story panel")
+    for index, choice in ipairs(panel.choices or {}) do
+        if choice.id == id then return game:chooseStory(index) end
+    end
+    error("missing story choice " .. tostring(id), 2)
+end
+
+local function startVillageRun(game)
+    assert(game:initializeFreshRun())
+    chooseStoryId(game, "continue")
+    chooseStoryId(game, "sword")
+    chooseStoryId(game, "confirm_survivor")
+    chooseStoryId(game, "camp_leave")
+    game.story.noteRead = true -- unlock the map's known four-cell forest route
+end
+
+local function confirmForestTrip(game)
+    game:openStoryMap()
+    chooseStoryId(game, "forest")
+    assertEqual(game.story.panel.context, "travel_confirm")
+    chooseStoryId(game, "travel_confirm")
 end
 
 return function(register)
@@ -86,21 +119,31 @@ return function(register)
 
         local ok, err = pcall(function()
             local game = freshGame()
-            local world = {sentinel = true}
-            game.world, game.gameState, game.currentMapType = world, "gameover", "church"
-            game.inventoryVisible, game.selectedAbility, game.runId = true, "basic_attack", 7
             game.smokeMode = true
-            local result, reason = game:initializeFreshRun()
-            assertEqual(result, false)
+            startVillageRun(game)
+            local world = game.world
+            local playerId = game:getPlayerId()
+            local playerPosition = game.world:getComponent(playerId, "Position")
+            local renderer = game:getSystem("MapRenderer")
+            local existingMap = renderer.savedMapData
+            local existingRunId = game.runId
+            local existingTime = game.story.timeMinutes
+
+            confirmForestTrip(game)
+
             assertEqual(calls, 5, "attempt limit is bounded")
-            assertEqual(reason:find("5 attempts", 1, true) ~= nil, true)
-            assertEqual(reason:find("no safe church entrance", 1, true) ~= nil, true)
-            assertEqual(game.world, world, "no partial ECS replaces the old world")
-            assertEqual(game.gameState, "gameover")
-            assertEqual(game.currentMapType, "church")
-            assertEqual(game.inventoryVisible, true)
-            assertEqual(game.selectedAbility, "basic_attack")
-            assertEqual(game.runId, 7)
+            assertEqual(game.story.panel.warning:find("5 attempts", 1, true) ~= nil, true)
+            assertEqual(game.story.panel.warning:find("no safe church entrance", 1, true) ~= nil, true)
+            assertEqual(game.world, world, "failed deferred travel retains the live village ECS")
+            assertEqual(game.currentMapType, "village")
+            assertEqual(game.story.area, "village")
+            assertEqual(game:getPlayerId(), playerId)
+            assertEqual(game.world:getComponent(playerId, "Position"), playerPosition)
+            assertEqual(renderer.savedMapData, existingMap, "failed travel does not replace the active map")
+            assertEqual(game.story.timeMinutes, existingTime, "failed travel charges no time")
+            assertEqual(game.story.pendingTravelArea, nil, "failed travel clears pending route state")
+            assertEqual(game.story.pendingTravelCostMinutes, nil)
+            assertEqual(game.runId, existingRunId)
         end)
         generator.generateMap = originalGenerate
         if not ok then error(err, 0) end

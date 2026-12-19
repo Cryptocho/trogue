@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 合并 cryptocho 分支到 Hoslow（故事 M5 与 Thorsby 村庄共存）
+
+- 影响的文件: `src/main.lua`, `src/systems/map_renderer.lua`, `src/ui/game_hud.lua`, `src/ui/story_view.lua`, `tests/test_thorsby.lua`, `tests/run_tests.lua`, `src/runtime_smoke.lua`, `tests/run_isolated_smoke.sh`, `SPEC.md`, `AGENTS.md`, `CHANGELOG.md`
+- 将朋友的 cryptocho 分支（序章故事 M5、手绘场景与风格化 UI、218 测试）合入 Hoslow：重叠文件以 cryptocho 为主干，保留 Hoslow 的 Thorsby 像素村、PixelLab 素材、`test_thorsby` 与启动器兼容修复。
+- 把 Thorsby 自由探索村重新接入 M5 的 `main.lua`：`currentMapType` 使用独立的 `"thorsby"` 避免与故事 `"village"` 冲突；故事模式的森林 `V` 路牌通过 `_captureStoryArea` 把森林存进 `storyAreaStates.forest`，`returnFromVillage` 用 `_restoreStoryAreaEntities` 恢复；非故事测试环境回退到 `_captureForestState`/`_restoreForestEntities`。
+- Thorsby 内禁用故事地图与场景刷新（`openStoryMap` 返回 false、`refreshStoryScene` 跳过、HUD 隐藏 M 并显示「索尔比」标题）；检视面板改用新皮肤 `marginalia` 并保留村庄出口、林中索尔比小路与村民信息。
+- `tests/test_thorsby.lua` 增加故事模式往返用例（`storyAreaStates.forest` 存取、村民清理、森林实体/迷雾/Boss 恢复），全量 **222 tests, 0 failures**；隔离烟测与实机走通「序章→木料旧路→东侧林地→V 路牌→索尔比→出口返林」。
+
 ### 索尔比验收反馈：村口贴近出生点、铁匠的破败小木屋
 
 - 影响的文件: `src/core/forest_passage.lua`, `src/main.lua`, `src/data/thorsby.lua`, `src/assets/thorsby/objects/shabby_hut.png` (新建), `src/assets/thorsby/objects/anvil.png` (删除), `tests/test_thorsby.lua`, `SPEC.md`, `AGENTS.md`
@@ -26,6 +34,91 @@ All notable changes to this project will be documented in this file.
 - 影响的文件: `tests/run_isolated_smoke.sh`
 - `private_xvfb_pids` 同时识别 `-auth FILE` 参数与 Xvfb 自身 `XAUTHORITY` 环境变量两种 xvfb-run 传参方式。
 - 无窗口管理器的裸 Xvfb 下 SDL 不把桌面全屏报告为 fullscreen：在私有显示内启动 `/usr/bin/openbox` 辅助（存在时），随 Xvfb 退出。
+### 风格化界面素材与布局整合
+
+- 影响的文件: `CHANGELOG.md`, `src/assets/ui/NotoSerifCJKsc-SemiBold.otf`, `src/assets/ui/OFL-NotoSerifCJK.txt`, `src/assets/ui/atlas.png`, `src/assets/ui/belt.png`, `src/assets/ui/binding.png`, `src/assets/ui/blade.png`, `src/assets/ui/camp.png`, `src/assets/ui/carpenter_face.png`, `src/assets/ui/cell.png`, `src/assets/ui/compass.png`, `src/assets/ui/corners.png`, `src/assets/ui/dart.png`, `src/assets/ui/departure.png`, `src/assets/ui/elder_face.png`, `src/assets/ui/embers.png`, `src/assets/ui/empty_armor.png`, `src/assets/ui/empty_helmet.png`, `src/assets/ui/empty_main_hand.png`, `src/assets/ui/empty_off_hand.png`, `src/assets/ui/energy.png`, `src/assets/ui/fang.png`, `src/assets/ui/guard_face.png`, `src/assets/ui/journal.png`, `src/assets/ui/life.png`, `src/assets/ui/omi_face.png`, `src/assets/ui/pack.png`, `src/assets/ui/pine.png`, `src/assets/ui/ruins.png`, `src/assets/ui/socket.png`, `src/assets/ui/smith_face.png`, `src/assets/ui/sprig.png`, `src/assets/ui/swipe.png`, `src/assets/ui/sword_face.png`, `src/assets/ui/vermilion.png`, `src/assets/ui/wash.png`, `src/systems/inventory_ui.lua`, `src/ui/character_modal.lua`, `src/ui/game_hud.lua`, `src/ui/layout_2k.lua`, `src/ui/skin.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `tests/test_hud_art.lua`, `tests/test_icon_registry.lua`
+- 接入风格化像素界面素材与中文字体，更新 HUD、角色面板、故事界面及背包的素材映射和版式。
+- 增补界面素材注册与美术布局回归覆盖。
+
+### 摄像机移动跟随修复
+
+- 影响的文件: `src/ui/viewport.lua`, `src/systems/tween_system.lua`, `tests/test_controls.lua`, `tests/test_viewport_ui.lua`
+- 摄像机在水平、垂直与多格补间期间直接跟随角色绘制位置；被新移动打断时从当前动画位置续接，避免回跳。
+- 回归覆盖斜向、连续键盘移动、鼠标路径移动、动画中断、多格位移及鼠标/迷雾坐标对齐。
+
+### M5 幸存者精力基准与狼突收尾
+
+- 影响的文件: `src/main.lua`, `tests/test_story_runtime_callbacks.lua`
+- 幸存者初始精力在装备与被动重算前写入：大剑 50、守卫 40；等级提升仍按原规则增加 5 点上限。
+- 狼突通过真实能力事件触发限时动作与音效，演出结束时将位置补间固定在落点；新增能量重算、动作落点和死亡后按 R 返回幸存者选择回归。
+
+### M5 三圣一教堂场景美术
+
+- 影响的文件: `src/assets/story/church/*.png`, `src/ui/story_church.lua`, `src/systems/map_renderer.lua`, `src/ui/story_art.lua`, `src/ui/story_view.lua`
+- 为既有教堂地图加入手绘中殿地面、彩窗、长椅、讲坛、圣龛与灯具，并沿用探索迷雾及墙格遮挡深度。
+- 教堂场景标出已探索的奥米乌斯和林地出口，不改地图通行规则。
+
+### M5 教堂地图返林与森林方向线索
+
+- 影响的文件: `src/main.lua`, `src/story/prologue.lua`, `tests/test_story_runtime_callbacks.lua`, `tests/test_prologue.lua`
+- 教堂内地图开放已知的免费林地往返；教堂目标与札记按当前地点指引，避免残留村庄目标或重复重逢信息。
+- 首次进入新生成的林地后才通过 `BossHint` 显示狂怒蓝狼方向；复用已有一次性战斗反馈，不在村庄/车队剧透，也不在击败后重报。
+
+### M5 启动烟测与人工游玩入口
+
+- 影响的文件: `src/runtime_smoke.lua`, `src/runtime_smoke_art.lua`（删除）, `src/runtime_smoke_extended.lua`（删除）, `src/runtime_smoke_story.lua`（删除）, `tests/run_isolated_smoke.sh`, `tests/test_story_runtime_callbacks.lua`
+- 自动烟测收敛为原作序章开场、原生 2560×1440 呈现与音频启动检查，可选捕获开场及派遣完成帧；删除脚本化玩法和测试场景替身。
+- 私有 Xvfb 启动器增加正常交互 `--play` 模式，为人工 X11 操作提供隔离连接信息；受限启动烟测仍独立运行。
+- 增加规则级可选蓝狼死亡回归：验证奖励经验、教堂往返后的森林持久化，并确认击败狼不会结束故事流程。
+
+### M5 地图边界与旅行浮字清理
+
+- 影响的文件: `src/systems/map_renderer.lua`, `src/systems/combat_feedback.lua`, `src/main.lua`, `tests/test_controls.lua`, `tests/test_combat_feedback.lua`, `tests/test_story_runtime_callbacks.lua`
+- 地图外坐标视为阻挡格；回归覆盖 60×60 森林边界及已完成控制判定的玩家/角色移动。
+- 地图切换时清除短暂战斗浮字，保留战斗日志；营火休息仍只叙述安稳休息与期限风险，不承诺恢复伤势。
+
+### M5 木料回退与瞄准界面可读性
+
+- 影响的文件: `src/story/prologue.lua`, `tests/test_prologue.lua`, `src/ui/story_art.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`
+- 交付前可把木料从车旁带走再放回，货物日志原位更新；领奖后车厢关闭回退选项。大剑身份卡明确比守卫多 10 点精力。
+- 瞄准时隐藏故事姓名牌和交互热区；建筑只有实际遮住角色时淡化，札记按最新记录完整排版，奖励面板列出金币与声望。
+
+### M5 Dock 鼠标与模态键盘回调修复
+
+- 影响的文件: `src/main.lua`
+- 世界控制台优先接收 K/背包 dock 的开关点击；角色与背包模态保留各自键盘重复导航，不把 M/J/F 透传为世界交互。
+- 蓝狼动作期间对鼠标、地图和战术输入统一加锁；遮挡重叠尸体时，点击敌人仍优先攻击。
+- 教堂往返的森林落点排除入口触发格；序章和启程结局根视图的 Escape 退出，重复 Escape 与结局 Backspace 不误触。
+
+### M5 叙事运行时与安全区域往返
+
+- 影响的文件: `src/main.lua`, `src/core/run_lifecycle.lua`, `src/core/story_areas.lua`, `src/core/story_controls.lua`, `src/data/prototypes/entities.lua`, `src/ui/game_hud.lua`, `src/ui/names.lua`, `tests/run_tests.lua`, `tests/test_boss_spawn.lua`, `tests/test_controls.lua`, `tests/test_forest_generation.lua`, `tests/test_story_areas.lua`, `tests/test_story_controls.lua`, `tests/test_story_runtime_callbacks.lua`
+- 将序章接入 ECS：村庄开局与角色确认、现有大剑技能/装备、守卫 +3 物理伤害与 40 点精力开局、游魂遭遇及狼战后继续探索。
+- 命名区域按地点保存地图、迷雾、物品、敌人状态与效果来源；校验安全落脚并避免把森林教堂入口当作返回落点。
+- 接入 M/J/F、故事面板键鼠和远处 NPC 自动寻路；动作演出期间锁定键鼠战术输入，遮挡敌人时优先攻击。
+- 保留背包与角色面板键盘导航；根序章/启程结局按 Escape 退出，取消修复失败时保留当前世界。
+- 针对延迟森林旅行、地图生成失败、面板输入与跨区效果来源新增定向回归。
+
+### M5 序章故事状态与地图旅程
+
+- 影响的文件: `src/story/prologue.lua`, `tests/test_prologue.lua`, `tests/run_tests.lua`
+- 串联身份选择、奥米乌斯三日期限、木料请求、货车调查、报信/交货和教堂重逢；所有分支可返回，不依赖击杀蓝狼。
+- 游戏内时间改为分钟：世界行动每次 +1 分钟、旅程按路线计时、营火休息明确预览 8 小时及期限风险。
+- 地图出发需确认，旅途费用在到达后提交；单独记录货物、报告、字条、狼线索与工地状态。
+- 注册独立序章状态回归，覆盖路线、奖励互斥、期限及回归次数。
+
+### 序章程序化音效
+
+- 影响的文件: `src/conf.lua`, `src/story/audio.lua`, `tests/run_tests.lua`, `tests/test_story_audio.lua`, `tests/run_isolated_smoke.sh`
+- 为序章新增本地合成音效与环境声；缺少 LÖVE 音频后端时安全静默。
+- 隔离烟测将 OpenAL null 驱动限制在私有子进程，避免触碰用户桌面音频设备。
+- 注册音频单元测试，覆盖后端缺失、循环环境音与技能/场景提示音。
+
+### 索尔比场景与叙事界面美术
+
+- 影响的文件: `src/assets/story/*.png`, `src/story/scenes.lua`, `src/ui/story_art.lua`, `src/ui/story_images.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`
+- 为废墟、营地、运木车现场、角色肖像与世界地图补齐场景素材和交互对象布局。
+- StoryArt 接入地面、物件、幸存者、游魂及蓝狼动作绘制；2K 故事面板提供幸存者选择、地图、札记和交互目标。
 
 ### 修正背包首次焦点与烟测退出
 

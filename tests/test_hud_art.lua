@@ -15,15 +15,26 @@ local function assertTrue(value, message)
 end
 
 local IMAGE_SIZES = {
-    ["assets/ui/panel_9slice.png"] = {12, 12},
-    ["assets/ui/plate_soft.png"] = {64, 64},
+    ["assets/ui/belt.png"] = {772, 56},
+    ["assets/ui/binding.png"] = {442, 656},
+    ["assets/ui/wash.png"] = {320, 113},
+    ["assets/ui/swipe.png"] = {320, 47},
+    ["assets/ui/vermilion.png"] = {320, 32},
+    ["assets/ui/dart.png"] = {32, 32},
+    ["assets/ui/corners.png"] = {12, 12},
+    ["assets/ui/life.png"] = {144, 16},
+    ["assets/ui/energy.png"] = {144, 16},
+    ["assets/ui/fang.png"] = {692, 24},
+    ["assets/ui/blade.png"] = {420, 55},
+    ["assets/ui/sprig.png"] = {500, 31},
+    ["assets/ui/pine.png"] = {600, 69},
+    ["assets/ui/camp.png"] = {780, 81},
+    ["assets/ui/ruins.png"] = {1280, 592},
     ["assets/ui/cell.png"] = {36, 36},
     ["assets/ui/socket.png"] = {36, 36},
-    ["assets/ui/tex_slate.png"] = {64, 64},
     ["assets/ui/tex_void.png"] = {128, 128},
     ["assets/ui/insignia_satchel.png"] = {32, 32},
     ["assets/ui/insignia_wolf.png"] = {32, 32},
-    ["assets/ui/engraving.png"] = {408, 28},
     ["assets/ui/lock.png"] = {16, 16},
     ["assets/ui/victory.png"] = {416, 116},
     ["assets/ui/gameover.png"] = {416, 116},
@@ -162,14 +173,14 @@ return function(register)
             local instance = GameHUD.create()
             local game = {world = makeWorld(1), gameState = "playing", turnSystem = {turnCount = 19}}
             assertTrue(instance:draw(game), "the actual instance must have a draw method")
-            local turn, slate
+            local turn, belt
             for _, call in ipairs(calls.prints) do
                 if call.text == "回合 19" then turn = true end
             end
             for _, draw in ipairs(calls.draws) do
-                if draw.path == "assets/ui/tex_slate.png" then slate = true end
+                if draw.path == "assets/ui/belt.png" then belt = true end
             end
-            assertTrue(turn and slate, "read the live turn and draw the generated slate")
+            assertTrue(turn and belt, "read the live turn and draw the generated belt")
             for _, c in ipairs(calls.colors) do
                 for i = 1, 3 do assertTrue(c[i] >= 0 and c[i] <= 1, "LÖVE 11 color outside [0,1]") end
             end
@@ -459,7 +470,7 @@ return function(register)
             GameHUD.draw({world = makeWorld(1), gameState = "playing"})
             local panelFound, hotbarCells = false, 0
             for _, draw in ipairs(calls.draws) do
-                if draw.path == "assets/ui/panel_9slice.png"
+                if draw.path == "assets/ui/belt.png"
                     and draw.x == Layout.CONSOLE.x and draw.y == Layout.CONSOLE.y then
                     panelFound = true
                 end
@@ -475,6 +486,56 @@ return function(register)
             assertTrue(panelFound, "console panel must be drawn at Layout.CONSOLE")
             assertTrue(hotbarCells >= 5, "five hotbar wells must be drawn at the layout slots")
         end)
+    end)
+
+    register("sliced artwork keeps its aspect and both fixed plates fit their hit bounds", function()
+        withLove(function(_, calls)
+            local world = makeWorld(1)
+            GameHUD.draw({world = world, gameState = "playing", visibleBoss = {id = 2}})
+            local modal = CharacterModal.create()
+            modal:open()
+            modal:draw({world = world})
+            local fixed = {["assets/ui/belt.png"] = Layout.CONSOLE, ["assets/ui/binding.png"] = Layout.DOCK}
+            for _, draw in ipairs(calls.draws) do
+                assertTrue(draw.sx == draw.sy, draw.path .. " art must not stretch")
+                local box = fixed[draw.path]
+                if box then
+                    local size = IMAGE_SIZES[draw.path]
+                    assertTrue(draw.x == box.x and draw.y == box.y
+                        and size[1] * draw.sx == box.w and size[2] * draw.sy == box.h, draw.path)
+                    fixed[draw.path] = nil
+                end
+            end
+            assertTrue(not next(fixed), "both plates are exercised")
+        end)
+    end)
+
+    register("story targets own their whole hit area, separate from each other and the map pins", function()
+        local storyLayout = require("src.ui.story_layout")
+        for kind, count in pairs({intro = 1, dialogue = 2, inspect = 3, selection = 3, map = 4,
+                note = 2, ending = 2, journal = 1}) do
+            local panel = {kind = kind, choices = {}}
+            local game = {story = {panel = panel}}
+            local ids = {"village", "convoy", "forest", "church"}
+            for i = 1, count do panel.choices[i] = {destination = ids[i]} end
+            local controls = storyLayout.controls(game)
+            for key, box in pairs(controls) do
+                assertTrue(box.x >= 0 and box.y >= 0 and box.x + box.w <= Layout.W and box.y + box.h <= Layout.H)
+                for other, b in pairs(controls) do
+                    assertTrue(key == other or box.x + box.w <= b.x or b.x + b.w <= box.x
+                        or box.y + box.h <= b.y or b.y + b.h <= box.y, kind .. " control overlap")
+                end
+                local hit, index = storyLayout.hitTest(game, storyLayout.target(game, key))
+                assertTrue((index or hit) == key, kind .. " hit mismatch")
+            end
+            if kind == "map" then
+                for i, id in ipairs(ids) do
+                    local pin = storyLayout.nodes[id]
+                    local hit, index = storyLayout.hitTest(game, pin.x + pin.w / 2, pin.y + pin.h / 2)
+                    assertTrue(hit == "choice" and index == i)
+                end
+            end
+        end
     end)
 
     register("hotkey numbers are drawn above the wells, never over an icon", function()

@@ -106,14 +106,14 @@ return function(register)
         end
     end)
 
-    register("fresh forest reserves the entrance without losing or changing monster spawns", function()
+    register("deferred forest trip reserves an entrance without losing monster spawns", function()
         local mapData = makeMap(60, 60, ".")
         local spawns = {
             {x = 20, y = 20, type = "rat"}, {x = 21, y = 20, type = "goblin"},
             {x = 22, y = 20, type = "orc"},
         }
-        -- Run real initialization, supplying a collision at the first three
-        -- entrance candidates and skipping only graphics resource loading.
+        -- Start in the village, then use the confirmed world-map trip to
+        -- generate the forest, supplying entrance collisions and no graphics.
         local env = {}
         for key, value in pairs(_G) do env[key] = value end
         env.love = {}
@@ -130,6 +130,22 @@ return function(register)
         local game = assert(loadfile("src/main.lua", "t", env))()
         game.smokeMode = true
         assert(game:initializeFreshRun())
+        assertEqual(game.currentMapType, "village", "a fresh run begins in Thorsby")
+        game:chooseStory(1) -- respond to Omi's opening call
+        game:chooseStory(1) -- select the existing greatsword survivor
+        game:chooseStory(3) -- confirm and spawn the player
+        game:chooseStory(1) -- leave the camp introduction
+        game.story.noteRead = true -- unlock the independently reachable eastern route
+        game:openStoryMap()
+        local forestChoice
+        for index, option in ipairs(game.story.panel.choices) do
+            if option.id == "forest" then forestChoice = index; break end
+        end
+        assertTrue(forestChoice ~= nil, "the known eastern forest route is listed")
+        game:chooseStory(forestChoice)
+        assertEqual(game.story.panel.context, "travel_confirm")
+        game:chooseStory(1) -- confirm travel; generation is deferred until now
+        assertEqual(game.currentMapType, "forest")
         local entrance = game.churchEntrancePos
         assertEqual(mapData[entrance.y]:sub(entrance.x, entrance.x), "E")
         assertEqual(#game.lastEnemySpawns, 3)

@@ -12,7 +12,8 @@ Names.ITEM = {
 }
 Names.RARITY = {common = "普通", uncommon = "精良", rare = "稀有"}
 Names.ACTOR = {
-    rat = "巨鼠", goblin = "哥布林", orc = "兽人", mad_blue_wolf = "狂怒蓝狼", player = "佣兵",
+    rat = "巨鼠", goblin = "哥布林", orc = "兽人", soul = "游魂", guard = "守卫",
+    mad_blue_wolf = "狂怒蓝狼", player = "佣兵",
 }
 Names.BUFF = {
     bleeding = "流血", stunned = "眩晕", confused = "困惑", shield = "护盾", burning = "燃烧",
