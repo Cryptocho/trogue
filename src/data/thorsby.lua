@@ -10,7 +10,7 @@
 --   'k' tall charred tree   'l' burnt tree stump
 --   'w' timber pile         's' camp supplies
 --   'p' signpost            'n' broken fence
---   'o' village well        'i' anvil
+--   'o' village well        'h' dilapidated wooden hut
 -- Ground rows keep the terrain under every anchor:
 --   '.' grass, ',' trampled mud, 'x' void.
 local Thorsby = {}
@@ -42,8 +42,8 @@ Thorsby.rows = {
     "^^............,,,,,,,,,,,,,,,,,,,,.,,,,,,,.......^..^^",
     "^^^......^^...,,,,,,,,,,,,,,,,,,,,,,,,,,,,.....k....^^",
     "^^^...............,s,,,,,,f,,,,,,,,,..............^^^^",
-    "^^.^..............,,,,,,,,,,,,,i,,,................^^^",
-    "^^................,,,,,,,,,,,,,,,,o..........^.....^^^",
+    "^^.^..............,,,,,,,,,,,,,,,,,................^^^",
+    "^^................,,,,,,,,,,,,h,,,o..........^.....^^^",
     "^^^....k...........,,,,,,,,,,,,,,,..........^.......^^",
     "^^^^^...........c.,,,,,,,,,,,,,,,,,...b.............^^",
     "^^...^...........,,,,,,,,,,,,,,,,,,,,..............^^^",
@@ -125,7 +125,7 @@ Thorsby.objects = {
     ["p"] = { sprite = "signpost", solid = { {0,0} } },
     ["n"] = { sprite = "fence_broken", solid = { {-1,0}, {0,0}, {1,0} } },
     ["o"] = { sprite = "well", solid = { {-1,-1}, {-1,0}, {0,-1}, {0,0}, {1,-1}, {1,0} } },
-    ["i"] = { sprite = "anvil", solid = { {0,0} } },
+    ["h"] = { sprite = "shabby_hut", solid = { {-2,-2}, {-1,-2}, {0,-2}, {1,-2}, {2,-2}, {-2,-1}, {-1,-1}, {0,-1}, {1,-1}, {2,-1}, {-2,0}, {-1,0}, {0,0}, {1,0}, {2,0} } },
 }
 
 -- Small ground scatter cropped from Decorations.png (grass tufts and stones),
@@ -151,7 +151,7 @@ Thorsby.npcs = {
     { id = "aumius", name = "奥米乌斯", title = "海难后召集幸存者的人", sprite = "aumius", x = 26, y = 17, inkW = 20, inkH = 31 },
     { id = "chief", name = "村长", title = "守着村庄名分的长者", sprite = "chief", x = 28, y = 17, inkW = 19, inkH = 28 },
     { id = "carpenter", name = "木匠", title = "等着木料的木匠", sprite = "carpenter", x = 24, y = 24, inkW = 19, inkH = 27 },
-    { id = "blacksmith", name = "铁匠", title = "守着炉火的铁匠", sprite = "blacksmith", x = 30, y = 24, inkW = 23, inkH = 28 },
+    { id = "blacksmith", name = "铁匠", title = "守着炉火的铁匠", sprite = "blacksmith", x = 30, y = 26, inkW = 23, inkH = 28 },
     { id = "refugee_a1", name = "难民", title = "无家可归的村民", sprite = "refugee_a", x = 19, y = 17, inkW = 24, inkH = 24 },
     { id = "refugee_c1", name = "难民", title = "无家可归的村民", sprite = "refugee_c", x = 36, y = 17, inkW = 19, inkH = 25 },
     { id = "refugee_b1", name = "难民", title = "无家可归的村民", sprite = "refugee_b", x = 19, y = 29, inkW = 13, inkH = 27 },

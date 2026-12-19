@@ -92,6 +92,13 @@ return function(register)
         check(map:isSolid(27, 15), "big tent anchor is walkable")
         check(map:isSolid(25, 14), "big tent footprint is walkable")
         check(not map:isSolid(27, 16), "ground in front of the big tent was blocked")
+        -- The shabby wooden hut by the blacksmith blocks its 5x3 footprint and
+        -- leaves the ground in front of the door walkable.
+        check(map:isSolid(31, 25), "hut anchor is walkable")
+        check(map:isSolid(29, 23) and map:isSolid(33, 25), "hut footprint corners are walkable")
+        check(map:isSolid(31, 23), "hut footprint top row is walkable")
+        check(not map:isSolid(31, 26), "ground in front of the hut was blocked")
+        check(not map:isSolid(30, 26), "blacksmith spot in front of the hut was blocked")
         check(anchors >= 30, "expected the authored village props, found " .. anchors)
 
         -- Spawn tile above the exit and the camp are connected by walking.
@@ -114,7 +121,9 @@ return function(register)
                 end
             end
         end
-        check(seen[fire.y] and seen[fire.y][fire.x + 2], "camp is unreachable from the exit")
+        check(seen[fire.y] and seen[fire.y][fire.x - 2], "west camp edge is unreachable from the exit")
+        check(seen[fire.y + 2] and seen[fire.y + 2][fire.x], "ground south of the fire is unreachable")
+        check(seen[26] and seen[26][30], "the blacksmith's doorstep is unreachable")
         for _, npc in ipairs(Thorsby.npcs) do
             check(not map:isSolid(npc.x, npc.y), "villager stands in a solid tile: " .. npc.id)
             local adjacent = false
@@ -126,20 +135,72 @@ return function(register)
         end
     end)
 
-    register("forest trailhead is placed apart from the church entrance", function()
+    register("forest trailhead is placed about six walking tiles from the spawn", function()
         local rows = {}
         for y = 1, 30 do rows[y] = string.rep(".", 30) end
-        local church = ForestPassage.placeEntrance(rows, {})
+        local church = ForestPassage.placeEntrance(rows, {{x = 4, y = 4}})
         check(church, "church entrance was not placed")
-        local village = ForestPassage.placeVillageEntrance(rows, {{x = 1, y = 1}}, church)
+        local spawn = {x = 20, y = 18}
+        local village = ForestPassage.placeVillageEntrance(rows, {{x = 17, y = 18}}, church, spawn)
         check(village, "village entrance was not placed")
         equal(rows[village.y]:sub(village.x, village.x), "V")
-        local distance = Coordinates.manhattanDistance(village.x, village.y, church.x, church.y)
-        check(distance >= 10, "village trailhead too close to the church: " .. distance)
+        local walk = math.abs(village.x - spawn.x) + math.abs(village.y - spawn.y)
+        equal(walk, 6, "trailhead should sit six walking tiles from the spawn")
+        check(Coordinates.manhattanDistance(village.x, village.y, church.x, church.y) >= 4,
+            "village trailhead too close to the church")
+
+        -- A wall splits the map: a floor tile at Manhattan 6 on the far side is
+        -- unreachable, so the trailhead must stay on the spawn's side and be
+        -- measured by walking distance.
+        local split = {}
+        for y = 1, 13 do
+            if y <= 6 or y >= 8 then
+                split[y] = string.rep(".", 6) .. "^" .. string.rep(".", 6)
+            else
+                split[y] = string.rep(".", 13)
+            end
+        end
+        local church2 = ForestPassage.placeEntrance(split, {})
+        local spawn2 = {x = 3, y = 4}
+        local village2 = ForestPassage.placeVillageEntrance(split, {}, church2, spawn2)
+        check(village2, "trailhead was not placed near a split map's spawn")
+        check(village2.x <= 6, "trailhead crossed the wall to a disconnected tile")
+        local walk2 = math.abs(village2.x - spawn2.x) + math.abs(village2.y - spawn2.y)
+        check(walk2 >= 5 and walk2 <= 7, "trailhead walking distance drifted: " .. walk2)
 
         local crowded = {"^^^", "^E^", "^^^"}
-        equal(ForestPassage.placeVillageEntrance(crowded, {}, {x = 2, y = 2}), nil,
+        equal(ForestPassage.placeVillageEntrance(crowded, {}, {x = 2, y = 2}, {x = 2, y = 2}), nil,
             "crowded map must not produce an unreachable village entrance")
+
+        local MapGenerator = require("src.utils.map_generator")
+        local realMap, realEnemies = MapGenerator.generateMap("forest", 60, 60, {
+            treeMinDist = 2.24, densityThreshold = 0.5, fbmOctaves = 6,
+            fbmPersistence = 0.5, fbmScale = 4.0, poissonMaxAttempts = 5, poissonSeed = 1337,
+        })
+        local realChurch = ForestPassage.placeEntrance(realMap, realEnemies)
+        local realSpawn = {x = 30, y = 30}
+        while realMap[realSpawn.y]:sub(realSpawn.x, realSpawn.x) ~= "." do
+            -- walk outward from the centre until an open floor tile is found
+            local found = false
+            for r = 1, 12 do
+                for dy = -r, r do
+                    for dx = -r, r do
+                        local x, y = 30 + dx, 30 + dy
+                        if realMap[y] and realMap[y]:sub(x, x) == "." then
+                            realSpawn = {x = x, y = y}
+                            found = true
+                            break
+                        end
+                    end
+                    if found then break end
+                end
+                if found then break end
+            end
+        end
+        local realVillage = ForestPassage.placeVillageEntrance(realMap, realEnemies, realChurch, realSpawn)
+        check(realVillage, "trailhead was not placed on a real generated forest")
+        local realWalk = math.abs(realVillage.x - realSpawn.x) + math.abs(realVillage.y - realSpawn.y)
+        check(realWalk >= 4 and realWalk <= 9, "generated forest trailhead is not near the spawn: " .. realWalk)
     end)
 
     register("village entry spawns solid peaceful villagers and leaving restores the forest", function()

@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 索尔比验收反馈：村口贴近出生点、铁匠的破败小木屋
+
+- 影响的文件: `src/core/forest_passage.lua`, `src/main.lua`, `src/data/thorsby.lua`, `src/assets/thorsby/objects/shabby_hut.png` (新建), `src/assets/thorsby/objects/anvil.png` (删除), `tests/test_thorsby.lua`, `SPEC.md`, `AGENTS.md`
+- 索尔比村口路牌 `V` 改为按步行 BFS 距玩家出生点约 6 格放置（优先空地、避开敌人与教堂入口，保持与教堂 ≥4 格），首屏即可看到灯标；`generateForestCandidate` 先算出生点再放路牌。新增测试覆盖开阔地精确 6 格、隔墙不可达与真实生成森林。
+- 用 PixelLab 16 候选中选出并替换铁匠旁的大铁砧：新的 64×74 `shabby_hut.png`（歪斜补丁木瓦屋顶、砖烟囱与一缕烟、柴火棚、石阶木门），在村中占据 5×3 阻挡脚印；铁匠改站到木屋门前。移除 `anvil.png` 与地图中的 `i` 锚点。
+
 ### 索尔比村庄场景（Thorsby）
 
 - 影响的文件: `src/data/thorsby.lua` (新建), `src/components/npc.lua` (新建), `src/assets/thorsby/tileset/tileset.png`, `src/assets/thorsby/tileset/tileset.lua`, `src/assets/thorsby/objects/*.png`, `src/assets/thorsby/objects/campfire_sheet.png`, `src/assets/thorsby/npcs/*.png`, `src/assets/thorsby/fx/fire_glow.png`, `src/systems/map_renderer.lua`, `src/systems/render.lua`, `src/systems/input.lua`, `src/core/forest_passage.lua`, `src/core/boss_placement.lua`, `src/utils/map_generator.lua`, `src/main.lua`, `src/ui/game_hud.lua`, `src/runtime_smoke.lua`, `tests/test_thorsby.lua` (新建), `tests/run_tests.lua`, `tests/run_isolated_smoke.sh`

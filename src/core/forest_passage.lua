@@ -35,9 +35,41 @@ function ForestPassage.placeEntrance(mapData, enemySpawns)
     return placeIn(20, 40) or placeIn(1, math.huge)
 end
 
--- Place the Thorsby trailhead on open forest floor, spread apart from the
--- church entrance so both passages read as separate destinations.
-function ForestPassage.placeVillageEntrance(mapData, enemySpawns, churchEntrance)
+-- Walkable tiles for pathing between the forest spawn and a passage tile.
+local PATHABLE = { ["."] = true, [","] = true, ["E"] = true }
+
+local function walkingDistances(mapData, start, isBlocked)
+    if type(start) ~= "table" then return nil end
+    local startRow = mapData[start.y]
+    local startTile = startRow and startRow:sub(start.x, start.x)
+    if not startTile or (startTile ~= "." and startTile ~= ",") then return nil end
+    local distances = {[start.y] = {[start.x] = 0}}
+    local queue = {{x = start.x, y = start.y}}
+    local head = 1
+    while head <= #queue do
+        local current = queue[head]
+        head = head + 1
+        local nextDistance = distances[current.y][current.x] + 1
+        for _, direction in ipairs(DIRECTIONS) do
+            local nx, ny = current.x + direction[1], current.y + direction[2]
+            local row = mapData[ny]
+            local tile = row and nx >= 1 and row:sub(nx, nx)
+            if PATHABLE[tile] and not (isBlocked and isBlocked(nx, ny))
+                and not (distances[ny] and distances[ny][nx]) then
+                distances[ny] = distances[ny] or {}
+                distances[ny][nx] = nextDistance
+                queue[#queue + 1] = {x = nx, y = ny}
+            end
+        end
+    end
+    return distances
+end
+
+-- Place the Thorsby trailhead about six walking tiles from the player's spawn
+-- point, on open floor away from enemy spawns and the church entrance.
+ForestPassage.VILLAGE_ENTRANCE_WALK = 6
+
+function ForestPassage.placeVillageEntrance(mapData, enemySpawns, churchEntrance, playerSpawn)
     if type(mapData) ~= "table" or type(churchEntrance) ~= "table" then return nil end
     local occupied = {}
     for _, spawn in ipairs(enemySpawns or {}) do
@@ -48,17 +80,34 @@ function ForestPassage.placeVillageEntrance(mapData, enemySpawns, churchEntrance
         return occupied[x .. "," .. y] == true
     end
 
-    local function find(minimumDistance)
+    local distances = walkingDistances(mapData, playerSpawn, isOccupied)
+    if not distances then return nil end
+    local target = ForestPassage.VILLAGE_ENTRANCE_WALK
+    local function countOpenNeighbors(x, y)
+        local open = 0
+        for _, direction in ipairs(DIRECTIONS) do
+            if freeFloor(mapData, x + direction[1], y + direction[2], isOccupied) then
+                open = open + 1
+            end
+        end
+        return open
+    end
+
+    local function pick(minimumWalk, maximumWalk)
         local best, bestScore = nil, math.huge
         for y = 1, #mapData do
             local row = mapData[y]
-            for x = 1, #row do
-                if row:sub(x, x) == "." and not isOccupied(x, y)
-                    and adjacentFloor(mapData, x, y, isOccupied) then
-                    local distance = Coordinates.manhattanDistance(
-                        x, y, churchEntrance.x, churchEntrance.y)
-                    if distance >= minimumDistance then
-                        local score = math.abs(distance - 16)
+            local distRow = distances[y]
+            if distRow then
+                for x = 1, #row do
+                    local walk = distRow[x]
+                    if walk and walk >= minimumWalk and walk <= maximumWalk
+                        and row:sub(x, x) == "." and not isOccupied(x, y)
+                        and Coordinates.manhattanDistance(x, y, churchEntrance.x, churchEntrance.y) >= 4 then
+                        -- Closest to six tiles first, then prefer tiles with more
+                        -- open neighbours so the trailhead never plugs a corridor.
+                        local score = math.abs(walk - target) * 10
+                            - math.min(countOpenNeighbors(x, y), 4)
                         if score < bestScore then
                             best, bestScore = {x = x, y = y}, score
                         end
@@ -69,7 +118,9 @@ function ForestPassage.placeVillageEntrance(mapData, enemySpawns, churchEntrance
         return best
     end
 
-    local position = find(10) or find(4)
+    -- Relax the window if the forest around the spawn is too dense to offer a
+    -- clean spot at six tiles.
+    local position = pick(4, 9) or pick(2, 14) or pick(1, math.huge)
     if not position then return nil end
     local row = mapData[position.y]
     mapData[position.y] = row:sub(1, position.x - 1) .. "V" .. row:sub(position.x + 1)

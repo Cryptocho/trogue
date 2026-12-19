@@ -305,15 +305,9 @@ function game:generateForestCandidate()
         })
 
         local entrance = ForestPassage.placeEntrance(mapData, enemySpawns)
-        local villageEntrance = entrance
-            and ForestPassage.placeVillageEntrance(mapData, enemySpawns, entrance)
-        if not entrance then
-            lastReason = "generated forest has no safe church entrance"
-        elseif not villageEntrance then
-            lastReason = "generated forest has no safe Thorsby entrance"
-        else
-            local centerX, centerY = 30, 30
-            local bestX, bestY, bestDist = nil, nil, math.huge
+        local centerX, centerY = 30, 30
+        local bestX, bestY, bestDist = nil, nil, math.huge
+        if entrance then
             for y = 1, 60 do
                 for x = 1, 60 do
                     if mapData[y]:sub(x, x) == "." then
@@ -324,9 +318,18 @@ function game:generateForestCandidate()
                     end
                 end
             end
-            if not bestX then
-                lastReason = "generated forest has no passable player spawn tile"
-            else
+        end
+        -- The Thorsby trailhead is placed relative to the player's spawn tile.
+        local villageEntrance = (entrance and bestX)
+            and ForestPassage.placeVillageEntrance(mapData, enemySpawns, entrance,
+                {x = bestX, y = bestY})
+        if not entrance then
+            lastReason = "generated forest has no safe church entrance"
+        elseif not bestX then
+            lastReason = "generated forest has no passable player spawn tile"
+        elseif not villageEntrance then
+            lastReason = "generated forest has no safe Thorsby entrance"
+        else
                 local occupiedPositions = {}
                 for _, spawn in ipairs(enemySpawns or {}) do
                     occupiedPositions[#occupiedPositions + 1] = {x = spawn.x, y = spawn.y}
@@ -358,7 +361,6 @@ function game:generateForestCandidate()
                     .. tostring(bossReason)
             end
         end
-    end
     return nil, string.format("Unable to generate a valid forest after %d attempts: %s",
         FOREST_GENERATION_ATTEMPTS, lastReason)
 end

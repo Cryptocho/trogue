@@ -179,7 +179,7 @@ TurnEnd (priority=100)
 
 | 类型 | 来源 | 说明 |
 |------|------|------|
-| `forest` | `MapGenerator.generateMap("forest", 60, 60)` | 程序化森林，含教堂入口 `E` 与索尔比路牌 `V`（`ForestPassage.placeEntrance` / `placeVillageEntrance`，彼此相距 ≥10 格） |
+| `forest` | `MapGenerator.generateMap("forest", 60, 60)` | 程序化森林，含教堂入口 `E` 与索尔比路牌 `V`（`placeVillageEntrance(mapData, enemySpawns, churchEntrance, playerSpawn)` 沿步行 BFS 放在出生点约 6 格处，且离教堂 ≥4 格） |
 | `church` | `MapGenerator.generateMap("church", ...)` | 固定 ASCII 地图 + Wang 木地板 + 物件，`E` 在底部 |
 | `village` | `MapGenerator.generateMap("thorsby", 54, 42)` | `src/data/thorsby.lua` 的索尔比村庄，`E` 在南侧小径尽头 |
 

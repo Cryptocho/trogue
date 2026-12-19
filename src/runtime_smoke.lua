@@ -245,6 +245,7 @@ function RuntimeSmoke.start(game)
     local smoke = {
         phase = "initial_draw",
         expectedPlayerId = playerId,
+        spawnPosition = copy(playerPosition),
     }
 
     -- Preserve a far-away explored bit through entry and exit.
@@ -442,6 +443,11 @@ function RuntimeSmoke.afterUpdate(game)
             local villageRow = game.lastMapData[villageEntrance.y]
             check(villageRow and villageRow:sub(villageEntrance.x, villageEntrance.x) == "V",
                 "village entrance tile is missing from the forest map")
+            local spawnPosition = smoke.spawnPosition
+            local spawnDistance = math.abs(villageEntrance.x - spawnPosition.x)
+                + math.abs(villageEntrance.y - spawnPosition.y)
+            check(spawnDistance >= 3 and spawnDistance <= 10,
+                "forest village entrance is not near the player spawn: " .. spawnDistance)
             smoke.forestBeforeVillage = {
                 map = canonical(mapRenderer.savedMapData),
                 actors = copy(smoke.actors),
