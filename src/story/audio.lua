@@ -19,6 +19,9 @@ local CLIPS = {
     reward     = {duration = 0.92, gain = 0.24, voices = 2},
     depart     = {duration = 1.45, gain = 0.22, voices = 2},
     intro      = {duration = 0.72, gain = 0.20, voices = 2},
+    blade_draw = {duration = 0.42, gain = 0.34, voices = 3},
+    blade_slash = {duration = 0.40, gain = 0.42, voices = 3},
+    soul_shatter = {duration = 0.95, gain = 0.38, voices = 4},
     fire_bed   = {duration = 5.0, gain = 0.34, voices = 1, loop = true},
     forest_bed = {duration = 8.0, gain = 0.29, voices = 1, loop = true},
 }
@@ -145,6 +148,30 @@ local function render(name, t, duration, noiseLow, noiseMid, noiseHigh)
         local low = math.sin(TAU * (92 * t - 13 * t * t)) * 0.09
         local high = math.sin(TAU * 184 * t + 0.7) * 0.025
         return e * (low + high + noiseMid(t) * 0.025)
+    elseif name == "blade_draw" then
+        -- Steel leaving the scabbard: a short bright scrape and a ringing edge.
+        local ring = math.sin(TAU * 2480 * t) * 0.075
+            + math.sin(TAU * 3720 * t + 0.6) * 0.045
+            + math.sin(TAU * 5230 * t + 1.4) * 0.025
+        local scrape = noiseHigh(t) * 0.13 * math.exp(-26 * t)
+        return (ring * math.exp(-8 * t) + scrape) * fadeOut(t, duration, 0.16)
+    elseif name == "blade_slash" then
+        -- Fast airy cut with a thin falling ring.
+        local p = clamp(t / duration, 0, 1)
+        local swish = (noiseMid(t) * 0.10 + noiseHigh(t) * 0.17)
+            * math.sin(math.pi * math.min(1, p * 1.08))
+        local ring = math.sin(TAU * (1850 * t - 950 * t * t)) * 0.055 * math.exp(-10 * t)
+        return (swish + ring) * fadeOut(t, duration, 0.12)
+    elseif name == "soul_shatter" then
+        -- Glassy shards scattering over a low thump and a fading whisper.
+        local decay = math.exp(-4.6 * t) * fadeOut(t, duration, 0.25)
+        local shards = math.sin(TAU * (3150 * t - 2500 * t * t)) * 0.062
+            + math.sin(TAU * (4650 * t - 3500 * t * t) + 1.1) * 0.042
+            + noiseHigh(t) * 0.11 * math.exp(-14 * t)
+        local thump = math.exp(-16 * t) * 0.16 * math.sin(TAU * 72 * t)
+        local whisper = math.sin(TAU * (520 * t - 180 * t * t)) * 0.045
+            * envelope(t, duration, 0.04, 0.5)
+        return decay * shards + thump + whisper
     elseif name == "fire_bed" then
         local slow = math.sin(TAU * 0.20 * t) * 0.018 + math.sin(TAU * 0.40 * t + 1.1) * 0.012
         local sparks = (noiseMid(t) * 0.038 + noiseHigh(t) * 0.042)
@@ -401,6 +428,7 @@ end
 Audio.CUES = {
     "howl", "claw", "pounce", "distant", "fire", "hammer", "page",
     "timber", "reward", "depart", "intro",
+    "blade_draw", "blade_slash", "soul_shatter",
 }
 Audio.SAMPLE_RATE = SAMPLE_RATE
 

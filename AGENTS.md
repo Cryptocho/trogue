@@ -731,3 +731,4 @@ MapGenerator.generateMap("forest", 60, 60, {
 11. **村庄细节**：村庄村民是 `Solid + Npc + Renderable`，绝不要加 `Actor`（会被当敌人攻击/参与 AI）；`Thorsby.rows` 里的物件锚点不决定地面，加载时按 `Thorsby.ground` 取地形，改地图时两层一起改（`/tmp` 之外的生成脚本不入库，直接编辑 `src/data/thorsby.lua` 即可）；村庄物件坐标 `(x - 0.5) * TILE_SIZE - w / 2, y * TILE_SIZE - h`，脚印偏移相对锚点格。
 12. **中文 IME 兼容**: 中文输入法可能拦截字母键（如 `i`/`p`），导致 `love.keypressed` 和 `love.keyboard.isDown` 无法检测。背包开关（Tab）/拾取（P）在 `love.update` 中使用 `love.keyboard.isDown` 轮询，英文键盘模式下可正常工作
 13. **pixellab 使用说明**： 当询问使用pixellab时，应当访问 "https://api.pixellab.ai/mcp/docs" 知晓pixellab工具如何使用
+14. **序章开场过场**：`src/story/intro_cutscene.lua` 是纯时间线/相机/击杀节点数据，`src/ui/story_cutscene.lua` 负责世界层编排与屏幕层遮幅/题字；`storyIntro.phase` 仍为 `dispatch → ready`（ready 后 `dialogueT` 驱动逐字与遮幅收起），过场中 `worldScale` 乘以 `IntroCutscene.zoomScale(game)`，序章对话面板（intro）全屏可点击继续。改动过场时长/关键帧后记得重跑 `tests/test_intro_cutscene.lua` 与隔离烟测（烟测等待 ready 后 1.2 秒截图）

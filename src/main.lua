@@ -38,7 +38,7 @@ local Layout2K = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
 local StoryAreas = require("src.core.story_areas")
 local StoryControls = require("src.core.story_controls")
-local StoryPrologue, StoryScenes, StoryAudio, StoryView, StoryArt
+local StoryPrologue, StoryScenes, StoryAudio, StoryView, StoryArt, StoryCutscene, IntroCutscene
 local spawnStoryObjects, spawnStoryActors, setStoryPlayerEnergy
 
 local function loadStoryModules()
@@ -47,6 +47,8 @@ local function loadStoryModules()
     StoryAudio = StoryAudio or require("src.story.audio")
     StoryView = StoryView or require("src.ui.story_view")
     StoryArt = StoryArt or require("src.ui.story_art")
+    StoryCutscene = StoryCutscene or require("src.ui.story_cutscene")
+    IntroCutscene = IntroCutscene or require("src.story.intro_cutscene")
 end
 
 local FOREST_ITEM_TYPES = {
@@ -421,7 +423,7 @@ function game:initializeFreshRun()
     self.storyScene = initialScene
     self.storyAreaStates = {}
     self.storyClock = 0
-    self.storyIntro = {phase = "dispatch", elapsed = 0, duration = 1.0, cuePlayed = false}
+    self.storyIntro = IntroCutscene.new()
     self.storyAction = nil
     self.storyFocus = nil
     self.pendingStoryInteraction = nil
@@ -612,20 +614,9 @@ function love.update(dt)
     dt = math.max(0, tonumber(dt) or 0)
     game.storyClock = (game.storyClock or 0) + dt
     if game.storyIntro and game.storyIntro.phase == "dispatch" then
-        local intro = game.storyIntro
-        intro.elapsed = math.min(intro.duration, intro.elapsed + dt)
-        if not intro.cuePlayed and intro.elapsed >= 0.25 then
-            intro.cuePlayed = true
-            if game.storyAudio and game.storyAudio.play then game.storyAudio:play("intro") end
-        end
-        if intro.elapsed >= intro.duration then
-            intro.phase = "ready"
-            for _, result in ipairs(game.world and game.world:query({"Actor"}) or {}) do
-                if result.components.Actor and result.components.Actor.prototypeId == "soul" then
-                    game.world:despawn(result.id, "intro_dispatch_complete")
-                end
-            end
-        end
+        IntroCutscene.update(game, dt)
+    elseif game.storyIntro and game.storyIntro.phase == "ready" then
+        game.storyIntro.dialogueT = (game.storyIntro.dialogueT or 0) + dt
     end
     if game.storyAction then
         local action = game.storyAction
@@ -1055,11 +1046,19 @@ function love.draw()
             cameraY = game.lastCameraY or (game.storyScene and game.storyScene.spawn
                 and game.storyScene.spawn.y) or (mapRenderer and mapRenderer.height / 2 or 0)
         end
+        if game.story and game.storyIntro and game.storyIntro.phase == "dispatch"
+            and IntroCutscene then
+            local cutsceneX, cutsceneY = IntroCutscene.camera(game)
+            if cutsceneX then cameraX, cameraY = cutsceneX, cutsceneY end
+        end
         
         -- Unexplored tiles leave the native backdrop untouched.
         local screenWidth, screenHeight = Viewport.WIDTH, Viewport.HEIGHT
         Skin.drawTexture("texVoid", 0, 0, screenWidth, screenHeight, 1)
         local worldScale = Viewport.worldScale()
+        if game.story and game.storyIntro and IntroCutscene then
+            worldScale = worldScale * IntroCutscene.zoomScale(game)
+        end
         local offsetX, offsetY = Coordinates.cameraOffsets(
             cameraX, cameraY, screenWidth, screenHeight, worldScale
         )
@@ -1253,6 +1252,10 @@ function love.draw()
                         end
                     end
                 end
+            end
+            if game.story and game.storyIntro and game.storyIntro.phase == "dispatch"
+                and StoryCutscene and StoryCutscene.drawWorld then
+                StoryCutscene.drawWorld(game, offsetX, offsetY)
             end
             if game.story and StoryArt and StoryArt.drawImpact then
                 StoryArt.drawImpact(game, offsetX, offsetY)
@@ -1807,6 +1810,14 @@ function game:backStoryPanel()
     return true
 end
 
+-- A click (or Enter/Space) during the opening choreography cuts straight to
+-- the call from the ruins; the dialogue itself still needs its own click.
+function game:skipStoryIntro()
+    if not self.storyIntro or self.storyIntro.phase ~= "dispatch" then return false end
+    if not IntroCutscene then return false end
+    return IntroCutscene.skip(self)
+end
+
 local function handleWorldKey(key, scancode, isrepeat)
     if game.inputSystem then
         game.inputSystem:handleKey(key, scancode, isrepeat)
@@ -1952,6 +1963,10 @@ function love.mousepressed(x, y, button)
     x, y = Viewport.mouseToLogical(x, y, love.graphics)
     if not x then return end
     if game.story and game.story.panel then
+        if game.storyIntro and game.storyIntro.phase == "dispatch" then
+            if button == 1 then game:skipStoryIntro() end
+            return
+        end
         if StoryView and StoryView.hitTest and button == 1 then
             local kind, index = StoryView.hitTest(game, x, y)
             if kind then game:storyPanelMouse(kind, index) end

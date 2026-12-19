@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 序章开场 CG 与点击继续对话
+
+- 影响的文件: `src/story/intro_cutscene.lua` (新建), `src/ui/story_cutscene.lua` (新建), `src/assets/story/omi_blade.png` (新建), `src/assets/story/sword_arc.png` (新建), `src/assets/story/soul_ring.png` (新建), `src/assets/story/soul_wisp.png` (新建), `src/assets/story/blade_glint.png` (新建), `src/main.lua`, `src/ui/story_view.lua`, `src/ui/story_art.lua`, `src/ui/story_layout.lua`, `src/core/story_controls.lua`, `src/story/audio.lua`, `src/runtime_smoke.lua`, `tests/test_intro_cutscene.lua` (新建), `tests/test_story_audio.lua`, `tests/run_tests.lua`, `SPEC.md`, `AGENTS.md`
+- 将原来 1 秒的 dispatch 占位动画替换为约 8 秒的编排序幕：黑场淡入、电影遮幅滑入、镜头以 4/3 整数像素倍率推近并缓慢平移、地点题字「序章 / 索尔比 · 废墟」淡入淡出；三个游魂依次从三个方向逼近，奥米乌斯拔剑、蓄力、一击一个斩碎，每一击都有独立的剑弧、命中停顿、镜头震动、冷色闪白、碎魂白影、冲击环、光晕与上飘魂火；收势后剑光淡回普通待机姿态。
+- 新增手绘像素资产：奥米乌斯持大剑的 14 格姿态条 `omi_blade.png`（80×80：待机呼吸两变体、两段风起手、三组斩击/收招、回势、休息）、月牙剑弧 `sword_arc.png`、冲击环 `soul_ring.png`、四帧魂火 `soul_wisp.png` 与剑尖闪光 `blade_glint.png`。
+- `src/story/intro_cutscene.lua` 为纯时间线数据（击杀时刻、姿态表、相机关键帧、镜头震动、闪白、遮幅、题字、倍率与音频 cue、跳过阈值），`src/ui/story_cutscene.lua` 负责世界层角色/特效绘制与屏幕层遮幅/题字/飘灰/提示；`storyIntro.phase` 仍保持 `dispatch → ready`，便于既有测试与烟测兼容。
+- 过场结束后进入新的序章对话框：沿用奥米乌斯 3× 肖像与暗色剪影底板，文本逐字显示，右侧出现朱砂笔触 + 箭头的「点击继续」脉冲提示；鼠标点击任意处或 Enter/Space 继续，交接后的 0.35 秒内忽略误触；点击时遮幅收起、场景从 4/3 倍率平滑拉回原比例、底板与肖像上滑。
+- 播放中左侧点击（0.35 秒后）或 Enter/Space 可跳过过场直达对话；`src/story/audio.lua` 新增 `blade_draw`、`blade_slash`、`soul_shatter` 三个程序化音效；`runtime_smoke.lua` 的首次截图延迟到过场定场帧并接受过场倍率，就绪截图等到对话文字打完。
+- `tests/test_intro_cutscene.lua` 覆盖三段击杀节奏与相机归位、镜头震动/闪白/遮幅曲线、失焦倍率过渡、cue 只触发一次与游魂清理、跳过阈值、键盘跳过、全屏点击热区与对话防误触；全量 **228 tests, 0 failures**，隔离烟测与隔离实机（xdotool 点击）验证完整「过场→对话→选人→营地」流程。
+
 ### 合并 cryptocho 分支到 Hoslow（故事 M5 与 Thorsby 村庄共存）
 
 - 影响的文件: `src/main.lua`, `src/systems/map_renderer.lua`, `src/ui/game_hud.lua`, `src/ui/story_view.lua`, `tests/test_thorsby.lua`, `tests/run_tests.lua`, `src/runtime_smoke.lua`, `tests/run_isolated_smoke.sh`, `SPEC.md`, `AGENTS.md`, `CHANGELOG.md`

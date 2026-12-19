@@ -19,6 +19,10 @@ Layout.nodes = {
 }
 
 local function choice(panel, index)
+    if panel.kind == 'intro' then
+        -- Any click advances the opening call after the cutscene.
+        return rect(0, 0, 2560, 1440)
+    end
     if panel.kind == 'selection' then
         if index <= 2 then return rect(340 + (index - 1) * 1280, 286, 600, 832) end
         return rect(1040, 1174, 480, 112)

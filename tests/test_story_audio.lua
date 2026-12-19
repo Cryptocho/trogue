@@ -111,7 +111,7 @@ return function(register)
         withLove(mock, function()
             local audio = Audio.create()
             assert(audio.ready, "real audio readiness means core sources exist")
-            assert(#created.data == 13, "all one-shots and ambience beds should synthesize")
+            assert(#created.data == 16, "all one-shots and ambience beds should synthesize")
             for _, data in ipairs(created.data) do
                 assert(data.sampleRate == Audio.SAMPLE_RATE and data.bitDepth == 16 and data.channels == 2)
                 assert(data.sampleCalls == data.size * 2, "both stereo channels need samples")

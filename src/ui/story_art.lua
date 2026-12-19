@@ -173,8 +173,6 @@ local function resident(game, art, x, y, t)
         -- Frame 7: the head of the hammer meets the workpiece. The sound
         -- and this cycle share an absolute clock, including across a pause.
         frame = floor((t % 1.25) * 13 / 1.25 + 7) % 13
-    elseif art == 'omi' and intro(game) then
-        art, frame = 'dispatch', math.min(8, floor(intro(game) * 15))
     else
         local cycle = floor(t * 6 + #art * 5) % 32
         local reach = art == 'elder' and 3 or 7
@@ -224,6 +222,7 @@ end
 
 function Art.drawObject(game, obj, ox, oy, fog, protected)
     local art, story = obj.art, game.story
+    if art == 'omi' and intro(game) then return end
     if art == 'logs' and (story.timberTaken or story.timberHandedIn) then return end
     local mist = story.area ~= 'village' and fog and fog:getFogAlpha(obj.x, obj.y) or 0
     if mist >= 1 or (mist > 0 and residents[art]) then return end
@@ -252,17 +251,12 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
     love.graphics.setColor(1, 1, 1, 1)
 end
 
-local function soul(x, y, t, dispatch)
-    local alpha = dispatch and math.max(0, math.min(1, 4 - 6 * dispatch)) or 1
-    shade(x, y - 1, 29, 9, 0.7 * alpha)
+local function soul(x, y, t)
+    shade(x, y - 1, 29, 9, 0.7)
     local phase = t + x * 0.01
     y = y - 1.5 - math.floor(1.5 * sin(phase * 3))
-    light(x, y - 10, 68, 78, 0.22 * alpha, true)
-    stamp('soul', x, y, 3, floor(phase * 8) % 9, alpha)
-    if dispatch and dispatch > 0.44 then
-        local p = (dispatch - 0.44) / 0.56
-        effect('shatter', x, y - 9, 12 + 43 * p, 18 + 40 * p, sin(pi * p))
-    end
+    light(x, y - 10, 68, 78, 0.22, true)
+    stamp('soul', x, y, 3, floor(phase * 8) % 9, 1)
 end
 
 local function wolf(game, x, y, ox, oy, action, p)
@@ -310,7 +304,8 @@ function Art.drawActor(game, id, tx, ty, ox, oy, action, progress)
         shade(x, y - 1, 35, 10, 0.92)
         stamp('guard', x, y, 3, floor(game.storyClock * 5) % 9)
     elseif id == 'soul' then
-        soul(x, y, game.storyClock, intro(game))
+        if intro(game) then return true end
+        soul(x, y, game.storyClock)
     elseif id == 'wolf' then
         wolf(game, x, y, ox, oy, action, progress or 0)
     else
@@ -324,14 +319,6 @@ end
 -- foliage, but beneath combat labels. This never controls attack resolution.
 function Art.drawImpact(game, ox, oy)
     local g, cue = love.graphics, game.storyAction
-    local dispatch = intro(game)
-    if dispatch and dispatch > 0.25 and dispatch < 0.75 then
-        local x, y = feet(20, 12, ox, oy)
-        local p = (dispatch - 0.25) * 2
-        local width = 26 + 148 * p
-        effect('rift', x, y - 5, width, width * 0.66, sin(pi * p), p * 2 - 1)
-        light(x, y - 8, 152, 112, sin(pi * p) * 0.36)
-    end
     if cue and cue.landingX and cue.landingY then
         local x, y = feet(cue.landingX, cue.landingY, ox, oy)
         local p = fraction(cue)

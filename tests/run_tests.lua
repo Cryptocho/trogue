@@ -26,6 +26,7 @@ local modules = {
     "tests.test_story_controls",
     "tests.test_story_runtime_callbacks",
     "tests.test_thorsby",
+    "tests.test_intro_cutscene",
 }
 
 local registered = {}
