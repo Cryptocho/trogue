@@ -5,9 +5,9 @@ local function rect(x, y, w, h)
 end
 
 local hud = {
-    map = rect(56, 260, 146, 56),
-    journal = rect(212, 260, 146, 56),
-    interact = rect(54, 332, 478, 62),
+    map = rect(46, 254, 164, 58),
+    journal = rect(218, 254, 164, 58),
+    interact = rect(42, 334, 490, 72),
 }
 
 -- Four equal route segments. The passage is an inset, not another road cell.
@@ -20,27 +20,26 @@ Layout.nodes = {
 
 local function choice(panel, index)
     if panel.kind == 'selection' then
-        if index <= 2 then return rect(714 + (index - 1) * 590, 342, 542, 730) end
-        return rect(1030, 1124, 500, 104)
+        if index <= 2 then return rect(340 + (index - 1) * 1280, 286, 600, 832) end
+        return rect(1040, 1174, 480, 112)
     elseif panel.kind == 'map' then
         return rect(1704, 544 + (index - 1) * 136, 620, 118)
     elseif panel.kind == 'journal' then
-        return rect(1656, 1120, 362, 92)
+        return rect(1096, 1284, 368, 92)
     elseif panel.kind == 'note' then
-        return rect(772 + (index - 1) * 362, 1032, 330, 92)
+        return rect(762 + (index - 1) * 362, 1152, 330, 92)
     elseif panel.kind == 'ending' then
-        return rect(1592, 728 + (index - 1) * 122, 514, 96)
+        return rect(1820, 754 + (index - 1) * 114, 520, 96)
     end
-    local count = #panel.choices
-    local w = math.floor(1040 / count) - 18
-    return rect(876 + (index - 1) * (w + 18), 1246, w, 98)
+    -- A vertical list follows W/S. A single line is level with the speech.
+    return rect(1824, 1080 - (#panel.choices - 1) * 54 + (index - 1) * 108, 526, 102)
 end
 
 local back = {
-    selection = rect(716, 1140, 220, 70),
+    selection = rect(146, 1308, 220, 70),
     map = rect(1704, 1138, 196, 72),
-    journal = rect(520, 1130, 196, 72),
-    note = rect(1582, 1042, 196, 72),
+    journal = rect(1938, 1294, 212, 72),
+    note = rect(1582, 1162, 196, 72),
 }
 
 local function blocked(game)
@@ -64,7 +63,7 @@ function Layout.controls(game)
     end
     for i in ipairs(panel.choices) do controls[i] = choice(panel, i) end
     if panel.kind ~= 'intro' and panel.kind ~= 'ending' then
-        controls.back = back[panel.kind] or rect(1928, 1258, 178, 74)
+        controls.back = back[panel.kind] or rect(2080, 1320, 220, 72)
     end
     return controls
 end

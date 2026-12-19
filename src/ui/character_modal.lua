@@ -45,10 +45,6 @@ local function finiteNumber(value, fallback)
     return fallback or 0
 end
 
-local function setColor(graphics, color, alpha)
-    graphics.setColor(color[1], color[2], color[3], (color[4] or 1) * (alpha or 1))
-end
-
 local drawText = Skin.text
 
 local function hovered(rect)
@@ -151,14 +147,12 @@ local function drawAttributeRows(graphics, self, state, canAllocate)
         drawText(graphics, tostring(math.floor(attributeValue(state, statId) + 0.5)),
             row.x + 180, row.y + 18, 80, 24, pal.text, "right")
         local plus = Layout.attributePlus(index)
-        Skin.drawCell(plus.x, plus.y, plus.w)
+        if canAllocate then Skin.drawSocket(plus.x, plus.y, plus.w) end
         if canAllocate and hovered(plus) then Skin.drawFocusRing(plus.x, plus.y, plus.w, "hover") end
         drawText(graphics, "+", plus.x, plus.y + 8, plus.w, 24,
             canAllocate and pal.brassHi or pal.textDim, "center")
         addButton(self, {kind = "attr_plus", id = statId, index = index,
             x = plus.x, y = plus.y, w = plus.w, h = plus.h, enabled = canAllocate == true})
-        graphics.setColor(pal.gap[1], pal.gap[2], pal.gap[3], 1)
-        graphics.rectangle("fill", row.x, row.y + row.h - 2, row.w, 2)
     end
 end
 
@@ -223,14 +217,11 @@ local function drawSkillRows(graphics, self, options, canUnlock)
     drawText(graphics, "大剑战技", header.x, header.y + 4, header.w, 24, pal.brassHi, "left")
     for index, option in ipairs(options) do
         local row = Layout.skillRow(index)
-        if hovered(row) then
-            setColor(graphics, pal.brassHi, 0.05)
-            graphics.rectangle("fill", row.x, row.y, row.w, row.h - 2)
-        end
-        setColor(graphics, pal.bevel)
-        graphics.rectangle("fill", row.x, row.y + row.h - 2, row.w, 2)
-        Skin.drawCell(row.x + 4, row.y + 12, 72)
-        Skin.icon(Names.SKILL_ICONS[option.id], row.x + 8, row.y + 16)
+        if hovered(row) then Skin.drawSoftPlate(row.x, row.y, row.w, row.h, 0.43) end
+        if option.unlocked then Skin.drawSocket(row.x + 4, row.y + 12, 72)
+        else Skin.drawCell(row.x + 4, row.y + 12, 72) end
+        Skin.icon(Names.SKILL_ICONS[option.id], row.x + 8, row.y + 16, 2,
+            (option.unlocked or hovered(row)) and 1 or 0.66)
         drawText(graphics, SKILL_SLOT_LABEL[option.id], row.x + 4, row.y + 94,
             72, 20, pal.brassHi, "center")
         drawText(graphics, option.name, row.x + 94, row.y + 16, 158, 26, pal.text, "left")
@@ -242,7 +233,6 @@ local function drawSkillRows(graphics, self, options, canUnlock)
             drawText(graphics, line, row.x + 94, row.y + 90 + (lineIndex - 1) * 30,
                 row.w - 100, 20, pal.textDim)
         end
-        -- state chip
         local action = Layout.skillAction(index)
         local label, colour
         if option.unlocked then
@@ -253,11 +243,12 @@ local function drawSkillRows(graphics, self, options, canUnlock)
             label, colour = "解锁 · " .. tostring(math.floor(option.cost)) .. "点", pal.textDim
         end
         local enabled = not option.unlocked and option.available and canUnlock
-        if not option.unlocked then
-            setColor(graphics, enabled and pal.brassHi or pal.rim)
-            graphics.rectangle("fill", action.x, action.y, action.w, action.h)
-            setColor(graphics, enabled and hovered(action) and pal.bevel or pal.well)
-            graphics.rectangle("fill", action.x + 2, action.y + 2, action.w - 4, action.h - 4)
+        if enabled then
+            Skin.drawSoftPlate(action.x, action.y, action.w, action.h, 0.89)
+            if hovered(action) then
+                Skin.drawArt("dart", action.x - 24, action.y + 2, 1)
+                colour = pal.focus
+            end
         end
         drawText(graphics, label, action.x, action.y + 6, action.w, 20, colour, "center")
         addButton(self, {kind = "skill_action", id = option.id, index = index,
@@ -276,25 +267,16 @@ local function drawModal(self, context, progression)
     local player = getComponent(world, playerId, "Player") or {}
     self._buttons = {}
     local dock = Layout.DOCK
-    Skin.drawPanel(dock.x, dock.y, dock.w, dock.h)
-    local ix, iy, iw = Skin.getPanelInterior(dock.x, dock.y, dock.w, dock.h)
-    Skin.drawArt("engraving", ix, iy)
-    setColor(graphics, Skin.PAL.brass)
-    graphics.rectangle("fill", ix, iy + Layout.DOCK_TITLE_H - 8, iw, 2)
-    drawText(graphics, "角色与战技", ix + 16, iy + 12, 400, 30, Skin.PAL.text, "left")
     local points, sp = player.attributePoints or 0, player.skillPoints or 0
-    drawText(graphics, string.format("Lv.%d　属性点 %d　技能点 %d", player.level or 1, points, sp),
-        ix + 16, iy + 16, iw - 32, 22, Skin.PAL.brassHi, "right")
-    setColor(graphics, Skin.PAL.bevel)
-    graphics.rectangle("fill", Layout.K.skillColumn.x - 15, Layout.K.body.y, 2, Layout.K.body.h - 16)
+    Skin.drawBinding(dock, "角色与战技", string.format("Lv.%d　属性点 %d　技能点 %d",
+        player.level or 1, points, sp))
+    Skin.drawArt("blade", Layout.K.skillHeader.x, Layout.K.skillHeader.y - 10, 1, 0.28)
     drawAttributeRows(graphics, self, state, points > 0)
     drawDerivedRows(graphics, world, playerId)
     drawStatusBlock(graphics, world, playerId)
     drawEquipmentBlock(graphics, world, playerId)
     drawSkillRows(graphics, self, getSkillOptions(progression, playerId, ability), sp > 0)
     local footer = Layout.K.footer
-    setColor(graphics, Skin.PAL.brass)
-    graphics.rectangle("fill", footer.x, footer.y - 8, footer.w, 2)
     drawText(graphics, "点击 + 分配属性　·　点击解锁学习战技", footer.x, footer.y + 12,
         footer.w, 21, Skin.PAL.textDim, "left")
     drawText(graphics, "K / Esc 关闭", footer.x, footer.y + 12, footer.w, 21, Skin.PAL.text, "right")

@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 风格化界面素材与布局整合
+
+- 影响的文件: `CHANGELOG.md`, `src/assets/ui/NotoSerifCJKsc-SemiBold.otf`, `src/assets/ui/OFL-NotoSerifCJK.txt`, `src/assets/ui/atlas.png`, `src/assets/ui/belt.png`, `src/assets/ui/binding.png`, `src/assets/ui/blade.png`, `src/assets/ui/camp.png`, `src/assets/ui/carpenter_face.png`, `src/assets/ui/cell.png`, `src/assets/ui/compass.png`, `src/assets/ui/corners.png`, `src/assets/ui/dart.png`, `src/assets/ui/departure.png`, `src/assets/ui/elder_face.png`, `src/assets/ui/embers.png`, `src/assets/ui/empty_armor.png`, `src/assets/ui/empty_helmet.png`, `src/assets/ui/empty_main_hand.png`, `src/assets/ui/empty_off_hand.png`, `src/assets/ui/energy.png`, `src/assets/ui/fang.png`, `src/assets/ui/guard_face.png`, `src/assets/ui/journal.png`, `src/assets/ui/life.png`, `src/assets/ui/omi_face.png`, `src/assets/ui/pack.png`, `src/assets/ui/pine.png`, `src/assets/ui/ruins.png`, `src/assets/ui/socket.png`, `src/assets/ui/smith_face.png`, `src/assets/ui/sprig.png`, `src/assets/ui/swipe.png`, `src/assets/ui/sword_face.png`, `src/assets/ui/vermilion.png`, `src/assets/ui/wash.png`, `src/systems/inventory_ui.lua`, `src/ui/character_modal.lua`, `src/ui/game_hud.lua`, `src/ui/layout_2k.lua`, `src/ui/skin.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `tests/test_hud_art.lua`, `tests/test_icon_registry.lua`
+- 接入风格化像素界面素材与中文字体，更新 HUD、角色面板、故事界面及背包的素材映射和版式。
+- 增补界面素材注册与美术布局回归覆盖。
+
 ### 摄像机移动跟随修复
 
 - 影响的文件: `src/ui/viewport.lua`, `src/systems/tween_system.lua`, `tests/test_controls.lua`, `tests/test_viewport_ui.lua`

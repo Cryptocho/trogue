@@ -207,20 +207,13 @@ function InventoryUI:draw(world)
     if not inventory then return false end
     seedPointer(self)
     local dock = Layout.DOCK
-    Skin.drawPanel(dock.x, dock.y, dock.w, dock.h)
-    local ix, iy, iw = Skin.getPanelInterior(dock.x, dock.y, dock.w, dock.h)
-    Skin.drawArt("engraving", ix, iy)
-    graphics.setColor(Skin.PAL.brass[1], Skin.PAL.brass[2], Skin.PAL.brass[3], 1)
-    graphics.rectangle("fill", ix, iy + Layout.DOCK_TITLE_H - 8, iw, 2)
-    drawText("行囊与装备", ix + 16, iy + 12, 300, 30, Skin.PAL.text, "left")
     local used = 0
     for _, row in pairs(inventory.slots) do
         for _, key in pairs(row) do
             if key then used = used + 1 end
         end
     end
-    drawText(string.format("背包占用　%d / %d", used, GRID_COLS * GRID_ROWS),
-        ix + 16, iy + 16, iw - 32, 22, Skin.PAL.brassHi, "right")
+    Skin.drawBinding(dock, "行囊与装备", string.format("背包占用　%d / %d", used, GRID_COLS * GRID_ROWS))
     self:_drawEquipment(layout, inventory, equip, world)
     self:_drawGrid(layout, inventory, world)
     self:_drawSummary(layout, Names.combatStats(world, playerId))
@@ -294,16 +287,7 @@ end
 
 function InventoryUI:_drawEquipment(layout, invComp, equipComp, world)
     local portrait = Layout.BAG.portrait
-    Skin.drawCell(portrait.x, portrait.y, portrait.w)
-    local sprite = getItemSprite(world, "assets/sprites/player_greatsword.png")
-    if sprite and type(sprite.getDimensions) == "function" then
-        local ok, w, h = pcall(sprite.getDimensions, sprite)
-        if ok and type(w) == "number" and w > 0 then
-            love.graphics.setColor(1, 1, 1, 1)
-            love.graphics.draw(sprite, portrait.x + (portrait.w - w * 4) / 2,
-                portrait.y + (portrait.h - h * 4) / 2, 0, 4, 4)
-        end
-    end
+    Skin.drawArt("pack", portrait.x, portrait.y)
     local slots = equipComp and equipComp.slots or {}
     local items = invComp and invComp.items or {}
     drawText("穿戴中", 1920, 117, 300, 22, Skin.PAL.brassHi)
@@ -327,6 +311,7 @@ end
 
 function InventoryUI:_drawSummary(layout, stats)
     local header = Layout.BAG.summaryHeader
+    Skin.drawArt("pine", header.x + 146, header.y - 22, 1, 0.62)
     drawText("装备属性", header.x, header.y + 4, header.w, 24, Skin.PAL.brassHi, "left")
     local keys = {"damage", "defense", "hitRate", "dodge", "critChance", "blockChance"}
     for index, id in ipairs(keys) do
@@ -339,8 +324,6 @@ end
 
 function InventoryUI:_drawFooter(layout)
     local footer = Layout.BAG.footer
-    love.graphics.setColor(Skin.PAL.brass[1], Skin.PAL.brass[2], Skin.PAL.brass[3], 1)
-    love.graphics.rectangle("fill", footer.x, footer.y - 8, footer.w, 2)
     local message = self.heldItemId and "手持 " .. Names.item(self.heldItemId) .. "　左键/Enter 放下　D 或点地面丢弃"
         or "方向键选择　左键/Enter 拿起　右键/E 使用或装备　D 丢弃"
     drawText(message, footer.x, footer.y + 12, footer.w, 21, Skin.PAL.textDim)
@@ -360,7 +343,8 @@ function InventoryUI:_drawTooltip(layout, inv, equip, world)
         drawText("左键拿起后点击对应装备槽穿戴，右键直接使用或装备", x, y + 80, w, 20, Skin.PAL.textDim)
         return
     end
-    Skin.drawSoftPlate(x - 14, y - 12, w + 28, 156, 0.96)
+    Skin.drawSoftPlate(x - 14, y - 12, w + 28, 156, 0.67)
+    Skin.drawArt("vermilion", x + 74, y + 12, 1, 0.60)
     drawItemIcon(world, def, x + 16, y + 29, 64)
     drawText(Names.item(def.id), x + 104, y + 14, 340, 26, Skin.PAL.text)
     local rarity = Names.RARITY[def.rarity] or "物品"
