@@ -53,6 +53,10 @@ local function createFixture(options)
     end
     world:addSystem(mapRenderer)
 
+    if options.withTweenSystem then
+        world:addSystem(copyMethods(require("src.systems.tween_system")))
+    end
+
     local hotbar = {
         "basic_attack", "gs_step_slash", "gs_heavy_cleave", "gs_stance", "gs_wolf_leap",
     }
@@ -177,12 +181,45 @@ local function createFixture(options)
         turnSystem = turnSystem,
         movementSystem = movementSystem,
         inputSystem = inputSystem,
+        tweenSystem = world:getSystem("TweenSystem"),
         counts = counts,
     }
 end
 
 local function chebyshev(a, b)
     return math.max(math.abs(a.x - b.x), math.abs(a.y - b.y))
+end
+
+local function assertPlayerCameraLock(f, message)
+    local Coordinates = require("src.core.coordinates")
+    local Viewport = require("src.ui.viewport")
+    local RenderSystem = require("src.systems.render")
+    local position = f.world:getComponent(f.playerId, "Position")
+    local tween = f.world:getComponent(f.playerId, "PositionTween")
+    local cameraX, cameraY = Viewport.cameraPosition(position, tween)
+    local expectedX = tween and tween.active and tween.visualX or position.x
+    local expectedY = tween and tween.active and tween.visualY or position.y
+    assertEqual(cameraX, expectedX, (message or "camera") .. " x tracks actor")
+    assertEqual(cameraY, expectedY, (message or "camera") .. " y tracks actor")
+
+    local player
+    for _, entity in ipairs(RenderSystem:getEntityPositions(f.world)) do
+        if entity.isPlayer then player = entity; break end
+    end
+    assertTrue(player, "player render position should be available")
+    assertEqual(player.renderX, cameraX, (message or "sprite") .. " x matches camera")
+    assertEqual(player.renderY, cameraY, (message or "sprite") .. " y matches camera")
+
+    local offsetX, offsetY = Coordinates.cameraOffsets(
+        cameraX, cameraY, Viewport.WIDTH, Viewport.HEIGHT, Viewport.WORLD_SCALE
+    )
+    local centerX, centerY = Coordinates.projectWorldPoint(
+        (player.renderX - 1) * Coordinates.TILE_SIZE + Coordinates.TILE_SIZE / 2,
+        (player.renderY - 1) * Coordinates.TILE_SIZE + Coordinates.TILE_SIZE / 2,
+        offsetX, offsetY, Viewport.WORLD_SCALE
+    )
+    assertEqual(centerX, 1280, (message or "actor") .. " stays centered horizontally")
+    assertEqual(centerY, 720, (message or "actor") .. " stays centered vertically")
 end
 
 -- Public LÖVE callbacks backed by actual prototypes, rule hooks, fog and turns.
@@ -974,13 +1011,104 @@ return function(register)
         end
     end)
 
-    register("moving camera keeps the full tactical field clear and pointer projection aligned", function()
+    register("keyboard diagonal and interrupted moves keep the actor and camera locked", function()
+        local Config = require("src.config")
+        local f = createFixture({withTweenSystem = true})
+        f.world:addComponent(f.playerId, "Renderable", {tileIndex = 1})
+
+        f.inputSystem:handleKey("q")
+        local position = f.world:getComponent(f.playerId, "Position")
+        local tween = f.world:getComponent(f.playerId, "PositionTween")
+        assertEqual(position.x, 1)
+        assertEqual(position.y, 1)
+        assertEqual(tween.startX, 2, "first animation starts at the original tile")
+        assertEqual(tween.startY, 2)
+        assertPlayerCameraLock(f, "first keyboard frame")
+
+        f.tweenSystem:update(f.world, Config.MOVE_DURATION / 2)
+        local interruptedX, interruptedY = tween.visualX, tween.visualY
+        assertTrue(interruptedX ~= 2 and interruptedY ~= 2,
+            "diagonal tween advances on both axes")
+        assertPlayerCameraLock(f, "diagonal midpoint")
+
+        f.events:emit("TurnEnd", {})
+        f.inputSystem:handleKey("d")
+        f.inputSystem:processKeyBuffer()
+        position = f.world:getComponent(f.playerId, "Position")
+        assertEqual(position.x, 2)
+        assertEqual(position.y, 1)
+        assertEqual(tween.startX, interruptedX, "interruption retargets from current sprite x")
+        assertEqual(tween.startY, interruptedY, "interruption retargets from current sprite y")
+        assertEqual(tween.visualX, interruptedX, "interruption has no first-frame sprite snap")
+        assertEqual(tween.visualY, interruptedY)
+        assertPlayerCameraLock(f, "interrupted first frame")
+
+        f.tweenSystem:update(f.world, Config.MOVE_DURATION / 3)
+        assertPlayerCameraLock(f, "interrupted movement midpoint")
+        f.tweenSystem:update(f.world, Config.MOVE_DURATION)
+        assertEqual(tween.active, false)
+        assertPlayerCameraLock(f, "completed interrupted movement")
+
+        f.events:emit("TurnEnd", {})
+        f.inputSystem:handleKey("c")
+        position = f.world:getComponent(f.playerId, "Position")
+        assertEqual(position.x, 3, "next turn starts a continuous diagonal move")
+        assertEqual(position.y, 2)
+        assertEqual(tween.startX, 2)
+        assertEqual(tween.startY, 1)
+        assertPlayerCameraLock(f, "continuous move first frame")
+    end)
+
+    register("mouse pathing keeps camera and actor aligned between chained steps", function()
+        local Config = require("src.config")
+        local f = createFixture({withTweenSystem = true})
+        f.world:addComponent(f.playerId, "Renderable", {tileIndex = 1})
+        f.inputSystem.clickedTile = {x = 6, y = 2}
+        f.inputSystem:handleClick(0, 0)
+        assertTrue(f.inputSystem.autoMoveActive, "far mouse click should start pathing")
+
+        for step = 1, 4 do
+            assertPlayerCameraLock(f, "path step " .. step .. " start")
+            f.tweenSystem:update(f.world, Config.MOVE_DURATION / 2)
+            assertPlayerCameraLock(f, "path step " .. step .. " midpoint")
+            f.tweenSystem:update(f.world, Config.MOVE_DURATION)
+            assertPlayerCameraLock(f, "path step " .. step .. " end")
+            f.events:emit("TurnEnd", {})
+            f.inputSystem:update(f.world, 0)
+        end
+        assertEqual(f.inputSystem.autoMoveActive, false, "path stops at the clicked tile")
+        local position = f.world:getComponent(f.playerId, "Position")
+        assertEqual(position.x, 6)
+        assertEqual(position.y, 2)
+    end)
+
+    register("multi-cell relocation tween does not clamp the camera or sprite", function()
+        local Config = require("src.config")
+        local f = createFixture({withTweenSystem = true})
+        f.world:addComponent(f.playerId, "Renderable", {tileIndex = 1})
+        f.events:emit("MoveAttempt", {
+            entity = f.playerId, dx = 4, dy = 0, isPlayer = true, controlResolved = true,
+        })
+        local position = f.world:getComponent(f.playerId, "Position")
+        local tween = f.world:getComponent(f.playerId, "PositionTween")
+        assertEqual(position.x, 6)
+        assertEqual(tween.visualX, 2, "long move begins at its actual origin")
+        assertPlayerCameraLock(f, "multi-cell first frame")
+        f.tweenSystem:update(f.world, Config.MOVE_DURATION / 2)
+        assertEqual(tween.visualX, 5)
+        assertPlayerCameraLock(f, "multi-cell midpoint")
+        f.tweenSystem:update(f.world, Config.MOVE_DURATION)
+        assertPlayerCameraLock(f, "multi-cell completion")
+    end)
+
+    register("moving camera keeps actor, fog and pointer projection aligned", function()
         local Layout = require("src.ui.layout_2k")
         local Coordinates = require("src.core.coordinates")
         local f = createFixture({enemyPosition = {x = 21, y = 20}})
         f.mapRenderer.width, f.mapRenderer.height = 60, 60
         f.inputSystem._screenToWorldTile = require("src.systems.input")._screenToWorldTile
         f.world:setComponent(f.playerId, "Position", {x = 20, y = 20})
+        f.world:addComponent(f.playerId, "Renderable", {tileIndex = 1})
         local tween = {active = true}
         f.world:addComponent(f.playerId, "PositionTween", tween)
         local function noop() end
@@ -998,25 +1126,42 @@ return function(register)
         end}
         f.mapRenderer.draw = noop
         for _, case in ipairs({
-            {0, 0, 0}, {0, -1, 0}, {0, 1, 0}, {-1, 0, -1}, {1, 0, 1},
-            {-0.625, 0.5, -0.625}, {-3, 3, -1}, {3, -3, 1},
+            {0, 0}, {0, -1}, {0, 1}, {-1, 0}, {1, 0}, {-0.625, 0.5},
         }) do
             tween.visualX, tween.visualY = 20 + case[1], 20 + case[2]
-            mx, my = 1280 + (1 - case[3]) * 80, 720
+            mx, my = 1280 + (1 - case[1]) * 80, 720 - case[2] * 80
             env.love.draw()
             local camera = f.inputSystem.renderedCamera
-            assertEqual(camera.x, 20 + case[3])
-            assertEqual(camera.y, 20)
+            assertEqual(camera.x, tween.visualX)
+            assertEqual(camera.y, tween.visualY)
             assertEqual(tween.visualY, 20 + case[2], "camera must not change sprite animation")
+            assertPlayerCameraLock(f, "rendered movement stage")
             assertEqual(projectedX, mx)
             assertEqual(projectedY, my)
-            assertEqual(game.hoveredEntity.id, f.enemyId)
-            local left, top = Coordinates.projectWorldPoint(12 * 16, 12 * 16,
-                camera.offsetX, camera.offsetY, camera.scale)
-            assertTrue(left >= Layout.LOG.x + Layout.LOG.w + 8)
-            assertTrue(left + Layout.FOG.w <= Layout.INSPECT.x - 8)
-            assertTrue(top - 40 >= Layout.BOSS.y + Layout.BOSS.h)
-            assertTrue(top + Layout.FOG.h < Layout.CONSOLE.y)
+            local selectedX, selectedY = f.inputSystem:_screenToWorldTile(mx, my)
+            assertEqual(selectedX, 21, "pointer stays aligned with the projected enemy tile")
+            assertEqual(selectedY, 20, "pointer stays aligned with the projected enemy tile")
+            local hoveredTile, hoveredId = f.inputSystem:getHoveredTarget(mx, my, {
+                isVisible = function(_, x, y) return x == 21 and y == 20 end,
+            })
+            assertEqual(hoveredTile.x, 21)
+            assertEqual(hoveredTile.y, 20)
+            assertEqual(hoveredId, f.enemyId, "fog and hover use the same camera transform")
+            assertTrue(1280 >= Layout.FOG.x and 1280 < Layout.FOG.x + Layout.FOG.w
+                and 720 >= Layout.FOG.y and 720 < Layout.FOG.y + Layout.FOG.h,
+                "the player remains in the unobscured field at every tween stage")
+        end
+
+        for _, delta in ipairs({{4, -3}, {-4, 3}}) do
+            tween.visualX, tween.visualY = 20 + delta[1], 20 + delta[2]
+            mx, my = 1280 + (1 - delta[1]) * 80, 720 - delta[2] * 80
+            env.love.draw()
+            local camera = f.inputSystem.renderedCamera
+            assertEqual(camera.x, tween.visualX, "multi-cell movement is not camera-clamped")
+            assertEqual(camera.y, tween.visualY, "multi-cell movement follows vertically")
+            assertPlayerCameraLock(f, "multi-cell rendered stage")
+            assertEqual(projectedX, mx)
+            assertEqual(projectedY, my)
         end
     end)
 

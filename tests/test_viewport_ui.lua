@@ -21,6 +21,34 @@ return function(register)
         assertEqual(Viewport.worldScale(2560, 1440), 5, "world scale at 2560x1440")
     end)
 
+    register("camera follows the actor's interpolated tile without clamping either axis", function()
+        local Coordinates = require("src.core.coordinates")
+        local position = {x = 30, y = 24}
+        local tween = {active = true}
+        for _, visual in ipairs({
+            {x = 8, y = 12}, {x = 29.25, y = 23.5}, {x = 30, y = 24},
+        }) do
+            tween.visualX, tween.visualY = visual.x, visual.y
+            local cameraX, cameraY = Viewport.cameraPosition(position, tween)
+            assertEqual(cameraX, visual.x, "camera x follows the rendered actor position")
+            assertEqual(cameraY, visual.y, "camera y follows the rendered actor position")
+            local offsetX, offsetY = Coordinates.cameraOffsets(
+                cameraX, cameraY, Viewport.WIDTH, Viewport.HEIGHT, Viewport.WORLD_SCALE
+            )
+            local centerX, centerY = Coordinates.projectWorldPoint(
+                (visual.x - 1) * Coordinates.TILE_SIZE + Coordinates.TILE_SIZE / 2,
+                (visual.y - 1) * Coordinates.TILE_SIZE + Coordinates.TILE_SIZE / 2,
+                offsetX, offsetY, Viewport.WORLD_SCALE
+            )
+            assertEqual(centerX, 1280, "actor tile remains centered horizontally")
+            assertEqual(centerY, 720, "actor tile remains centered vertically")
+        end
+        tween.active = false
+        local cameraX, cameraY = Viewport.cameraPosition(position, tween)
+        assertEqual(cameraX, position.x, "idle camera uses logical position")
+        assertEqual(cameraY, position.y, "idle camera uses logical position")
+    end)
+
     register("presentation maps native 2K to an exact identity", function()
         local transform = Viewport.presentation(2560, 1440)
         assertEqual(transform.scale, 1)

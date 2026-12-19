@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 摄像机移动跟随修复
+
+- 影响的文件: `src/ui/viewport.lua`, `src/systems/tween_system.lua`, `tests/test_controls.lua`, `tests/test_viewport_ui.lua`
+- 摄像机在水平、垂直与多格补间期间直接跟随角色绘制位置；被新移动打断时从当前动画位置续接，避免回跳。
+- 回归覆盖斜向、连续键盘移动、鼠标路径移动、动画中断、多格位移及鼠标/迷雾坐标对齐。
+
 ### M5 幸存者精力基准与狼突收尾
 
 - 影响的文件: `src/main.lua`, `tests/test_story_runtime_callbacks.lua`
