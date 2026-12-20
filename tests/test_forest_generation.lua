@@ -37,6 +37,9 @@ end
 
 local function startVillageRun(game)
     assert(game:initializeFreshRun())
+    assertEqual(game.currentMapType, "village", "the first story scene remains the village")
+    assertEqual(game:getSystem("MapRenderer").forestArtActive, false,
+        "forest atlases are not applied to the initial village")
     chooseStoryId(game, "continue")
     chooseStoryId(game, "sword")
     chooseStoryId(game, "confirm_survivor")

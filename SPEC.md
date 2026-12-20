@@ -97,6 +97,15 @@ Retain the existing turn-based Greatsword combat, wolf ability balance, terrain 
 - Compose for **2560×1440** in borderless desktop fullscreen. Keep the same proportions on other displays without stretching the art or preventing launch. Keep Chinese lettering crisp, panel edges complete and ornament subordinate to the scene. Portraits, text and interaction prompts must not hide the person, object or tactical tile they describe.
 - Support both keyboard and mouse for choosing a survivor, talking, investigating, taking or leaving timber, opening the journal, travelling and confirming departure. Reading or dismissing a panel never also moves the player or spends a combat turn. Escape backs out of the current view or aiming mode before exiting from gameplay.
 
+## Forest — connected terrain and variation
+
+The forest is the first environment in scope. Use native 16 px PixelLab art at the existing integer scale. Choose a grass, dirt and tree master in context before expanding the library. Judge at 2560×1440 with characters and fog, not just in the atlas.
+
+- Connect grass to dense grass, dirt, dry grass, leaf litter and flagstones; dense grass to moss; dirt to gravel and shallows; shallows to deeper water; gravel to flagstones. Share Wang corners. Select compatible boundary families rather than shuffling incompatible edges.
+- Target 124 ground variants and 62 candidate Wang sets across those pairs. Select for quality, not count. Preserve seams when changing interiors. No conspicuous repeating motifs, per-frame randomness or reroll on revisiting the map.
+- Use moisture, elevation, vegetation density and canopy to distinguish clearings, shaded woodland, wet ground and worn paths. Place transparent details from individual blades to multi-cell patches, plus varied trees, shrubs and rocks. Keep paths, targets, pickups and blockers legible. Preserve gameplay, authored story scenes and church transitions.
+- PixelLab production: “额度不够了暂停喊我去充”. Retain job IDs for resumption. Check tiled patches, gameplay tests, an isolated 2K playthrough and independent art review.
+
 ## Story boundaries
 
 - The playable opening begins in Thorsby after the shipwreck. The shipwreck itself awaits the separate account referenced in the story. The full survivor roster, their backgrounds and the exact relationship between turns, travel and days remain open.

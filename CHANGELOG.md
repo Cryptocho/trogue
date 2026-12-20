@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 东侧林地的地表连接与植被
+
+- 影响的文件: `CHANGELOG.md`, `SPEC.md`, `src/main.lua`, `src/systems/map_renderer.lua`, `src/utils/forest_ecology.lua`, `src/assets/forest/ground.lua`, `src/assets/forest/ground.png`, `src/assets/forest/props.lua`, `src/assets/forest/props.png`, `tests/run_tests.lua`, `tests/test_forest_generation.lua`, `tests/test_forest_visuals.lua`
+- 使用 PixelLab 制作十种地表的 124 个变体、62 套四角连接图和 230 个植被、障碍与装饰素材。
+- 根据林冠、植被密度、湿度和高程分布地貌，沿可通行路线铺出通往教堂入口的泥路。同一张地图重访时保持地貌和植被外观，不改变通行规则。
+
 ### 风格化界面素材与布局整合
 
 - 影响的文件: `CHANGELOG.md`, `src/assets/ui/NotoSerifCJKsc-SemiBold.otf`, `src/assets/ui/OFL-NotoSerifCJK.txt`, `src/assets/ui/atlas.png`, `src/assets/ui/belt.png`, `src/assets/ui/binding.png`, `src/assets/ui/blade.png`, `src/assets/ui/camp.png`, `src/assets/ui/carpenter_face.png`, `src/assets/ui/cell.png`, `src/assets/ui/compass.png`, `src/assets/ui/corners.png`, `src/assets/ui/dart.png`, `src/assets/ui/departure.png`, `src/assets/ui/elder_face.png`, `src/assets/ui/embers.png`, `src/assets/ui/empty_armor.png`, `src/assets/ui/empty_helmet.png`, `src/assets/ui/empty_main_hand.png`, `src/assets/ui/empty_off_hand.png`, `src/assets/ui/energy.png`, `src/assets/ui/fang.png`, `src/assets/ui/guard_face.png`, `src/assets/ui/journal.png`, `src/assets/ui/life.png`, `src/assets/ui/omi_face.png`, `src/assets/ui/pack.png`, `src/assets/ui/pine.png`, `src/assets/ui/ruins.png`, `src/assets/ui/socket.png`, `src/assets/ui/smith_face.png`, `src/assets/ui/sprig.png`, `src/assets/ui/swipe.png`, `src/assets/ui/sword_face.png`, `src/assets/ui/vermilion.png`, `src/assets/ui/wash.png`, `src/systems/inventory_ui.lua`, `src/ui/character_modal.lua`, `src/ui/game_hud.lua`, `src/ui/layout_2k.lua`, `src/ui/skin.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `tests/test_hud_art.lua`, `tests/test_icon_registry.lua`

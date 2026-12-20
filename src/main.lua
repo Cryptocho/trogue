@@ -782,7 +782,7 @@ function game:loadChurchMap()
         end
     end
 
-    mapRenderer:loadMap(mapData)
+    mapRenderer:loadMap(mapData, "church")
     local churchPosition = {x = spawnX, y = spawnY}
     self.world:setComponent(players[1].id, "Position", churchPosition)
     self:_clearTransitionTransients()
@@ -819,7 +819,7 @@ function game:returnFromChurch()
     local mapData = copyMapData(state.mapData)
     local returnPos = copyTable(self.playerReturnPos)
 
-    mapRenderer:loadMap(mapData)
+    mapRenderer:loadMap(mapData, "forest")
     mapRenderer.savedMapData = copyMapData(mapData)
     mapRenderer.treeVariantMap = copyTable(state.treeVariantMap)
     mapRenderer.grassVariantMap = copyTable(state.grassVariantMap)
@@ -921,7 +921,7 @@ function love.draw()
             renderSystem:drawGroundItems(
                 game.world, offsetX, offsetY, safeVillage and nil or fogOfWar)
             local trees = sceneArea and {} or
-                mapRenderer:getTreePositions(cameraX, cameraY, offsetX, offsetY)
+                mapRenderer:getTreePositions(cameraX, cameraY, offsetX, offsetY, fogOfWar)
             local entities = renderSystem:getEntityPositions(game.world)
             local storyObjects = game.story and game.storyScene
                 and game.storyScene.objects or {}
@@ -1028,12 +1028,19 @@ function love.draw()
                         -- Skip trees in unexplored areas
                         local treeFogAlpha = fogOfWar and fogOfWar:getFogAlpha(tree.x, tree.y) or 0
                         if treeFogAlpha < 1.0 then
-                            local alpha = 1 - treeFogAlpha
+                            local visibilityAlpha = 1 - treeFogAlpha
+                            local alpha = visibilityAlpha
                             local right, bottom = tree.drawX + tree.w, tree.drawY + tree.h
+                            local anchorTop = bottom - (tree.anchorH or 6)
+                            local keepAnchor = true
                             for _, box in ipairs(protected) do
                                 if (not box.row or box.row < y)
                                     and box.x < right and box.x + box.w > tree.drawX
                                     and box.y < bottom and box.y + box.h > tree.drawY then
+                                    if box.x < right and box.x + box.w > tree.drawX
+                                        and box.y < bottom and box.y + box.h > anchorTop then
+                                        keepAnchor = false
+                                    end
                                     -- Extra clearance for the face, not just a
                                     -- clipped foot, a ground item or a hover.
                                     if box.row and tree.drawY < box.y + box.h / 2
@@ -1050,7 +1057,7 @@ function love.draw()
                                 alpha = math.min(alpha, 0.3)
                             end
                             
-                            mapRenderer:drawSingleTree(tree, alpha)
+                            mapRenderer:drawSingleTree(tree, alpha, keepAnchor, visibilityAlpha)
                         end
                     end
                 end
@@ -1260,7 +1267,7 @@ function game:refreshStoryScene(force)
             end
         end
         if changed then
-            renderer:loadMap(mapData)
+            renderer:loadMap(mapData, area)
             renderer.savedMapData = copyMapData(mapData)
             self.lastMapData = copyMapData(mapData)
             local fog = self:getSystem("FogOfWar")
@@ -1338,7 +1345,7 @@ function game:arriveStoryArea(area, options)
     local renderer = self:getSystem("MapRenderer")
     local fog = self:getSystem("FogOfWar")
     if not renderer then return false, "地图系统不可用" end
-    renderer:loadMap(mapData)
+    renderer:loadMap(mapData, area)
     renderer.savedMapData = copyMapData(mapData)
     if state then
         renderer.treeVariantMap = copyTable(state.treeVariantMap or renderer.treeVariantMap)
@@ -1962,7 +1969,7 @@ function initGameWorld(runId, candidate)
     end
 
     local mapRenderer = game:getSystem("MapRenderer")
-    mapRenderer:loadMap(mapData)
+    mapRenderer:loadMap(mapData, candidate.storyArea or "forest")
     mapRenderer.savedMapData = copyMapData(mapData)
 
     local fogOfWar = game:getSystem("FogOfWar")
