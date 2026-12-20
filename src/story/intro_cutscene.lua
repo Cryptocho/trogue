@@ -1,21 +1,41 @@
 -- Timeline for the prologue opening cutscene: after the shipwreck, Omius
--- clears the last three will-less souls from the ruins of Thorsby before
--- calling out to the survivors. Pure time queries, no love.* here, so the
--- choreography can be tested headlessly and sampled by the render layer.
+-- walks east into the ruins of Thorsby, the three wandering souls notice him
+-- and turn hostile, and he cuts them down one by one before calling out to
+-- the survivors. Pure time queries, no love.* here, so the choreography can
+-- be tested headlessly and sampled by the render layer.
 local Cutscene = {}
 
-Cutscene.DURATION = 8.05
+-- Lead-in added before the original stand-off: walk-in plus the hostile beat.
+Cutscene.SHIFT = 1.4
+Cutscene.DURATION = 8.05 + 1.4
 Cutscene.SKIP_AFTER = 0.35
 -- Closer cinematic framing: 20/3 world scale keeps 4 screen px per source px.
 Cutscene.ZOOM = 4 / 3
 
--- Feet anchors in fractional tile coordinates. Omius ends exactly on his
--- authored village anchor so the hand-off to the normal scene is seamless.
+-- Feet anchors in fractional tile coordinates. Omius starts west of his
+-- village anchor and walks right to it so the hand-off is seamless.
 Cutscene.OMIUS = {x = 20.0, y = 12.0}
 Cutscene.HOME_CAMERA = {x = 20.0, y = 13.0}
 Cutscene.BAR_HEIGHT = 140
 
--- Frame indices in assets/story/omi_blade.png (12 cells of 80x80).
+-- Walk-in: 2.55 s on foot covers three complete 0.85 s cycles, starting with
+-- the west foot and landing the last step just as he reaches the anchor.
+Cutscene.WALK = {
+    from = {x = 17.05, y = 12.18},
+    to = {x = 20.0, y = 12.0},
+    beginAt = 0.25,
+    endAt = 2.80,
+    frames = 8,       -- cells in assets/story/omi_walk.png
+    cycle = 0.85,     -- full two-step cycle in seconds
+    settle = 0.26,    -- cross-fade from the walk pose into the ready guard
+}
+
+-- Hostility marks above the three souls, staggered left to right.
+Cutscene.HOSTILE_AT = 3.02
+Cutscene.HOSTILE_STAGGER = 0.13
+
+-- Frame indices in assets/story/omi_blade.png (12 cells of 80x80) plus the
+-- breathing variants; assets/story/omi_walk.png holds the 8 walking cells.
 Cutscene.POSE = {
     ready = 0, windup1 = 1, slash1 = 2, follow1 = 3,
     windup2 = 4, slash2 = 5, follow2 = 6,
@@ -29,33 +49,37 @@ local READY_BREATH = {0, 12, 0, 13}
 
 -- Pose switches: anticipation, strike, follow-through, recovery.
 local POSE_KEYS = {
-    {0.00, 0}, {2.52, 0}, {2.64, 1}, {2.90, 1}, {2.96, 2}, {3.12, 3}, {3.40, 3},
-    {3.54, 4}, {4.02, 4}, {4.12, 5}, {4.28, 6}, {4.54, 6}, {4.68, 7},
-    {5.30, 7}, {5.36, 8}, {5.56, 9}, {5.84, 9}, {6.00, 10}, {6.55, 0},
-    {7.10, 11}, {7.45, 0},
+    {0.00, 0}, {3.92, 0}, {4.04, 1}, {4.30, 1}, {4.36, 2}, {4.52, 3}, {4.80, 3},
+    {4.94, 4}, {5.42, 4}, {5.52, 5}, {5.68, 6}, {5.94, 6}, {6.08, 7},
+    {6.70, 7}, {6.76, 8}, {6.96, 9}, {7.24, 9}, {7.40, 10}, {7.95, 0},
+    {8.50, 11}, {8.85, 0},
 }
 
-local IDLE_FADE_START = 7.45
+local IDLE_FADE_START = 8.85
 local IDLE_FADE_TIME = 0.5
 
 -- Three strikes, one soul each, with distinct approaches and finish weight.
+-- Each soul drifts in while Omius walks, hovers, turns hostile, then lunges.
 Cutscene.kills = {
     {
-        id = 1, t = 3.06,
+        id = 1, t = 4.46,
         spawn = {x = 17.8, y = 10.0}, hover = {x = 18.55, y = 10.72},
         hoverAt = 2.35, to = {x = 19.02, y = 11.28}, lunge = 0.60,
+        hostileAt = 3.02,
         arcRot = -140, arcScale = 1.0, shake = 0.055, flash = 0.16, wisps = 11,
     },
     {
-        id = 2, t = 4.24,
+        id = 2, t = 5.64,
         spawn = {x = 23.4, y = 14.6}, hover = {x = 22.10, y = 13.90},
-        hoverAt = 3.45, to = {x = 20.95, y = 12.95}, lunge = 0.56,
+        hoverAt = 2.45, to = {x = 20.95, y = 12.95}, lunge = 0.56,
+        hostileAt = 3.15,
         arcRot = 40, arcScale = 0.95, shake = 0.062, flash = 0.18, wisps = 12,
     },
     {
-        id = 3, t = 5.48,
+        id = 3, t = 6.88,
         spawn = {x = 24.2, y = 10.9}, hover = {x = 22.85, y = 11.55},
-        hoverAt = 4.70, to = {x = 21.55, y = 11.98}, lunge = 0.50,
+        hoverAt = 2.56, to = {x = 21.55, y = 11.98}, lunge = 0.50,
+        hostileAt = 3.28,
         arcRot = -34, arcScale = 1.15, shake = 0.10, flash = 0.30, wisps = 18,
     },
 }
@@ -63,26 +87,31 @@ Cutscene.kills = {
 -- One-shot audio cues fired once as the clock passes them.
 Cutscene.cues = {
     {0.18, "intro"},
-    {2.50, "blade_draw"},
-    {2.96, "blade_slash"},
-    {3.06, "soul_shatter"},
-    {4.12, "blade_slash"},
-    {4.24, "soul_shatter"},
-    {5.36, "blade_slash"},
-    {5.48, "soul_shatter"},
+    {0.25, "step"}, {0.675, "step"}, {1.10, "step"}, {1.525, "step"},
+    {1.95, "step"}, {2.375, "step"}, {2.80, "step"},
+    {3.02, "hostile"},
+    {3.90, "blade_draw"},
+    {4.36, "blade_slash"}, {4.46, "soul_shatter"},
+    {5.52, "blade_slash"}, {5.64, "soul_shatter"},
+    {6.76, "blade_slash"}, {6.88, "soul_shatter"},
 }
 
--- Slow camera drift around the ruins; shake is layered on top.
+-- Slow camera drift around the ruins; shake is layered on top. The first
+-- keys pan with Omius as he walks in from the west.
 local CAMERA_KEYS = {
-    {0.0, 19.70, 12.40},
-    {2.4, 19.98, 12.66},
-    {3.2, 19.86, 12.56},
-    {3.6, 20.02, 12.72},
-    {4.4, 20.14, 12.84},
-    {5.0, 20.02, 12.74},
-    {5.75, 20.20, 12.86},
-    {7.2, 20.00, 13.00},
-    {8.05, 20.00, 13.00},
+    {0.00, 18.45, 12.30},
+    {0.95, 18.88, 12.44},
+    {1.85, 19.40, 12.60},
+    {2.80, 19.92, 12.74},
+    {3.40, 19.90, 12.62},
+    {3.80, 19.98, 12.66},
+    {4.60, 19.86, 12.56},
+    {5.00, 20.02, 12.72},
+    {5.80, 20.14, 12.84},
+    {6.40, 20.02, 12.74},
+    {7.15, 20.20, 12.86},
+    {8.60, 20.00, 13.00},
+    {9.45, 20.00, 13.00},
 }
 
 local ARC_LEAD = 0.13
@@ -183,6 +212,45 @@ function Cutscene.update(game, dt)
     if cue.elapsed >= duration then Cutscene.complete(game) end
 end
 
+-- Feet position of Omius during the walk-in, in fractional tile coordinates.
+function Cutscene.omiusAt(t)
+    local walk = Cutscene.WALK
+    local f = clamp01((t - walk.beginAt) / (walk.endAt - walk.beginAt))
+    local s = smooth(f)
+    return lerp(walk.from.x, walk.to.x, s), lerp(walk.from.y, walk.to.y, s)
+end
+
+-- Cross-fade weight of the walking art (0 before/after, 1 while on foot).
+function Cutscene.walkWeight(t)
+    local walk = Cutscene.WALK
+    if t <= walk.beginAt - 0.12 or t >= walk.endAt + walk.settle then return 0 end
+    local rampIn = smooth((t - (walk.beginAt - 0.12)) / 0.12)
+    local rampOut = 1 - smooth((t - walk.endAt) / walk.settle)
+    return math.min(rampIn, rampOut)
+end
+
+-- Cell index in the 8-frame walk strip at the given time.
+function Cutscene.walkFrame(t)
+    local walk = Cutscene.WALK
+    local step = walk.cycle / walk.frames
+    return floor(math.max(0, t - walk.beginAt) / step) % walk.frames
+end
+
+-- Footfall beats (seconds) and leading foot side (+1 right, -1 left) during
+-- the walk-in; every half cycle a boot meets the dust.
+function Cutscene.footfalls()
+    local walk = Cutscene.WALK
+    local list = {}
+    local k = 0
+    while true do
+        local at = walk.beginAt + k * walk.cycle / 2
+        if at > walk.endAt + 0.001 then break end
+        list[#list + 1] = {t = at, side = (k % 2 == 0) and 1 or -1}
+        k = k + 1
+    end
+    return list
+end
+
 -- Sword pose for the elapsed time: discrete pixel-art frame switches plus a
 -- late cross-fade back to Omius's normal idle art.
 function Cutscene.poseAt(t)
@@ -219,6 +287,16 @@ function Cutscene.soulAt(kill, t, index)
     return x, y
 end
 
+-- Age in seconds since the hostility mark popped over this soul, or nil
+-- before it happens (and while the soul is still a calm drifting shade).
+function Cutscene.hostileAge(kill, t, index)
+    index = index or kill.id or 1
+    local at = kill.hostileAt or (Cutscene.HOSTILE_AT + (index - 1) * Cutscene.HOSTILE_STAGGER)
+    local age = t - at
+    if age < 0 then return nil end
+    return age
+end
+
 -- Progress 0..1 of the crescent slash effect for a kill, or nil when idle.
 function Cutscene.arcAt(kill, t)
     local start = kill.t - ARC_LEAD
@@ -244,10 +322,11 @@ function Cutscene.barHeight(t)
     return Cutscene.BAR_HEIGHT * easeOut(t / 0.82)
 end
 
--- Location slate (top-left) fades in, holds, fades out before the first cut.
+-- Location slate (top-left) fades in, holds through the walk and clears
+-- before the hostility marks pop.
 function Cutscene.slateAlpha(t)
     local fadeIn = smooth((t - 0.55) / 0.5)
-    local fadeOut = 1 - smooth((t - 2.35) / 0.5)
+    local fadeOut = 1 - smooth((t - 2.30) / 0.5)
     return math.min(fadeIn, fadeOut)
 end
 

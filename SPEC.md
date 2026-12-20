@@ -17,7 +17,7 @@ The player can investigate the missing convoy, decide what to bring back, and se
 
 ## M5.1 — A voice among the ruins
 
-After the shipwreck, 奥米乌斯 reaches Thorsby. The player watches a short, staged cutscene in the ruins: three 游魂 close in, and 奥米乌斯 cuts them down one at a time before lowering his greatsword. A dialogue box then appears over the scene, types out his call to the people in hiding, and waits for the player to click (or press Enter/Space) to continue:
+After the shipwreck, 奥米乌斯 walks into the ruins of Thorsby from the west. Three 游魂 drift in as he arrives; a crimson hostility mark pops over each shade's head one by one, they stiffen, and 奥米乌斯 cuts them down one at a time before lowering his greatsword. A dialogue box then appears over the scene, types out his call to the people in hiding, and waits for the player to click (or press Enter/Space) to continue:
 
 > Come out, anyboby alive?
 >

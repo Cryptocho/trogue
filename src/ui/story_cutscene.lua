@@ -85,12 +85,28 @@ local function drawSouls(game, t, ox, oy)
         if sx then
             local x, y = feet(sx, sy, ox, oy)
             local charge = clamp01((t - (kill.t - 0.24)) / 0.24)
+            local hostileAge = IntroCutscene.hostileAge(kill, t, index)
+            local aggro = hostileAge and clamp01(hostileAge / 0.16) or 0
             local phase = t + index * 1.7
             local bob = (1.4 + 1.1 * sin(phase * 3.1)) * (1 - charge * 0.55)
+            if aggro > 0 then
+                -- Once marked hostile the shade stiffens and shudders.
+                bob = bob * (1 - 0.25 * aggro) + 0.45 * aggro * sin(t * 15 + index * 2.1)
+                x = x + 0.10 * aggro * (1 - charge) * sin(t * 41 + index * 2.3)
+            end
             y = y - max(0, bob) * 0.6
             shade(x, y - 1, 29, 9, 0.7)
+            local pulse = 1 + 0.16 * aggro * sin(t * 8.5 + index * 1.7)
             light(x, y - 10, 68 + 26 * charge, 78 + 26 * charge,
-                0.22 + 0.32 * charge, true)
+                (0.22 + 0.32 * charge + 0.09 * aggro) * pulse, true)
+            if aggro > 0 then
+                local g = love.graphics
+                g.setBlendMode('add')
+                g.setColor(0.95, 0.28, 0.18, 0.10 * aggro * (0.75 + 0.25 * sin(t * 8.5 + index)))
+                local gw = 64 + 10 * sin(t * 8.5 + index)
+                Images.draw('bloom', x - gw / 2, y - 10 - gw / 2, gw / 116, gw / 116)
+                g.setBlendMode('alpha')
+            end
             stamp('soul', x, y, 3, floor((game.storyClock * 8 + index * 2) % 9), 1)
             if charge > 0 then
                 drawImage('blade_glint', x, y - 26, 0.11 + 0.06 * charge,
@@ -100,14 +116,95 @@ local function drawSouls(game, t, ox, oy)
     end
 end
 
-local function drawOmi(game, t, ox, oy)
-    local x, y = feet(IntroCutscene.OMIUS.x, IntroCutscene.OMIUS.y, ox, oy)
-    shade(x, y - 1, 35, 10, 0.92)
-    local frame, idle = IntroCutscene.poseAt(t)
-    if idle < 1 then
-        stamp('omi_blade', x, y, 3, frame, 1 - idle)
+-- A crimson alert sigil pops over each soul's head as it turns hostile, then
+-- rides the shade until the blade shatters it.
+local function drawHostileMarks(game, t, ox, oy)
+    local g = love.graphics
+    for index, kill in ipairs(IntroCutscene.kills) do
+        local age = IntroCutscene.hostileAge(kill, t, index)
+        local deadAge = t - kill.t
+        if age and deadAge < 0.20 then
+            local sx, sy
+            if deadAge >= 0 then
+                sx, sy = kill.to.x, kill.to.y
+            else
+                sx, sy = IntroCutscene.soulAt(kill, t, index)
+            end
+            if sx then
+                local x, y = feet(sx, sy, ox, oy)
+                local markY = y - 26.5 - 0.45 * sin(t * 2.3 + index * 1.6)
+                local alpha, scale = 1, 1
+                if age < 0.14 then
+                    local k = age / 0.14
+                    scale = 0.28 + (1.26 - 0.28) * easeOut(k)
+                    alpha = clamp01(age / 0.05)
+                elseif age < 0.30 then
+                    local k = (age - 0.14) / 0.16
+                    scale = 1.26 + (1.0 - 1.26) * easeOut(k)
+                else
+                    local pulse = sin((age - 0.30) * 7.5 + index * 1.9)
+                    scale = 1 + 0.05 * pulse
+                    markY = markY - 0.4 * pulse
+                end
+                if deadAge >= 0 then
+                    local k = deadAge / 0.20
+                    alpha = alpha * (1 - k)
+                    scale = scale * (1 + 0.35 * k)
+                    markY = markY - 3.0 * easeOut(k)
+                end
+                if alpha > 0.01 then
+                    -- Red bloom behind the badge and a brief shock ring on pop.
+                    g.setBlendMode('add')
+                    g.setColor(0.95, 0.26, 0.16, 0.22 * alpha * (0.8 + 0.2 * sin(t * 9 + index)))
+                    local gw = 46 * scale
+                    Images.draw('bloom', x - gw / 2, markY - gw / 2, gw / 116, gw / 116)
+                    g.setBlendMode('alpha')
+                    if age < 0.32 then
+                        local p = age / 0.32
+                        local ring = 0.10 + 0.34 * easeOut(p)
+                        g.setBlendMode('add')
+                        drawImage('soul_ring', x, markY, ring, ring, nil, 0,
+                            (1 - p) ^ 1.4 * 0.85, {1, 0.38, 0.28})
+                        g.setBlendMode('alpha')
+                    end
+                    drawImage('hostile_mark', x, markY, 0.46 * scale, 0.46 * scale,
+                        nil, 0, alpha)
+                end
+            end
+        end
     end
-    if idle > 0 then
+end
+
+-- Small dust puffs kicked up as Omius' boots meet the road.
+local function drawFootDust(t, ox, oy)
+    for _, step in ipairs(IntroCutscene.footfalls()) do
+        local age = t - step.t
+        if age >= 0 and age < 0.36 then
+            local p = age / 0.36
+            local fx, fy = IntroCutscene.omiusAt(step.t)
+            local x, y = feet(fx, fy, ox, oy)
+            local w, h = 11 + 13 * p, 5 + 5 * p
+            drawImage('dust', x + step.side * 3.2, y - 3 - 2.4 * p,
+                w / 68, h / 50, nil, 0, (1 - p) ^ 1.5 * 0.42, {0.82, 0.78, 0.72})
+        end
+    end
+end
+
+local function drawOmi(game, t, ox, oy)
+    local px, py = IntroCutscene.omiusAt(t)
+    local x, y = feet(px, py, ox, oy)
+    drawFootDust(t, ox, oy)
+    shade(x, y - 1, 35, 10, 0.92)
+    local walk = IntroCutscene.walkWeight(t)
+    local frame, idle = IntroCutscene.poseAt(t)
+    local poseAlpha = (1 - idle) * (1 - walk)
+    if poseAlpha > 0.01 then
+        stamp('omi_blade', x, y, 3, frame, poseAlpha)
+    end
+    if walk > 0.01 then
+        stamp('omi_walk', x, y, 3, IntroCutscene.walkFrame(t), walk)
+    end
+    if idle > 0.01 then
         local cycle = floor((game.storyClock or t) * 6 + 8) % 32
         local reach = 7
         local bframe = 0
@@ -115,7 +212,7 @@ local function drawOmi(game, t, ox, oy)
         stamp('omi', x, y, 3, bframe, idle)
     end
     -- Steel catches the light as the blade comes clear of its rest.
-    local glint = glowAlpha(t, 2.58, 2.96)
+    local glint = glowAlpha(t, 3.98, 4.36)
     if glint > 0 then
         local gx, gy = x + 12.4, y - 21.6
         local size = 0.10 + 0.10 * glint
@@ -123,7 +220,7 @@ local function drawOmi(game, t, ox, oy)
             0.85 * glint, {0.86, 0.97, 1})
     end
     -- A second, smaller flash when the last soul breaks apart.
-    local after = glowAlpha(t, 5.46, 5.9)
+    local after = glowAlpha(t, 6.86, 7.3)
     if after > 0 then
         local gx, gy = x + 6, y - 20
         local size = 0.08 + 0.08 * after
@@ -240,6 +337,7 @@ function CutsceneView.drawWorld(game, ox, oy)
         local age = IntroCutscene.impactAge(kill, t)
         if age then drawBurst(kill, age, ox, oy) end
     end
+    drawHostileMarks(game, t, ox, oy)
     g.setColor(1, 1, 1, 1)
     g.setBlendMode('alpha')
 end

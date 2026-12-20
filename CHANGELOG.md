@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 序章过场：奥米乌斯走入废墟与游魂敌意标志
+
+- 影响的文件: `src/story/intro_cutscene.lua`, `src/ui/story_cutscene.lua`, `src/story/audio.lua`, `src/assets/story/omi_walk.png` (新建), `src/assets/story/hostile_mark.png` (新建), `tests/test_intro_cutscene.lua`, `tests/test_story_audio.lua`, `SPEC.md`
+- 开场先加 1.4 秒入场：奥米乌斯沿 8 帧行走条从西侧 (17.05, 12.18) 走到村中锚点 (20.0, 12.0)，落脚扬起尘土并配 7 声脚步音效；镜头随他平移，到位后交叉淡入持剑待机姿态，三段斩杀与音频时间整体顺延 1.4 秒（总时长 9.45 秒）。
+- 三个游魂在他走近时依次飘入；2.80 秒到位后从 3.02 秒起，每个游魂头顶错开 0.13 秒弹出赤红「敌意」标志（弹出回弹、脉冲浮动、红色泛光与冲击环），被标记的游魂僵直颤抖、幽光加深，并伴随一次敌意音效；随后无缝接上原三段斩杀编排。
+- 新增 8 格行走像素条 `omi_walk.png`（每格 80×80）与 32×38 敌意标志 `hostile_mark.png`；`src/story/audio.lua` 新增程序化 `step`、`hostile` 音效，`src/ui/story_cutscene.lua` 增加角色行走绘制、敌意标志层与脚步尘土。
+- `tests/test_intro_cutscene.lua` 新增「开篇向右走到锚点」「三魂依次标记敌意后俯冲」「音频 cue 只触发一次」用例；全量 **230 tests, 0 failures**，隔离烟测 2560×1440 通过，隔离实机 2K 连续取帧核对行走、敌意标志与三段斩杀的衔接。
+
 ### 序章开场 CG 与点击继续对话
 
 - 影响的文件: `src/story/intro_cutscene.lua` (新建), `src/ui/story_cutscene.lua` (新建), `src/assets/story/omi_blade.png` (新建), `src/assets/story/sword_arc.png` (新建), `src/assets/story/soul_ring.png` (新建), `src/assets/story/soul_wisp.png` (新建), `src/assets/story/blade_glint.png` (新建), `src/main.lua`, `src/ui/story_view.lua`, `src/ui/story_art.lua`, `src/ui/story_layout.lua`, `src/core/story_controls.lua`, `src/story/audio.lua`, `src/runtime_smoke.lua`, `tests/test_intro_cutscene.lua` (新建), `tests/test_story_audio.lua`, `tests/run_tests.lua`, `SPEC.md`, `AGENTS.md`

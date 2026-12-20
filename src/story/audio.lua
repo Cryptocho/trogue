@@ -19,6 +19,8 @@ local CLIPS = {
     reward     = {duration = 0.92, gain = 0.24, voices = 2},
     depart     = {duration = 1.45, gain = 0.22, voices = 2},
     intro      = {duration = 0.72, gain = 0.20, voices = 2},
+    step       = {duration = 0.16, gain = 0.16, voices = 3},
+    hostile    = {duration = 0.92, gain = 0.32, voices = 2},
     blade_draw = {duration = 0.42, gain = 0.34, voices = 3},
     blade_slash = {duration = 0.40, gain = 0.42, voices = 3},
     soul_shatter = {duration = 0.95, gain = 0.38, voices = 4},
@@ -148,6 +150,22 @@ local function render(name, t, duration, noiseLow, noiseMid, noiseHigh)
         local low = math.sin(TAU * (92 * t - 13 * t * t)) * 0.09
         local high = math.sin(TAU * 184 * t + 0.7) * 0.025
         return e * (low + high + noiseMid(t) * 0.025)
+    elseif name == "step" then
+        -- A soft boot on ash and gravel: short low thud with dry grit.
+        local decay = math.exp(-24 * t) * fadeOut(t, duration, 0.05)
+        local thud = math.sin(TAU * (118 * t - 38 * t * t)) * 0.15
+        local grit = noiseMid(t) * 0.07 + noiseHigh(t) * 0.08 * math.exp(-40 * t)
+        return (thud + grit) * decay
+    elseif name == "hostile" then
+        -- Dissonant swell when the shades mark Omius: a low growl under a
+        -- beating minor-second pair and a rising breath of cold air.
+        e = envelope(t, duration, 0.09, 0.5)
+        local u = clamp(t / duration, 0, 1)
+        local low = math.sin(TAU * (82 * t - 15 * t * t)) * 0.17
+        local dread = (math.sin(TAU * 311 * t) + math.sin(TAU * 329 * t + 0.5)) * 0.055
+            + math.sin(TAU * (622 * t + 40 * t * t) + 0.2) * 0.026 * u
+        local breath = noiseHigh(t) * 0.075 * (0.35 + u)
+        return e * (low + dread + breath + noiseMid(t) * 0.03)
     elseif name == "blade_draw" then
         -- Steel leaving the scabbard: a short bright scrape and a ringing edge.
         local ring = math.sin(TAU * 2480 * t) * 0.075
@@ -427,7 +445,7 @@ end
 
 Audio.CUES = {
     "howl", "claw", "pounce", "distant", "fire", "hammer", "page",
-    "timber", "reward", "depart", "intro",
+    "timber", "reward", "depart", "intro", "step", "hostile",
     "blade_draw", "blade_slash", "soul_shatter",
 }
 Audio.SAMPLE_RATE = SAMPLE_RATE

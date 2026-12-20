@@ -90,8 +90,8 @@ local function addTests(register)
         local dx, dy = Cutscene.shakeAt(Cutscene.kills[3].t + 0.02)
         truthy(math.abs(dx) + math.abs(dy) > 0.005, "impact shakes the frame")
         local cx, cy = Cutscene.cameraAt(0)
-        near(cx, 19.70, 0.02)
-        near(cy, 12.40, 0.02)
+        near(cx, 18.45, 0.02)
+        near(cy, 12.30, 0.02)
         local ex, ey = Cutscene.cameraAt(Cutscene.DURATION)
         near(ex, Cutscene.HOME_CAMERA.x, 0.0001)
         near(ey, Cutscene.HOME_CAMERA.y, 0.0001)
@@ -100,6 +100,77 @@ local function addTests(register)
         near(Cutscene.zoomScale({storyIntro = {phase = "ready", dialogueT = 0.21}}), 1 + (Cutscene.ZOOM - 1) * 0.5, 0.0001)
         near(Cutscene.zoomScale({storyIntro = {phase = "ready", dialogueT = 0.6}}), 1, 0.0001)
         near(Cutscene.zoomScale({storyIntro = {phase = "ready"}}), 1, 0.0001)
+    end)
+
+    register("the opening starts with Omius walking right to his anchor", function()
+        local walk = Cutscene.WALK
+        truthy(walk.from.x < walk.to.x, "he walks toward the right")
+        truthy(walk.endAt > walk.beginAt + 2, "the walk-in gets real screen time")
+        truthy(walk.endAt < Cutscene.HOSTILE_AT, "the hostile beat follows the walk")
+        local startX, startY = Cutscene.omiusAt(0)
+        near(startX, walk.from.x, 0.0001)
+        near(startY, walk.from.y, 0.0001)
+        local endX, endY = Cutscene.omiusAt(walk.endAt)
+        near(endX, Cutscene.OMIUS.x, 0.0001)
+        near(endY, Cutscene.OMIUS.y, 0.0001)
+        local lastX = -math.huge
+        for step = 0, 24 do
+            local t = walk.beginAt + (walk.endAt - walk.beginAt) * step / 24
+            local x = Cutscene.omiusAt(t)
+            truthy(x >= lastX, "position advances monotonically during the walk")
+            lastX = x
+        end
+        local midX = Cutscene.omiusAt((walk.beginAt + walk.endAt) / 2)
+        truthy(midX > walk.from.x and midX < walk.to.x, "midway he is between start and anchor")
+
+        near(Cutscene.walkWeight(0), 0, 0.0001, "standing ready before the walk")
+        near(Cutscene.walkWeight((walk.beginAt + walk.endAt) / 2), 1, 0.0001)
+        near(Cutscene.walkWeight(walk.endAt + walk.settle + 0.01), 0, 0.0001,
+            "walk art fades out after he stops")
+        local settling = Cutscene.walkWeight(walk.endAt + walk.settle * 0.5)
+        truthy(settling > 0.01 and settling < 0.99, "smooth hand-off into the ready guard")
+        truthy(Cutscene.walkWeight(Cutscene.kills[1].t - 0.1) == 0,
+            "no walk art once the fight begins")
+
+        local cells = walk.cycle / walk.frames
+        truthy(Cutscene.walkFrame(walk.beginAt) == 0)
+        truthy(Cutscene.walkFrame(walk.beginAt + cells * 1.5) == 1)
+        truthy(Cutscene.walkFrame(walk.beginAt + walk.cycle) == 0,
+            "the walk cycle loops every 0.85 seconds")
+        for step = 0, 30 do
+            local frame = Cutscene.walkFrame(walk.beginAt + step * 0.09)
+            truthy(frame >= 0 and frame < walk.frames)
+        end
+
+        local falls = Cutscene.footfalls()
+        truthy(#falls == 7, "six steps and the final plant while crossing 2.55 seconds")
+        near(falls[1].t, walk.beginAt, 0.0001)
+        truthy(falls[#falls].t <= walk.endAt + 0.001)
+        for i = 2, #falls do
+            truthy(falls[i].t > falls[i - 1].t, "footfalls are ordered")
+            truthy(falls[i].side == -falls[i - 1].side, "left and right feet alternate")
+        end
+    end)
+
+    register("three souls drift in, mark hostile one by one, then lunge", function()
+        local previous = -math.huge
+        for index, kill in ipairs(Cutscene.kills) do
+            local at = kill.hostileAt or (Cutscene.HOSTILE_AT + (index - 1) * Cutscene.HOSTILE_STAGGER)
+            truthy(at > Cutscene.WALK.endAt, "a soul never turns hostile mid-walk")
+            truthy(at > previous, "hostile marks pop in sequence")
+            previous = at
+            truthy(Cutscene.hostileAge(kill, at - 0.01, index) == nil, "no mark before its beat")
+            near(Cutscene.hostileAge(kill, at + 0.2, index), 0.2, 0.0001)
+            truthy(at < kill.t - (kill.lunge or 0.55),
+                "the mark appears while the soul still hovers, before the lunge")
+            local hx, hy = Cutscene.soulAt(kill, at, index)
+            truthy(hx and hy, "the soul is already hovering when marked")
+            near(hx, kill.hover.x, 0.35)
+            near(hy, kill.hover.y, 0.35)
+            truthy(at < kill.t - 0.8, "there is a stand-off beat before the first cut")
+        end
+        truthy(Cutscene.kills[3].hostileAt < Cutscene.kills[1].t - 0.8,
+            "all three marks are up before the blade answers")
     end)
 
     register("cutscene update fires every audio cue once and clears the souls at the hand-off", function()
@@ -119,6 +190,8 @@ local function addTests(register)
         end
         truthy(counts.blade_slash == 3 and counts.soul_shatter == 3)
         truthy(counts.intro == 1 and counts.blade_draw == 1)
+        truthy(counts.hostile == 1, "one dread swell when the marks pop")
+        truthy(counts.step == #Cutscene.footfalls(), "one soft boot per footfall")
         local total = #game.cues
         Cutscene.update(game, 0.5)
         truthy(#game.cues == total, "ready state must not replay cues")
