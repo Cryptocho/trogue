@@ -18,6 +18,7 @@ local InventoryUI = require("src.systems.inventory_ui")
 local FogOfWar = require("src.systems.fog_of_war")
 local Greatsword = require("src.core.greatsword")
 local WolfAbilities = require("src.core.wolf_abilities")
+local BanditAbilities = require("src.core.bandit_abilities")
 local BossPlacement = require("src.core.boss_placement")
 local ForestPassage = require("src.core.forest_passage")
 local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
@@ -472,6 +473,7 @@ function game:initializeFreshRun()
     self.world.ruleEngine = self.ruleEngine
     Greatsword.register(self.ruleEngine)
     WolfAbilities.register(self.ruleEngine)
+    BanditAbilities.register(self.ruleEngine)
 
     local candidate = {
         storyArea = self.currentMapType,
@@ -1077,7 +1079,7 @@ function love.draw()
             return not fogOfWar or fogOfWar:isVisible(tileX, tileY)
         end
         local sceneArea = game.story and (game.currentMapType == "village"
-            or game.currentMapType == "convoy")
+            or game.currentMapType == "convoy" or game.currentMapType == "bandit_camp")
         local safeVillage = game.story and game.currentMapType == "village"
         local function storyVisible(tileX, tileY)
             if safeVillage then return true end
@@ -1367,6 +1369,12 @@ function game:_buildStoryArea(area)
         local scene = StoryScenes.build(view)
         return scene, nil, state
     end
+    if area == "bandit_camp" and not (state and state.scene) then
+        local view = copyTable(self.story)
+        view.area = area
+        local scene = StoryScenes.build(view)
+        return scene, nil, state
+    end
 
     if state and state.scene and area ~= "church" then
         local scene = copyTable(state.scene)
@@ -1425,7 +1433,8 @@ function game:refreshStoryScene(force)
     local signature = storySceneSignature(self.story) .. "|map=" .. tostring(self.currentMapType)
     if not force and self._storySceneSignature == signature then return false end
     local area = self.currentMapType
-    if area ~= "village" and area ~= "convoy" and area ~= "forest" and area ~= "church" then
+    if area ~= "village" and area ~= "convoy" and area ~= "forest" and area ~= "church"
+        and area ~= "bandit_camp" then
         return false
     end
     local scene, reason = self:_buildStoryArea(area)

@@ -177,7 +177,7 @@ TurnEnd (priority=100)
 
 当前有两种地图体系 (`game.currentMapType`)：
 
-- **M5 故事场景** (`village` / `convoy` / `church` / `forest`)：由 `src/story/` 与 `src/ui/story_art.lua` 驱动，场景状态存 `game.storyAreaStates[area]`，经 `arriveStoryArea()` 切换；`village`/`convoy` 由 `StoryScenes.build` 生成地图，`church`/`forest` 仍走 `MapGenerator` / `ForestPassage`。
+- **M5 故事场景** (`village` / `convoy` / `church` / `forest` / `bandit_camp`)：由 `src/story/` 与 `src/ui/story_art.lua` 驱动，场景状态存 `game.storyAreaStates[area]`，经 `arriveStoryArea()` 切换；`village`/`convoy`/`bandit_camp` 由 `StoryScenes.build` 生成地图，`church`/`forest` 仍走 `MapGenerator` / `ForestPassage`。
 - **Thorsby 自由探索像素村** (`thorsby`)：`MapGenerator.generateMap("thorsby", 54, 42)` 返回 `src/data/thorsby.lua` 的固定 54×42 地图，`E` 在南侧小径尽头；从森林的 `V` 路牌（`placeVillageEntrance` 沿步行 BFS 放在出生点约 6 格处、离教堂 ≥4 格）踏入进入。
 
 - 森林 `V` 切换：`loadVillageMap()` 在故事模式下用 `_captureStoryArea()` 把冻结的森林存进 `storyAreaStates.forest`（无 `game.story` 的测试环境回退到 `_captureForestState()` 并存 `forestState`）；`returnFromVillage()` 恢复地图、树变体、实体、Buff 来源、Boss 引用与已探索格（故事模式经 `_restoreStoryAreaEntities()`）。入口无安全落点时置 `_blockedVillageEntry`，离开触发格后重试。教堂 `E` 仍走 `loadChurchMap()` / `returnFromChurch()`。
@@ -186,6 +186,8 @@ TurnEnd (priority=100)
 - 故事模式下 Thorsby 内按 M 不打开故事地图（`openStoryMap` 直接返回 false，StoryView HUD 隐藏地图快捷键并显示「索尔比」标题）；`refreshStoryScene` 在 `thorsby` 时直接跳过，避免尝试把村庄当地图故事场景重建。
 - 篝火：`Thorsby.fires` 位置在 `MapRenderer:drawVillage` 地面层叠加 `fire_glow.png`（additive、闪烁），篝火物件用 `campfire_sheet.png` 9 帧 `villageFireQuads` 按 9fps 播放；`villageFireFrame` 在每帧 `drawVillage` 内更新。
 - 村民：`game:spawnVillageNpcs()` 按 `Thorsby.npcs` 生成 `Position + Solid + Renderable + Npc` 实体（**不是** `Actor`，不参与回合/AI/攻击/瞄准，`MovementSystem` 通过 Solid 阻挡）；`returnFromVillage` 离开前 despawn 村庄全部非玩家实体。`RenderSystem:getEntityPositions` 已纳入 `Npc`。
+- 强盗营地 (`bandit_camp`)：`story.phase == "camp"` 后出现在故事地图（索尔比 2 格 / 120 分钟往返，`Story:summary()` 仅给中性目标文案）；首次进入时 `Scenes.build` 随机生成阵容并存入 `storyAreaStates.bandit_camp`，往返沿用存活名单。地面用 Thorsby 16px Wang 瓦片烘焙 `camp_ground.png`，道具/旗帜/营火与 `map_bandit_camp.png` 在 `src/assets/story/`，绘制与 `bpot` 火光/烟在 `src/ui/story_art.lua`；营火/兵器架/赃物堆为 `inspect` 交互。
+- 强盗敌人：`src/data/prototypes/entities.lua` 的 `bandit_spear_a/b`、`bandit_blade_a/b`、`bandit_archer_a/b`、`bandit_barha`（40×40 大头目）、`bandit_babo`（32×32 兜帽双匕），贴图在 `src/assets/sprites/bandit_*.png`（PixelLab 生成筛选）。技能在 `src/core/bandit_abilities.lua` 注册（`bandit_strike` 1 格、`bandit_bow_shot` 2–5 格 + 视线 + 冷却 1），`main.lua` 初始化时随 `BanditAbilities.register(ruleEngine)` 写入。**Boss 不设 `isBoss`**，避免触发蓝狼胜利/绘制逻辑；专属技能、掉落与村长随机任务未接入。
 
 ---
 

@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 强盗营地场景与 PixelLab 土匪/Boss 阵容
+
+- 影响的文件: `src/story/scenes.lua`, `src/story/prologue.lua`, `src/data/prototypes/entities.lua`, `src/core/bandit_abilities.lua` (新建), `src/main.lua`, `src/ui/story_art.lua`, `src/ui/story_view.lua`, `src/ui/story_layout.lua`, `src/assets/sprites/bandit_spear_a.png` (新建), `src/assets/sprites/bandit_spear_b.png` (新建), `src/assets/sprites/bandit_blade_a.png` (新建), `src/assets/sprites/bandit_blade_b.png` (新建), `src/assets/sprites/bandit_archer_a.png` (新建), `src/assets/sprites/bandit_archer_b.png` (新建), `src/assets/sprites/bandit_barha.png` (新建), `src/assets/sprites/bandit_babo.png` (新建), `src/assets/story/btent_big.png` (新建), `src/assets/story/btent_a.png` (新建), `src/assets/story/btent_b.png` (新建), `src/assets/story/bshelter.png` (新建), `src/assets/story/bspikes.png` (新建), `src/assets/story/bpalisade.png` (新建), `src/assets/story/bracket.png` (新建), `src/assets/story/bloot.png` (新建), `src/assets/story/bbanner.png` (新建), `src/assets/story/bpot.png` (新建), `src/assets/story/camp_ground.png` (新建), `src/assets/story/map_bandit_camp.png` (新建), `tests/test_bandit_camp.lua` (新建), `tests/run_tests.lua`, `SPEC.md`, `AGENTS.md`
+- 按 `doc/Story/story.md` 新增「强盗的营地」故事区域 `bandit_camp`（40×24）：酋长大帐与兽骨红幡、鹿角小帐、补丁帆布帐、斜棚、拒马尖桩、木桩栅栏、吊锅营火（火光闪烁/烟/余烬）、兵器架（干草叉/矛/刀/斧/圆盾）、赃物堆（破木箱/银币/麻袋/布匹/小神像）与军旗；四周以树木灌丛围合，留出泥地通路。地面 `camp_ground.png` 复用 Thorsby 16px Wang 瓦片与泥地掩码烘焙，`StoryArt.drawGround` 负责地面/贴花/雾遮罩，`prop` 增补 `bpot` 火光与烟；`map_bandit_camp.png` 为同风格世界地图图标。
+- 故事地图在 `story.phase == "camp"` 后显示「强盗的营地」节点，与索尔比相距 2 格（2 小时）且可往返；`storyAreaStates` 保存场景与存活名单，`summary()` 仅给中性目标文案，`interact` 新增营火/兵器架/赃物堆 `inspect` 面板（不改村庄火堆休息逻辑）；地图五个目的地的选项按钮改为 112 间距，节点与返回键不重叠。
+- 用 PixelLab 生成并逐张筛选 8 张 RGBA 敌人贴图：持叉土匪、持刀土匪、弓箭土匪各两套 32×32 变体，40×40 的「强盗头目·巴尔哈」（倒三角壮汉+带钉大木棒）与 32×32 的「强盗头目·巴伯」（深灰兜帽+双匕首）。新增 8 个 `bandit_*` 原型：武器依次为 `spear`/`shortsword`/`shortbow`/`mace`/`dagger`；每区首次进入随机生成 3–4 名近战（干草叉/刀交替）、1–2 名弓箭手与巴尔哈（21,10）或巴伯（27,13）之一。`BanditAbilities` 注册 `bandit_strike`（1 格近战）与 `bandit_bow_shot`（2–5 格、需视线、冷却 1），土匪与首领均不设 `isBoss`（不占用蓝狼 Boss 胜利/绘制逻辑）。
+- 未接入项（保持 story 边界）：巴尔哈的狠锤/强硕/节奏挥砍、巴伯的攻其不备/招架/灵敏等专属技能，首领掉落物（巨木棒/钱袋/1–5 级物品）与村长随机任务接取。`tests/test_bandit_camp.lua` 覆盖场景连通与交互格、随机阵容区间与双 Boss 出现、旅行/交互/往返、素材尺寸与轮廓规格、弓箭 2–5 格与近战 1 格 AI/RuleEngine 结算、地图五选项布局不重叠、入营与往返实体持久化；全量 **237 tests, 0 failures**，隔离烟测 2560×1440 通过，并完成隔离实机 2K 走查（地图选点→确认→营地渲染/战斗技能→营火面板→地图返村）与 1:1 局部截图审查。
+
 ### 序章过场：奥米乌斯走入废墟与游魂敌意标志
 
 - 影响的文件: `src/story/intro_cutscene.lua`, `src/ui/story_cutscene.lua`, `src/story/audio.lua`, `src/assets/story/omi_walk.png` (新建), `src/assets/story/hostile_mark.png` (新建), `tests/test_intro_cutscene.lua`, `tests/test_story_audio.lua`, `SPEC.md`

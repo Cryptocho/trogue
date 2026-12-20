@@ -373,7 +373,10 @@ local function selection(v)
     text('A / D  选择人物      W / S  切换选项      Enter  确认', 680, 1334, 1200, 23, P.textDim, 'center', true)
 end
 
-local location = {village = '索尔比', convoy = '旧路', forest = '东侧林地', church = '三圣一教堂'}
+local location = {
+    village = '索尔比', convoy = '旧路', forest = '东侧林地',
+    church = '三圣一教堂', bandit_camp = '强盗的营地',
+}
 
 local function atlas(v)
     local panel, story = v.panel, v.story
@@ -391,6 +394,7 @@ local function atlas(v)
     if story.wolfTrailKnown or story.noteRead then known.forest = true end
     if story.noteRead or story.area == 'church' then known.church = true end
     if known.church then known.forest = true end
+    if story.phase == 'camp' then known.bandit_camp = true end
     if not art('atlas', 196, 236) then image('atlas', 196, 236, 2) end
     local routeLength = known.forest and 4 or known.convoy and 3 or 0
     if routeLength > 0 then
@@ -409,21 +413,24 @@ local function atlas(v)
             local here, active = id == story.area, id == target
             local name = location[id]
             local ink = here and P.focus or active and P.brassHi or P.text
-            if id == 'church' then
+            if id == 'church' or id == 'bandit_camp' then
                 Skin.drawSoftPlate(r.x, r.y, r.w, r.h, 1)
-                centered('map_church', r.x + 82, r.y + 74, 2)
+                centered('map_' .. id, r.x + 82, r.y + 74, 2)
                 text(name, r.x + 160, r.y + 38, 218, 28, ink)
-                text(here and '当前位置' or '林地通道', r.x + 160, r.y + 88, 218, 22, P.text)
+                local sub = here and '当前位置'
+                    or (id == 'church' and '林地通道' or '林间营地')
+                text(sub, r.x + 160, r.y + 88, 218, 22, P.text)
                 if active then art('dart', r.x + 122, r.y + 38, 1) end
             else
                 local cx = r.x + r.w / 2
-                centered('map_' .. id, cx, 580, 2)
-                if id == 'convoy' then centered('pin', cx + 52, 570, 2) end
-                fill(cx - 12, 652, 24, 24, active and P.focus or P.brassHi)
-                if not here then fill(cx - 7, 657, 14, 14, P.voidHi) end
-                text(name, r.x, 694, r.w, 29, ink, 'center', true)
-                if here then text('当前位置', r.x, 743, r.w, 22, P.focus, 'center', true) end
-                if active then art('dart', cx - 48 - floor(Skin.getFont(29):getWidth(name) / 2), 693, 1) end
+                centered('map_' .. id, cx, r.y + 70, 2)
+                if id == 'convoy' then centered('pin', cx + 52, r.y + 60, 2) end
+                fill(cx - 12, r.y + 142, 24, 24, active and P.focus or P.brassHi)
+                if not here then fill(cx - 7, r.y + 147, 14, 14, P.voidHi) end
+                text(name, r.x, r.y + 184, r.w, 29, ink, 'center', true)
+                if here then text('当前位置', r.x, r.y + 233, r.w, 22, P.focus, 'center', true) end
+                if active then art('dart', cx - 48 - floor(Skin.getFont(29):getWidth(name) / 2),
+                    r.y + 183, 1) end
             end
         end
     end

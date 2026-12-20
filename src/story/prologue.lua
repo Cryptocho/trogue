@@ -9,6 +9,7 @@ local AREA_NAMES = {
     convoy = "旧路",
     forest = "东侧林地",
     church = "三圣一教堂",
+    bandit_camp = "强盗的营地",
 }
 
 local SOURCE_QUOTES = {
@@ -228,7 +229,12 @@ end
 
 local function destinationCost(from, to)
     local costs = {
-        village = {convoy = 3 * CELL_TRAVEL_MINUTES, forest = 4 * CELL_TRAVEL_MINUTES},
+        village = {
+            convoy = 3 * CELL_TRAVEL_MINUTES,
+            forest = 4 * CELL_TRAVEL_MINUTES,
+            bandit_camp = 2 * CELL_TRAVEL_MINUTES,
+        },
+        bandit_camp = {village = 2 * CELL_TRAVEL_MINUTES},
         convoy = {village = 3 * CELL_TRAVEL_MINUTES, forest = CELL_TRAVEL_MINUTES},
         forest = {
             village = 4 * CELL_TRAVEL_MINUTES,
@@ -255,6 +261,9 @@ local function destinationKnown(story, destination)
     if destination == "church" then
         return story.omiAtChurch and story.noteRead and story.area == "forest"
     end
+    if destination == "bandit_camp" then
+        return story.phase == "camp"
+    end
     return false
 end
 
@@ -264,6 +273,7 @@ local function mapChoice(story, destination)
         convoy = "木料旧路",
         forest = "东侧林地",
         church = "三圣一教堂",
+        bandit_camp = "强盗的营地",
     }
     local cost = destinationCost(story.area, destination)
     local label = names[destination]
@@ -282,6 +292,8 @@ local function mapChoice(story, destination)
             route = "向东一格"
         elseif destination == "forest" and story.area == "village" then
             route = "经旧路入林"
+        elseif destination == "bandit_camp" then
+            route = "林间营地方向"
         elseif destination == "village" then
             route = "返索尔比"
         else
@@ -299,7 +311,7 @@ end
 
 local function openMapPanel(story)
     local choices = {}
-    for _, id in ipairs({"village", "convoy", "forest", "church"}) do
+    for _, id in ipairs({"village", "bandit_camp", "convoy", "forest", "church"}) do
         if id == story.area or (destinationKnown(story, id) and destinationCost(story.area, id) ~= nil) then
             choices[#choices + 1] = mapChoice(story, id)
         end
@@ -634,6 +646,25 @@ function Story:interact(id)
     end
     if self.area == "convoy" and (id == "soldier1" or id == "soldier2" or id == "soldier3" or id == "driver") then
         openBody(self, id)
+        return nil
+    end
+
+    if self.area == "bandit_camp" and id == "fire" then
+        setPanel(self, "inspect", "营火", nil, nil,
+            "铁锅吊在余烬上，麦粥还温着。火边散着啃剩的骨头和空酒囊，这伙人显然打算长住。",
+            {choice("close", "离开")}, nil, "bandit_camp_fire")
+        return nil
+    end
+    if self.area == "bandit_camp" and id == "rack" then
+        setPanel(self, "inspect", "兵器架", nil, nil,
+            "干草叉磨尖了当长矛使，缺口的长刀缠着布条，还架着一张粗削的短弓。都是抢来和凑合出来的家伙。",
+            {choice("close", "离开")}, nil, "bandit_camp_rack")
+        return nil
+    end
+    if self.area == "bandit_camp" and id == "loot" then
+        setPanel(self, "inspect", "赃物堆", nil, nil,
+            "破木箱里塞着铜杯、银币和半匹布，麻袋口漏出谷子。都是附近人家被抢走的东西。",
+            {choice("close", "离开")}, nil, "bandit_camp_loot")
         return nil
     end
 
@@ -1054,7 +1085,9 @@ function Story:summary()
             objectiveParts[1] = "经林间通道返回林地，再在地图上选择索尔比。"
         end
     else
-        if self.jobStatus == "not_started" then
+        if self.area == "bandit_camp" then
+            objectiveParts[#objectiveParts + 1] = "营中盘踞着持械的土匪；可沿来路返回索尔比。"
+        elseif self.jobStatus == "not_started" then
             objectiveParts[#objectiveParts + 1] = "向村长或木匠打听迟到的木料。"
         elseif self.jobStatus == "requested" then
             objectiveParts[#objectiveParts + 1] = "去找木匠，让他在地图上标出旧路。"
