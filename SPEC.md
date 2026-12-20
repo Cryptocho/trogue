@@ -97,14 +97,11 @@ Retain the existing turn-based Greatsword combat, wolf ability balance, terrain 
 - Compose for **2560×1440** in borderless desktop fullscreen. Keep the same proportions on other displays without stretching the art or preventing launch. Keep Chinese lettering crisp, panel edges complete and ornament subordinate to the scene. Portraits, text and interaction prompts must not hide the person, object or tactical tile they describe.
 - Support both keyboard and mouse for choosing a survivor, talking, investigating, taking or leaving timber, opening the journal, travelling and confirming departure. Reading or dismissing a panel never also moves the player or spends a combat turn. Escape backs out of the current view or aiming mode before exiting from gameplay.
 
-## Forest — connected terrain and variation
+### The eastern forest
 
-The forest is the first environment in scope. Use native 16 px PixelLab art at the existing integer scale. Choose a grass, dirt and tree master in context before expanding the library. Judge at 2560×1440 with characters and fog, not just in the atlas.
+A worn dirt path leads through the trees to the church entrance. Dry grass and wildflowers break up the clearings. Under the canopy, the grass deepens in color and gives way to moss and fallen leaves. Patches of gravel and worn flagstones show through the soil. At the water’s edge, muddy banks slope into pale shallows around darker pools.
 
-- Connect grass to dense grass, dirt, dry grass, leaf litter and flagstones; dense grass to moss; dirt to gravel and shallows; shallows to deeper water; gravel to flagstones. Share Wang corners. Select compatible boundary families rather than shuffling incompatible edges.
-- Target 124 ground variants and 62 candidate Wang sets across those pairs. Select for quality, not count. Preserve seams when changing interiors. No conspicuous repeating motifs, per-frame randomness or reroll on revisiting the map.
-- Use moisture, elevation, vegetation density and canopy to distinguish clearings, shaded woodland, wet ground and worn paths. Place transparent details from individual blades to multi-cell patches, plus varied trees, shrubs and rocks. Keep paths, targets, pickups and blockers legible. Preserve gameplay, authored story scenes and church transitions.
-- PixelLab production: “额度不够了暂停喊我去充”. Retain job IDs for resumption. Check tiled patches, gameplay tests, an isolated 2K playthrough and independent art review.
+The forest varies between runs. Within a run, the bends in the path, individual trees and even small clusters of flowers stay where the player remembers them. Tree crowns fade when they obscure a combatant or dropped item. The roots remain visible so the player can tell which tile the trunk blocks.
 
 ## Story boundaries
 
