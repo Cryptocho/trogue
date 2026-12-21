@@ -54,18 +54,30 @@ local function addTests(register)
     register("opening cutscene stages three separate kills and settles on the home camera", function()
         truthy(Cutscene.DURATION >= 5, "the opening needs room to breathe")
         local last = -1
-        for index, kill in ipairs(Cutscene.kills) do
+        for _, kill in ipairs(Cutscene.kills) do
             truthy(kill.t > last + 0.6, "each kill needs its own beat")
             last = kill.t
-            local x0, y0 = Cutscene.soulAt(kill, 0.2, index)
+            local x0, y0 = Cutscene.soulAt(kill, 0.2)
             truthy(x0 and y0, "soul alive before its cut")
-            local x1, y1 = Cutscene.soulAt(kill, kill.t - 0.01, index)
+            local x1, y1 = Cutscene.soulAt(kill, kill.t - 0.01)
             truthy(x1 and y1, "soul still present right before the blade lands")
             local homeX, homeY = Cutscene.OMIUS.x, Cutscene.OMIUS.y
             truthy(math.abs(x1 - homeX) < math.abs(x0 - homeX)
                 and math.abs(y1 - homeY) < math.abs(y0 - homeY),
                 "soul should close in before the strike")
-            truthy(Cutscene.soulAt(kill, kill.t, index) == nil, "soul is gone at the cut")
+            local hitX, hitY, hit = Cutscene.soulAt(kill, kill.t)
+            near(hitX, kill.to.x)
+            near(hitY, kill.to.y)
+            truthy(hit == 8, "the blade starts the knockdown at contact")
+            local fallX, _, falling = Cutscene.soulAt(kill, kill.t + Cutscene.FALL_TIME / 2)
+            truthy(math.abs(fallX - homeX) > math.abs(hitX - homeX)
+                and falling > hit and falling < 15, "the impact drives the villager away")
+            for _, at in ipairs({kill.t + Cutscene.FALL_TIME, Cutscene.DURATION}) do
+                local x, y, fallen = Cutscene.soulAt(kill, at)
+                near(x, kill.down.x)
+                near(y, kill.down.y)
+                truthy(fallen == 15, "the body stays down through the hand-off")
+            end
             truthy(Cutscene.arcAt(kill, kill.t - 0.5) == nil, "no arc before windup")
             truthy(Cutscene.arcAt(kill, kill.t) ~= nil, "arc active on the cut")
             truthy(Cutscene.arcAt(kill, kill.t + 0.5) == nil, "arc fades out")
@@ -152,7 +164,7 @@ local function addTests(register)
         end
     end)
 
-    register("three souls drift in, mark hostile one by one, then lunge", function()
+    register("three villagers shuffle in, plant their feet, mark hostile and lunge", function()
         local previous = -math.huge
         for index, kill in ipairs(Cutscene.kills) do
             local at = kill.hostileAt or (Cutscene.HOSTILE_AT + (index - 1) * Cutscene.HOSTILE_STAGGER)
@@ -161,12 +173,16 @@ local function addTests(register)
             previous = at
             truthy(Cutscene.hostileAge(kill, at - 0.01, index) == nil, "no mark before its beat")
             near(Cutscene.hostileAge(kill, at + 0.2, index), 0.2, 0.0001)
-            truthy(at < kill.t - (kill.lunge or 0.55),
-                "the mark appears while the soul still hovers, before the lunge")
-            local hx, hy = Cutscene.soulAt(kill, at, index)
-            truthy(hx and hy, "the soul is already hovering when marked")
-            near(hx, kill.hover.x, 0.35)
-            near(hy, kill.hover.y, 0.35)
+            truthy(at > kill.stopAt and at < kill.t - kill.lunge,
+                "the mark appears while the villager is planted, before the lunge")
+            local _, _, walk = Cutscene.soulAt(kill, kill.stopAt / 3)
+            truthy(walk >= 2 and walk < 8, "uses a walking pose while closing in")
+            for _, t in ipairs({kill.stopAt, at, kill.t - kill.lunge - 0.01}) do
+                local x, y, pose = Cutscene.soulAt(kill, t)
+                near(x, kill.stop.x)
+                near(y, kill.stop.y)
+                truthy(pose == (t < at and 1 or 0), "head rises on alert without moving the feet")
+            end
             truthy(at < kill.t - 0.8, "there is a stand-off beat before the first cut")
         end
         truthy(Cutscene.kills[3].hostileAt < Cutscene.kills[1].t - 0.8,

@@ -2,6 +2,7 @@
 -- choreography in world units (same transform as StoryArt); the screen pass
 -- adds the cinematic letterbox, fade, slate and drifting ash in UI space.
 local Images = require('src.ui.story_images')
+local Art = require('src.ui.story_art')
 local Skin = require('src.ui.skin')
 local Viewport = require('src.ui.viewport')
 local IntroCutscene = require('src.story.intro_cutscene')
@@ -10,7 +11,7 @@ local P = Skin.PAL
 local TILE = require('src.config').TILE_SIZE
 local SCALE = Viewport.WORLD_SCALE
 local CutsceneView = {}
-local floor, sin, cos, pi, exp, min, max = math.floor, math.sin, math.cos, math.pi, math.exp, math.min, math.max
+local floor, sin, pi, min = math.floor, math.sin, math.pi, math.min
 
 local function clamp01(v)
     if v < 0 then return 0 end
@@ -27,43 +28,25 @@ local function feet(tx, ty, ox, oy)
     return (tx - 0.5) * TILE + ox, ty * TILE + oy
 end
 
-local function stamp(name, x, y, size, frame, alpha, flip, tint)
-    local image = Images.get(name)
-    local w = frame and image:getHeight() or image:getWidth()
-    local s = size / SCALE
-    if tint then
-        love.graphics.setColor(tint[1], tint[2], tint[3], alpha or 1)
-    else
-        love.graphics.setColor(1, 1, 1, alpha or 1)
-    end
-    Images.draw(name, x, y, flip and -s or s, s, frame, nil, w / 2, image:getHeight())
+local function stamp(name, x, y, frame, alpha)
+    local side = Images.get(name):getHeight()
+    love.graphics.setColor(1, 1, 1, alpha)
+    Images.draw(name, x, y, 3 / SCALE, 3 / SCALE, frame, nil, side / 2, side)
 end
 
-local function drawImage(name, x, y, sx, sy, frame, rot, alpha, tint, ox, oy)
-    local image = Images.get(name)
-    local w, h = image:getDimensions()
-    local cw, ch = w, h
-    if frame then cw, ch = h, h end
+local function drawImage(name, x, y, sx, sy, rot, alpha, tint)
+    local w, h = Images.get(name):getDimensions()
     if tint then
         love.graphics.setColor(tint[1], tint[2], tint[3], alpha or 1)
     else
         love.graphics.setColor(1, 1, 1, alpha or 1)
     end
-    Images.draw(name, x, y, sx, sy or sx, frame, rot or 0, ox or cw / 2, oy or ch / 2)
+    Images.draw(name, x, y, sx, sy, nil, rot, w / 2, h / 2)
 end
 
 local function shade(x, y, w, h, alpha)
     love.graphics.setColor(0.01, 0.02, 0.04, alpha)
     Images.draw('bloom', x - w / 2, y - h / 2, w / 116, h / 116)
-end
-
-local function light(x, y, w, h, alpha, blue)
-    local g = love.graphics
-    g.setBlendMode('add')
-    if blue then g.setColor(0.34, 0.88, 1, alpha)
-    else g.setColor(1, 0.45, 0.15, alpha) end
-    Images.draw('bloom', x - w / 2, y - h / 2, w / 116, h / 116)
-    g.setBlendMode('alpha')
 end
 
 local function easeOut(v)
@@ -79,98 +62,34 @@ end
 
 -- ------------------------------------------------------------------ world
 
-local function drawSouls(game, t, ox, oy)
-    for index, kill in ipairs(IntroCutscene.kills) do
-        local sx, sy = IntroCutscene.soulAt(kill, t, index)
-        if sx then
+-- In the clearing nobody crosses Omius' row during a strike. Split the
+-- figures by their current feet, not by the order in which they are hit.
+local function drawSouls(t, ox, oy, front)
+    local _, row = IntroCutscene.omiusAt(t)
+    for _, kill in ipairs(IntroCutscene.kills) do
+        local sx, sy, frame = IntroCutscene.soulAt(kill, t)
+        if (sy > row) == front then
             local x, y = feet(sx, sy, ox, oy)
-            local charge = clamp01((t - (kill.t - 0.24)) / 0.24)
-            local hostileAge = IntroCutscene.hostileAge(kill, t, index)
-            local aggro = hostileAge and clamp01(hostileAge / 0.16) or 0
-            local phase = t + index * 1.7
-            local bob = (1.4 + 1.1 * sin(phase * 3.1)) * (1 - charge * 0.55)
-            if aggro > 0 then
-                -- Once marked hostile the shade stiffens and shudders.
-                bob = bob * (1 - 0.25 * aggro) + 0.45 * aggro * sin(t * 15 + index * 2.1)
-                x = x + 0.10 * aggro * (1 - charge) * sin(t * 41 + index * 2.3)
-            end
-            y = y - max(0, bob) * 0.6
-            shade(x, y - 1, 29, 9, 0.7)
-            local pulse = 1 + 0.16 * aggro * sin(t * 8.5 + index * 1.7)
-            light(x, y - 10, 68 + 26 * charge, 78 + 26 * charge,
-                (0.22 + 0.32 * charge + 0.09 * aggro) * pulse, true)
-            if aggro > 0 then
-                local g = love.graphics
-                g.setBlendMode('add')
-                g.setColor(0.95, 0.28, 0.18, 0.10 * aggro * (0.75 + 0.25 * sin(t * 8.5 + index)))
-                local gw = 64 + 10 * sin(t * 8.5 + index)
-                Images.draw('bloom', x - gw / 2, y - 10 - gw / 2, gw / 116, gw / 116)
-                g.setBlendMode('alpha')
-            end
-            stamp('soul', x, y, 3, floor((game.storyClock * 8 + index * 2) % 9), 1)
-            if charge > 0 then
-                drawImage('blade_glint', x, y - 26, 0.11 + 0.06 * charge,
-                    0.11 + 0.06 * charge, nil, 0, charge * 0.5, {0.8, 0.95, 1})
+            Art.drawSoul(x, y, kill.id, frame, kill.to.x > IntroCutscene.OMIUS.x)
+            local p = (t - kill.t - IntroCutscene.FALL_TIME * 0.68) / 0.35
+            if p > 0 and p < 1 then
+                drawImage('dust', x, y - 3 - 3 * p, (23 + 15 * p) / 68, (9 + 7 * p) / 50,
+                    0, sin(pi * p) * 0.52, {0.81, 0.74, 0.66})
             end
         end
     end
 end
 
--- A crimson alert sigil pops over each soul's head as it turns hostile, then
--- rides the shade until the blade shatters it.
-local function drawHostileMarks(game, t, ox, oy)
-    local g = love.graphics
-    for index, kill in ipairs(IntroCutscene.kills) do
-        local age = IntroCutscene.hostileAge(kill, t, index)
-        local deadAge = t - kill.t
-        if age and deadAge < 0.20 then
-            local sx, sy
-            if deadAge >= 0 then
-                sx, sy = kill.to.x, kill.to.y
-            else
-                sx, sy = IntroCutscene.soulAt(kill, t, index)
-            end
-            if sx then
-                local x, y = feet(sx, sy, ox, oy)
-                local markY = y - 26.5 - 0.45 * sin(t * 2.3 + index * 1.6)
-                local alpha, scale = 1, 1
-                if age < 0.14 then
-                    local k = age / 0.14
-                    scale = 0.28 + (1.26 - 0.28) * easeOut(k)
-                    alpha = clamp01(age / 0.05)
-                elseif age < 0.30 then
-                    local k = (age - 0.14) / 0.16
-                    scale = 1.26 + (1.0 - 1.26) * easeOut(k)
-                else
-                    local pulse = sin((age - 0.30) * 7.5 + index * 1.9)
-                    scale = 1 + 0.05 * pulse
-                    markY = markY - 0.4 * pulse
-                end
-                if deadAge >= 0 then
-                    local k = deadAge / 0.20
-                    alpha = alpha * (1 - k)
-                    scale = scale * (1 + 0.35 * k)
-                    markY = markY - 3.0 * easeOut(k)
-                end
-                if alpha > 0.01 then
-                    -- Red bloom behind the badge and a brief shock ring on pop.
-                    g.setBlendMode('add')
-                    g.setColor(0.95, 0.26, 0.16, 0.22 * alpha * (0.8 + 0.2 * sin(t * 9 + index)))
-                    local gw = 46 * scale
-                    Images.draw('bloom', x - gw / 2, markY - gw / 2, gw / 116, gw / 116)
-                    g.setBlendMode('alpha')
-                    if age < 0.32 then
-                        local p = age / 0.32
-                        local ring = 0.10 + 0.34 * easeOut(p)
-                        g.setBlendMode('add')
-                        drawImage('soul_ring', x, markY, ring, ring, nil, 0,
-                            (1 - p) ^ 1.4 * 0.85, {1, 0.38, 0.28})
-                        g.setBlendMode('alpha')
-                    end
-                    drawImage('hostile_mark', x, markY, 0.46 * scale, 0.46 * scale,
-                        nil, 0, alpha)
-                end
-            end
+-- Pop on alert, then clear the mark as the sword makes contact.
+local function drawHostileMarks(t, ox, oy)
+    for _, kill in ipairs(IntroCutscene.kills) do
+        local age = IntroCutscene.hostileAge(kill, t)
+        if age and t < kill.t then
+            local sx, sy = IntroCutscene.soulAt(kill, t)
+            local x, y = feet(sx, sy, ox, oy)
+            local scale = 0.28 + 0.98 * easeOut(age / 0.14) - 0.26 * easeOut((age - 0.14) / 0.16)
+            local alpha = clamp01(age / 0.05) * clamp01((kill.t - t - 0.10) / 0.10)
+            drawImage('hostile_mark', x, y - 27.5, 0.41 * scale, 0.41 * scale, 0, alpha)
         end
     end
 end
@@ -185,7 +104,7 @@ local function drawFootDust(t, ox, oy)
             local x, y = feet(fx, fy, ox, oy)
             local w, h = 11 + 13 * p, 5 + 5 * p
             drawImage('dust', x + step.side * 3.2, y - 3 - 2.4 * p,
-                w / 68, h / 50, nil, 0, (1 - p) ^ 1.5 * 0.42, {0.82, 0.78, 0.72})
+                w / 68, h / 50, 0, (1 - p) ^ 1.5 * 0.42, {0.82, 0.78, 0.72})
         end
     end
 end
@@ -199,32 +118,32 @@ local function drawOmi(game, t, ox, oy)
     local frame, idle = IntroCutscene.poseAt(t)
     local poseAlpha = (1 - idle) * (1 - walk)
     if poseAlpha > 0.01 then
-        stamp('omi_blade', x, y, 3, frame, poseAlpha)
+        stamp('omi_blade', x, y, frame, poseAlpha)
     end
     if walk > 0.01 then
-        stamp('omi_walk', x, y, 3, IntroCutscene.walkFrame(t), walk)
+        stamp('omi_walk', x, y, IntroCutscene.walkFrame(t), walk)
     end
     if idle > 0.01 then
         local cycle = floor((game.storyClock or t) * 6 + 8) % 32
         local reach = 7
         local bframe = 0
         if cycle < reach * 2 then bframe = min(cycle, reach * 2 - cycle) end
-        stamp('omi', x, y, 3, bframe, idle)
+        stamp('omi', x, y, bframe, idle)
     end
     -- Steel catches the light as the blade comes clear of its rest.
     local glint = glowAlpha(t, 3.98, 4.36)
     if glint > 0 then
         local gx, gy = x + 12.4, y - 21.6
         local size = 0.10 + 0.10 * glint
-        drawImage('blade_glint', gx, gy, size, size, nil, t * 1.4,
+        drawImage('blade_glint', gx, gy, size, size, t * 1.4,
             0.85 * glint, {0.86, 0.97, 1})
     end
-    -- A second, smaller flash when the last soul breaks apart.
+    -- A second, smaller glint on the last follow-through.
     local after = glowAlpha(t, 6.86, 7.3)
     if after > 0 then
         local gx, gy = x + 6, y - 20
         local size = 0.08 + 0.08 * after
-        drawImage('blade_glint', gx, gy, size, size, nil, -t * 1.1,
+        drawImage('blade_glint', gx, gy, size, size, -t * 1.1,
             0.5 * after, {0.8, 0.95, 1})
     end
     return x, y
@@ -238,89 +157,17 @@ local function drawArcs(t, fx, fy)
             local appear = min(1, p * 4)
             local alpha = appear * (1 - p) ^ 0.75
             local scale = (kill.arcScale or 1) * (0.86 + 0.26 * easeOut(p))
-            local s = 0.30 * scale
+            local s = 0.245 * scale
             local ax, ay = fx, fy - 11.0
             local rot = math.rad(kill.arcRot)
             g.setBlendMode('add')
-            drawImage('sword_arc', ax, ay, s * 1.04, s * 1.04, nil, rot,
+            drawImage('sword_arc', ax, ay, s * 1.04, s * 1.04, rot,
                 alpha * 0.55, {0.72, 0.90, 1})
             g.setBlendMode('alpha')
-            drawImage('sword_arc', ax, ay, s, s, nil, rot, alpha)
+            drawImage('sword_arc', ax, ay, s, s, rot, alpha)
         end
     end
     g.setBlendMode('alpha')
-end
-
-local function drawBurst(kill, age, ox, oy)
-    local g = love.graphics
-    local kx, ky = feet(kill.to.x, kill.to.y, ox, oy)
-
-    if age < 0.55 then
-        local grow = min(1, age * 6)
-        light(kx, ky - 8, 132 + 150 * grow, 112 + 124 * grow,
-            0.55 * exp(-8 * age), true)
-    end
-
-    if age < 0.14 then
-        local f = age / 0.14
-        g.setBlendMode('add')
-        stamp('soul', kx, ky - 1, 3 + 0.6 * f, floor(age * 72) % 9,
-            (1 - f) * 0.82, false, {0.78, 0.94, 1})
-        g.setBlendMode('alpha')
-    end
-
-    if age < 0.34 then
-        local p = age / 0.34
-        local s = 0.16 + 0.48 * easeOut(p)
-        g.setBlendMode('add')
-        drawImage('soul_ring', kx, ky - 7, s, s, nil, 0,
-            (1 - p) ^ 1.3 * 0.80, {0.72, 0.93, 1})
-        g.setBlendMode('alpha')
-    end
-
-    -- Rising wisps: deterministic particles, no shared mutable state.
-    for i = 1, kill.wisps do
-        local r1 = hash(kill.id, i * 1.37)
-        local r2 = hash(kill.id + 7, i * 2.11)
-        local r3 = hash(kill.id + 13, i * 3.7)
-        local r4 = hash(kill.id + 29, i * 4.9)
-        local life = 0.58 + r1 * 0.55
-        if age < life then
-            local p = age / life
-            local ang = -pi / 2 + (r2 - 0.5) * 3.4
-            local speed = 6 + r3 * 16
-            local travel = speed * (age - 0.30 * age * age / life)
-            local px = kx + cos(ang) * travel + sin(age * 3.2 + i) * 1.6
-            local py = ky - 8 + sin(ang) * travel - 5 * age
-            local alpha = min(1, age * 14) * (1 - p) ^ 1.1
-            local size = 0.26 + r4 * 0.22
-            local frame = floor(age * 9 + i) % 4
-            g.setBlendMode('add')
-            drawImage('soul_wisp', px, py, size, size * 1.15, frame, 0,
-                alpha * 0.95, {0.74, 0.93, 1}, 8, 16)
-            g.setBlendMode('alpha')
-        end
-    end
-
-    if age < 0.5 then
-        g.setBlendMode('add')
-        for i = 1, 8 do
-            local r1 = hash(kill.id + 41, i * 1.93)
-            local r2 = hash(kill.id + 53, i * 2.63)
-            local r3 = hash(kill.id + 67, i * 3.11)
-            local life = 0.28 + r1 * 0.22
-            if age < life then
-                local p = age / life
-                local ang = r2 * 2 * pi
-                local travel = (8 + r3 * 20) * age
-                local px = kx + cos(ang) * travel
-                local py = ky - 6 + sin(ang) * travel - 6 * age
-                g.setColor(0.86, 0.97, 1, (1 - p) * 0.9)
-                g.rectangle('fill', floor(px), floor(py), 1.2, 1.2)
-            end
-        end
-        g.setBlendMode('alpha')
-    end
 end
 
 function CutsceneView.drawWorld(game, ox, oy)
@@ -330,14 +177,11 @@ function CutsceneView.drawWorld(game, ox, oy)
     g.setColor(1, 1, 1, 1)
     g.setBlendMode('alpha')
 
-    drawSouls(game, t, ox, oy)
+    drawSouls(t, ox, oy, false)
     local fx, fy = drawOmi(game, t, ox, oy)
+    drawSouls(t, ox, oy, true)
+    drawHostileMarks(t, ox, oy)
     drawArcs(t, fx, fy)
-    for _, kill in ipairs(IntroCutscene.kills) do
-        local age = IntroCutscene.impactAge(kill, t)
-        if age then drawBurst(kill, age, ox, oy) end
-    end
-    drawHostileMarks(game, t, ox, oy)
     g.setColor(1, 1, 1, 1)
     g.setBlendMode('alpha')
 end

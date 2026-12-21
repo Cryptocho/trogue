@@ -21,9 +21,17 @@ Once the camp phase begins, the world map also marks the bandit camp (强盗的�
 
 The camp is an available destination and encounter, not a finished questline. The chiefs' signature skills, special drops and the elder's later random job are not part of this delivery, and no quest or canonical outcome is implied.
 
+### 橡木洞 — the hollow oak
+
+From the camp, the player can travel into a vast hollow oak and return to Thorsby. Inside, roots divide the floor into branching passages and narrow approaches. The player can scout a way around a group of 游魂 or draw them into a bottleneck. The same ground, discoveries and surviving enemies await a returning player.
+
+A dropped hatchet and a bundle deeper inside give the player evidence of the woodcutters' passage. These are leads for 林间低语, not a verdict on the missing villagers or a resolution of the elder's later job.
+
 ## M5.1 — A voice among the ruins
 
-After the shipwreck, 奥米乌斯 walks into the ruins of Thorsby from the west. Three 游魂 drift in as he arrives; a crimson hostility mark pops over each shade's head one by one, they stiffen, and 奥米乌斯 cuts them down one at a time before lowering his greatsword. A dialogue box then appears over the scene, types out his call to the people in hiding, and waits for the player to click (or press Enter/Space) to continue:
+Under 斯图拉, people whose will breaks become puppets. In the ruins, at the convoy and inside the oak, 游魂 have human bodies, worn village clothes, vacant faces and a stiff gait. They are not floating spirits.
+
+After the shipwreck, 奥米乌斯 walks into the ruins of Thorsby from the west. Three 游魂 shuffle in as he arrives; a crimson hostility mark pops over each head in turn. 奥米乌斯 cuts them down one at a time. They fall to the ground before he lowers his greatsword. A dialogue box then appears over the scene, types out his call to the people in hiding, and waits for the player to click (or press Enter/Space) to continue:
 
 > Come out, anyboby alive?
 >
@@ -95,7 +103,7 @@ Retain the existing turn-based Greatsword combat, wolf ability balance, terrain 
 - The three states of Thorsby share a composition: exposed ruins, an occupied camp, then the first house under construction. Fresh-cut wood, the carpenter's change of location and his hammer rhythm make the last change apparent without opening the journal.
 - Give 奥米乌斯, the elder, the carpenter and the blacksmith individual world sprites and dialogue portraits that agree in clothing, age and distinguishing features. Give the refugees varied appearances and resting poses. 游魂 must read differently from living villagers and existing forest enemies at a glance.
 - Give the convoy its own overturned cart, timber, damaged wheels, blood, bodies and visible wounds. Leave walkable ground and combatants readable among the debris. The sound of the village fire gives way to forest ambience and the distant wolf on the road.
-- Fire flickers, survivors shift their weight, the carpenter swings his hammer and 游魂 drift while idle. Ambient motion never advances a turn. Sound supports visible cues; a player without audio can still locate the worksite, follow the eastern clue and understand the wolf's attacks.
+- Fire flickers, survivors shift their weight, the carpenter swings his hammer and idle 游魂 stand stiffly with their feet planted. Ambient motion never advances a turn. Sound supports visible cues; a player without audio can still locate the worksite, follow the eastern clue and understand the wolf's attacks.
 
 ### The player's view
 

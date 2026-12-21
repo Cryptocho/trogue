@@ -202,6 +202,8 @@ local function inspectArt(v, x, y)
     local id = (p.context or ''):match('^body_(.+)')
     if id then
         centered(id, x + 192, y + 192, 6)
+    elseif p.context == 'oak_hatchet' or p.context == 'oak_bundle' then
+        centered(p.context, x + 192, y + 192, 10)
     elseif p.kind == 'inspect' then
         centered('cart', x + 192, y + 194, 3)
     else
@@ -352,6 +354,7 @@ end
 local location = {
     village = '索尔比', convoy = '旧路', forest = '东侧林地',
     church = '三圣一教堂', bandit_camp = '强盗的营地',
+    oak_hollow = '橡木洞地宫',
 }
 
 local function atlas(v)
@@ -370,7 +373,10 @@ local function atlas(v)
     if story.wolfTrailKnown or story.noteRead then known.forest = true end
     if story.noteRead or story.area == 'church' then known.church = true end
     if known.church then known.forest = true end
-    if story.phase == 'camp' then known.bandit_camp = true end
+    if story.phase == 'camp' then
+        known.bandit_camp = true
+        known.oak_hollow = true
+    end
     if not art('atlas', 196, 236) then image('atlas', 196, 236, 2) end
     local routeLength = known.forest and 4 or known.convoy and 3 or 0
     if routeLength > 0 then
@@ -389,14 +395,20 @@ local function atlas(v)
             local here, active = id == story.area, id == target
             local name = location[id]
             local ink = here and P.focus or active and P.brassHi or P.text
-            if id == 'church' or id == 'bandit_camp' then
+            if id == 'church' or id == 'bandit_camp' or id == 'oak_hollow' then
                 Skin.drawSoftPlate(r.x, r.y, r.w, r.h, 1)
-                centered('map_' .. id, r.x + 82, r.y + 74, 2)
-                text(name, r.x + 160, r.y + 38, 218, 28, ink)
+                local narrow = id == 'oak_hollow'
+                local iconScale = 2
+                local iconX = r.x + 82
+                local labelX = r.x + 160
+                local labelWidth = narrow and r.w - 160 or 218
+                centered('map_' .. id, iconX, r.y + 74, iconScale)
+                text(name, labelX, r.y + 38, labelWidth, 28, ink)
                 local sub = here and '当前位置'
-                    or (id == 'church' and '林地通道' or '林间营地')
-                text(sub, r.x + 160, r.y + 88, 218, 22, P.text)
-                if active then art('dart', r.x + 122, r.y + 38, 1) end
+                    or (id == 'church' and '林地通道'
+                        or id == 'oak_hollow' and '巨橡树洞' or '林间营地')
+                text(sub, labelX, r.y + 88, labelWidth, 22, P.text)
+                if active then art('dart', labelX - 38, r.y + 38, 1) end
             else
                 local cx = r.x + r.w / 2
                 centered('map_' .. id, cx, r.y + 70, 2)

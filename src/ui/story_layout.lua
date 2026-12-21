@@ -17,6 +17,7 @@ Layout.nodes = {
     forest = rect(1322, 510, 216, 248),
     church = rect(1160, 956, 392, 154),
     bandit_camp = rect(404, 930, 392, 154),
+    oak_hollow = rect(812, 930, 336, 154),
 }
 
 local function choice(panel, index)
@@ -28,7 +29,7 @@ local function choice(panel, index)
         if index <= 2 then return rect(340 + (index - 1) * 1280, 286, 600, 832) end
         return rect(1040, 1174, 480, 112)
     elseif panel.kind == 'map' then
-        return rect(1704, 544 + (index - 1) * 112, 620, 100)
+        return rect(1704, 536 + (index - 1) * 96, 620, 82)
     elseif panel.kind == 'journal' then
         return rect(1096, 1284, 368, 92)
     elseif panel.kind == 'note' then

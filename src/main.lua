@@ -1117,7 +1117,8 @@ function love.draw()
             return not fogOfWar or fogOfWar:isVisible(tileX, tileY)
         end
         local sceneArea = game.story and (game.currentMapType == "village"
-            or game.currentMapType == "convoy" or game.currentMapType == "bandit_camp")
+            or game.currentMapType == "convoy" or game.currentMapType == "bandit_camp"
+            or game.currentMapType == "oak_hollow")
         local safeVillage = game.story and game.currentMapType == "village"
         local function storyVisible(tileX, tileY)
             if safeVillage then return true end
@@ -1218,12 +1219,13 @@ function love.draw()
             table.sort(yList)
             
             local function drawStoryActor(entity)
-                local actorId
+                local actorId, soulVariant
                 if entity.isPlayer and game.story and game.story.survivor == "guard" then
                     actorId = "guard"
                 else
                     local actor = game.world:getComponent(entity.entityId, "Actor")
-                    if actor and actor.prototypeId == "soul" then actorId = "soul"
+                    if actor and actor.prototypeId == "soul" then
+                        actorId, soulVariant = "soul", actor.soulVariant
                     elseif actor and actor.isBoss then actorId = "wolf" end
                 end
                 if not actorId or not StoryArt or not StoryArt.drawActor then
@@ -1231,7 +1233,8 @@ function love.draw()
                     return
                 end
                 local drawn = StoryArt.drawActor(
-                    game, actorId, entity.renderX, entity.renderY, offsetX, offsetY, entity.action, entity.progress)
+                    game, actorId, entity.renderX, entity.renderY, offsetX, offsetY,
+                    entity.action, entity.progress, soulVariant)
                 if drawn ~= true then
                     renderSystem:drawSingleEntity(entity, offsetX, offsetY, fogOfWar)
                 end
@@ -1419,6 +1422,10 @@ function game:_buildStoryArea(area)
         local scene = StoryScenes.build(view)
         return scene, nil, state
     end
+    if area == "oak_hollow" and not (state and state.scene) then
+        local scene = require("src.story.oak_hollow").build()
+        return scene, nil, state
+    end
 
     if state and state.scene and area ~= "church" then
         local scene = copyTable(state.scene)
@@ -1478,7 +1485,7 @@ function game:refreshStoryScene(force)
     if not force and self._storySceneSignature == signature then return false end
     local area = self.currentMapType
     if area ~= "village" and area ~= "convoy" and area ~= "forest" and area ~= "church"
-        and area ~= "bandit_camp" then
+        and area ~= "bandit_camp" and area ~= "oak_hollow" then
         return false
     end
     local scene, reason = self:_buildStoryArea(area)
@@ -2117,11 +2124,17 @@ end
 
 spawnStoryActors = function(prototypes, spawns)
     local spawned = {}
+    local soulIndex = 0
     for _, spawn in ipairs(spawns or {}) do
         local typeId = spawn.type or spawn.id
         if typeId and spawn.x and spawn.y then
             local entityId = prototypes:spawn(typeId, {Position = {x = spawn.x, y = spawn.y}})
             if not entityId then error("Unable to spawn story actor: " .. tostring(typeId)) end
+            if typeId == "soul" then
+                soulIndex = soulIndex + 1
+                local actor = prototypes.world:getComponent(entityId, "Actor")
+                if actor then actor.soulVariant = (soulIndex - 1) % 3 + 1 end
+            end
             spawned[#spawned + 1] = entityId
         end
     end

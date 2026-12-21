@@ -60,27 +60,33 @@ local IDLE_FADE_TIME = 0.5
 
 -- Three strikes, one soul each, with distinct approaches and finish weight.
 -- Each soul drifts in while Omius walks, hovers, turns hostile, then lunges.
+-- The villagers shuffle to a stop, then rush him one at a time. Each blade
+-- contact has its own landing spot, clear of the next attacker's path.
+Cutscene.FALL_TIME = 0.44
 Cutscene.kills = {
     {
         id = 1, t = 4.46,
-        spawn = {x = 17.8, y = 10.0}, hover = {x = 18.55, y = 10.72},
-        hoverAt = 2.35, to = {x = 19.02, y = 11.28}, lunge = 0.60,
+        spawn = {x = 17.8, y = 10.0}, stop = {x = 18.55, y = 10.72},
+        stopAt = 2.35, to = {x = 19.22, y = 11.56}, lunge = 0.60,
+        down = {x = 18.30, y = 10.97},
         hostileAt = 3.02,
-        arcRot = -140, arcScale = 1.0, shake = 0.055, flash = 0.16, wisps = 11,
+        arcRot = -140, arcScale = 1.0, shake = 0.055, flash = 0.16,
     },
     {
         id = 2, t = 5.64,
-        spawn = {x = 23.4, y = 14.6}, hover = {x = 22.10, y = 13.90},
-        hoverAt = 2.45, to = {x = 20.95, y = 12.95}, lunge = 0.56,
+        spawn = {x = 23.4, y = 14.6}, stop = {x = 22.10, y = 13.90},
+        stopAt = 2.45, to = {x = 20.93, y = 12.48}, lunge = 0.56,
+        down = {x = 21.65, y = 13.52},
         hostileAt = 3.15,
-        arcRot = 40, arcScale = 0.95, shake = 0.062, flash = 0.18, wisps = 12,
+        arcRot = 40, arcScale = 0.95, shake = 0.062, flash = 0.18,
     },
     {
         id = 3, t = 6.88,
-        spawn = {x = 24.2, y = 10.9}, hover = {x = 22.85, y = 11.55},
-        hoverAt = 2.56, to = {x = 21.55, y = 11.98}, lunge = 0.50,
+        spawn = {x = 24.2, y = 10.9}, stop = {x = 22.85, y = 11.55},
+        stopAt = 2.56, to = {x = 21.03, y = 11.63}, lunge = 0.50,
+        down = {x = 22.36, y = 11.64},
         hostileAt = 3.28,
-        arcRot = -34, arcScale = 1.15, shake = 0.10, flash = 0.30, wisps = 18,
+        arcRot = -34, arcScale = 1.05, shake = 0.10, flash = 0.24,
     },
 }
 
@@ -267,27 +273,32 @@ end
 
 -- Position of a soul before it is cut down; nil once the blade lands.
 -- index is used only for a stable phase offset between the three souls.
-function Cutscene.soulAt(kill, t, index)
-    if t >= kill.t then return nil end
-    index = index or kill.id or 1
-    local arrive = kill.hoverAt or 2.4
-    local f = smooth(t / arrive)
-    local x = lerp(kill.spawn.x, kill.hover.x, f)
-    local y = lerp(kill.spawn.y, kill.hover.y, f)
-    local calm = 1 - smooth((t - (kill.hoverAt or 2.4)) / 0.6)
-    x = x + 0.16 * math.sin(t * 1.25 + index * 2.7) * calm
-    y = y + 0.13 * math.sin(t * 2.4 + index * 1.9) * calm
-    local lungeStart = kill.t - (kill.lunge or 0.55)
-    if t > lungeStart then
-        local p = clamp01((t - lungeStart) / (kill.lunge or 0.55))
-        local ease = p * p
-        x = lerp(x, kill.to.x, ease)
-        y = lerp(y, kill.to.y, ease)
+-- Feet anchor and cel in one villager's 16-cell strip. Three cels per
+-- step; hold each plant briefly so the trailing foot has to catch up.
+function Cutscene.soulAt(kill, t)
+    if t >= kill.t then
+        local p = clamp01((t - kill.t) / Cutscene.FALL_TIME)
+        -- Hold the contact for the first cel, then recoil and settle.
+        local f = smooth((p - 0.125) / 0.75)
+        return lerp(kill.to.x, kill.down.x, f), lerp(kill.to.y, kill.down.y, f),
+            8 + math.min(7, floor(p * 8))
     end
-    return x, y
+    if t >= kill.t - kill.lunge then
+        local p = clamp01(1 - (kill.t - t) / kill.lunge)
+        return lerp(kill.stop.x, kill.to.x, p * p), lerp(kill.stop.y, kill.to.y, p * p),
+            2 + floor(p * 6)
+    end
+    if t >= kill.stopAt then
+        return kill.stop.x, kill.stop.y, t < kill.hostileAt and 1 or 0
+    end
+    local steps = 4 * clamp01(t / kill.stopAt)
+    local f = (floor(steps) + smooth((steps % 1) / 0.78)) / 4
+    return lerp(kill.spawn.x, kill.stop.x, f), lerp(kill.spawn.y, kill.stop.y, f),
+        2 + floor(steps * 3) % 6
 end
 
 -- Age in seconds since the hostility mark popped over this soul, or nil
+-- before it notices Omius.
 -- before it happens (and while the soul is still a calm drifting shade).
 function Cutscene.hostileAge(kill, t, index)
     index = index or kill.id or 1

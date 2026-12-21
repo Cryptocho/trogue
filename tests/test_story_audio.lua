@@ -137,6 +137,11 @@ return function(register)
                 "forest bed needs leaf texture: " .. highFrequencyRatio(forestBed))
             assert(audio.voices.hostile and audio.voices.step,
                 "the walk-in and hostile-mark cues should synthesize")
+            local impact = audio.voices.soul_shatter.voices[1].data
+            local slash = audio.voices.blade_slash.voices[1].data
+            assert(impact.size <= 0.3 * Audio.SAMPLE_RATE, "body impact should end without a long tail")
+            assert(highFrequencyRatio(impact) < highFrequencyRatio(slash),
+                "clothed body impact should sound duller than the blade")
             assert(audio:play("howl"))
             assert(not audio:play("unknown-cue"))
         end)

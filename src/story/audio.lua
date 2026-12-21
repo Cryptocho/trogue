@@ -23,7 +23,7 @@ local CLIPS = {
     hostile    = {duration = 0.92, gain = 0.32, voices = 2},
     blade_draw = {duration = 0.42, gain = 0.34, voices = 3},
     blade_slash = {duration = 0.40, gain = 0.42, voices = 3},
-    soul_shatter = {duration = 0.95, gain = 0.38, voices = 4},
+    soul_shatter = {duration = 0.28, gain = 0.38, voices = 4},
     fire_bed   = {duration = 5.0, gain = 0.34, voices = 1, loop = true},
     forest_bed = {duration = 8.0, gain = 0.29, voices = 1, loop = true},
 }
@@ -181,15 +181,12 @@ local function render(name, t, duration, noiseLow, noiseMid, noiseHigh)
         local ring = math.sin(TAU * (1850 * t - 950 * t * t)) * 0.055 * math.exp(-10 * t)
         return (swish + ring) * fadeOut(t, duration, 0.12)
     elseif name == "soul_shatter" then
-        -- Glassy shards scattering over a low thump and a fading whisper.
-        local decay = math.exp(-4.6 * t) * fadeOut(t, duration, 0.25)
-        local shards = math.sin(TAU * (3150 * t - 2500 * t * t)) * 0.062
-            + math.sin(TAU * (4650 * t - 3500 * t * t) + 1.1) * 0.042
-            + noiseHigh(t) * 0.11 * math.exp(-14 * t)
-        local thump = math.exp(-16 * t) * 0.16 * math.sin(TAU * 72 * t)
-        local whisper = math.sin(TAU * (520 * t - 180 * t * t)) * 0.045
-            * envelope(t, duration, 0.04, 0.5)
-        return decay * shards + thump + whisper
+        -- The blade catches clothing over a muffled body impact.
+        local thud = (0.25 * math.sin(TAU * (105 * t - 125 * t * t))
+            + 0.11 * noiseMid(t)) * math.exp(-25 * t)
+        local cloth = noiseHigh(t) * (0.14 * math.exp(-58 * t)
+            + 0.06 * envelope(t, duration, 0.07, 0.21))
+        return (thud + cloth) * envelope(t, duration, 0.002, 0.05)
     elseif name == "fire_bed" then
         local slow = math.sin(TAU * 0.20 * t) * 0.018 + math.sin(TAU * 0.40 * t + 1.1) * 0.012
         local sparks = (noiseMid(t) * 0.038 + noiseHigh(t) * 0.042)

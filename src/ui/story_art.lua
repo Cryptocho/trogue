@@ -1,4 +1,5 @@
 local Images = require('src.ui.story_images')
+local IntroCutscene = require('src.story.intro_cutscene')
 local Viewport = require('src.ui.viewport')
 local TILE = require('src.config').TILE_SIZE
 local SCALE = Viewport.WORLD_SCALE
@@ -42,11 +43,10 @@ local function shade(x, y, w, h, alpha)
     Images.draw('bloom', x - w / 2, y - h / 2, w / 116, h / 116)
 end
 
-local function light(x, y, w, h, alpha, blue)
+local function light(x, y, w, h, alpha)
     local g = love.graphics
     g.setBlendMode('add')
-    if blue then g.setColor(0.34, 0.88, 1, alpha)
-    else g.setColor(1, 0.45, 0.15, alpha) end
+    g.setColor(1, 0.45, 0.15, alpha)
     Images.draw('bloom', x - w / 2, y - h / 2, w / 116, h / 116)
     g.setBlendMode('alpha')
 end
@@ -102,6 +102,10 @@ function Art.drawGround(game, ox, oy, fog)
     g.setColor(1, 1, 1, 1)
     if story.area == 'convoy' then
         road(ox, oy, fog)
+    elseif story.area == 'oak_hollow' then
+        local plate = Images.get('oak_ground')
+        g.draw(plate, ox, oy)
+        maskFog(plate, ox, oy, fog)
     elseif story.area == 'bandit_camp' then
         local plate = Images.get('camp_ground')
         g.draw(plate, ox, oy)
@@ -113,6 +117,14 @@ function Art.drawGround(game, ox, oy, fog)
         maskFog(plate, ox, oy, fog)
     elseif story.area == 'village' then
         g.draw(Images.get('ash'), ox, oy)
+        -- Keep the fallen figures on the road during the opening dialogue,
+        -- even though the combat actors have already left the world.
+        if story.phase == 'intro' and game.storyIntro and game.storyIntro.phase == 'ready' then
+            for _, kill in ipairs(IntroCutscene.kills) do
+                local x, y = feet(kill.down.x, kill.down.y, ox, oy)
+                Art.drawSoul(x, y, kill.id, 15, kill.to.x > IntroCutscene.OMIUS.x)
+            end
+        end
         if story.phase ~= 'intro' then
             local x, y = feet(19, 12, ox, oy)
             local glow = flicker(game.storyClock)
@@ -137,6 +149,7 @@ local scale = {
     pot = 2, cinders = 3, trough = 3, cellar = 3,
     btent_big = 5, btent_a = 5, btent_b = 5, bshelter = 4, bspikes = 4,
     bpalisade = 4, bracket = 4, bloot = 4, bbanner = 4, bpot = 4,
+    oak_hatchet = 2, oak_bundle = 2,
 }
 local faded = {oak = true, stump = true, stump2 = true, ruin3 = true, ruin = true,
     courtyard = true, hearth = true,
@@ -278,12 +291,12 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
     love.graphics.setColor(1, 1, 1, 1)
 end
 
-local function soul(x, y, t)
-    shade(x, y - 1, 29, 9, 0.7)
-    local phase = t + x * 0.01
-    y = y - 1.5 - math.floor(1.5 * sin(phase * 3))
-    light(x, y - 10, 68, 78, 0.22, true)
-    stamp('soul', x, y, 3, floor(phase * 8) % 9, 1)
+-- Each villager has two planted poses, six dragging steps and eight
+-- knockdown cels. The contact shadow spreads as the torso hits the ground.
+function Art.drawSoul(x, y, variant, frame, flip)
+    local fallen = math.max(0, frame - 10) / 5
+    shade(x, y - 1 - 3 * fallen, 30 + 16 * fallen, 10 + 8 * fallen, 0.92)
+    stamp('soul', x, y, 3, (variant - 1) * 16 + frame, 1, flip, 1 - 0.16 * fallen)
 end
 
 local function wolf(game, x, y, ox, oy, action, p)
@@ -325,14 +338,19 @@ local function wolf(game, x, y, ox, oy, action, p)
     stamp(name, x, y + 16 / SCALE, 2, frame, 1, flip)
 end
 
-function Art.drawActor(game, id, tx, ty, ox, oy, action, progress)
+function Art.drawActor(game, id, tx, ty, ox, oy, action, progress, soulVariant)
     local x, y = feet(tx, ty, ox, oy)
     if id == 'guard' then
         shade(x, y - 1, 35, 10, 0.92)
         stamp('guard', x, y, 3, floor(game.storyClock * 5) % 9)
     elseif id == 'soul' then
         if intro(game) then return true end
-        soul(x, y, game.storyClock)
+        local player = game.playerId and game.world:getComponent(game.playerId, 'Position')
+        local variant = soulVariant or 1
+        local moving = tx % 1 ~= 0 or ty % 1 ~= 0
+        local frame = moving and 2 + floor(game.storyClock * 30) % 6
+            or floor(game.storyClock * 1.6 + variant * 0.7) % 2
+        Art.drawSoul(x, y, variant, frame, player and tx > player.x)
     elseif id == 'wolf' then
         wolf(game, x, y, ox, oy, action, progress or 0)
     else

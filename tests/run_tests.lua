@@ -26,6 +26,7 @@ local modules = {
     "tests.test_story_areas",
     "tests.test_prologue",
     "tests.test_bandit_camp",
+    "tests.test_oak_hollow",
     "tests.test_story_controls",
     "tests.test_story_runtime_callbacks",
     "tests.test_thorsby",

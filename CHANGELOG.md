@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 有肉身的游魂与橡木洞地宫
+
+- 影响的文件: `CHANGELOG.md`, `SPEC.md`, `src/assets/story/map_oak_hollow.png` (新建), `src/assets/story/oak_bundle.png` (新建), `src/assets/story/oak_ground.png` (新建), `src/assets/story/oak_hatchet.png` (新建), `src/assets/story/soul.png`, `src/assets/story/soul_ring.png` (删除), `src/assets/story/soul_wisp.png` (删除), `src/main.lua`, `src/story/audio.lua`, `src/story/intro_cutscene.lua`, `src/story/oak_hollow.lua` (新建), `src/story/prologue.lua`, `src/ui/story_art.lua`, `src/ui/story_cutscene.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `tests/run_tests.lua`, `tests/test_intro_cutscene.lua`, `tests/test_oak_hollow.lua` (新建), `tests/test_story_audio.lua`
+- 游魂按斯图拉设定改为失去意志的村民：保留人类肉身和衣着，僵硬地拖步；序章三名游魂被击中后倒地，以闷响取代破碎魂火。
+- 营地阶段可从地图进入单层橡木洞地宫，沿树根岔路绕行或利用窄口迎战游魂。调查伐木斧与木柴捆会留下札记，不揭晓失踪村民的下落；返村再访时保留探索、线索和战斗进度。
+
 ### 双手大剑与匕首技能树
 
 - 影响的文件: `CHANGELOG.md`, `src/components/ability.lua`, `src/components/limb_damage.lua`, `src/components/player.lua`, `src/core/dagger.lua`, `src/core/greatsword.lua`, `src/core/progression.lua`, `src/core/rule_engine.lua`, `src/data/definitions/ability.lua`, `src/data/definitions/buff.lua`, `src/data/definitions/effect.lua`, `src/data/definitions/item.lua`, `src/data/definitions/weapon.lua`, `src/data/prototypes/entities.lua`, `src/data/skill_trees.lua`, `src/main.lua`, `src/systems/input.lua`, `src/systems/inventory_system.lua`, `tests/run_tests.lua`, `tests/test_combat.lua`, `tests/test_controls.lua`, `tests/test_equipment.lua`, `tests/test_greatsword.lua`, `tests/test_progression.lua`, `tests/test_weapon_skills.lua`
