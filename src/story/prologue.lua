@@ -18,7 +18,6 @@ local BUILT_IN_AREA_IDS = {
     church = true,
     thorsby = true,
 }
-
 local pluginAreaIds = {}
 local catalog = Content.get()
 local contentAreas = catalog.areas
@@ -34,6 +33,97 @@ for _, id in ipairs(pluginAreaIds) do
     end
     knownAreaIds[id] = true
 end
+
+local function invalidPluginField(origin, areaId, field, message)
+    error(origin .. ": area '" .. areaId .. "' " .. field .. " " .. message)
+end
+
+local function validateChoices(origin, areaId, field, choices, kind)
+    if type(choices) ~= "table" then
+        invalidPluginField(origin, areaId, field, "must be a list")
+    end
+    local count, largestIndex = 0, 0
+    for index in pairs(choices) do
+        if type(index) ~= "number" or index < 1 or index % 1 ~= 0 then
+            invalidPluginField(origin, areaId, field, "must be a list")
+        end
+        count = count + 1
+        if index > largestIndex then largestIndex = index end
+    end
+    if count == 0 or largestIndex ~= count then
+        invalidPluginField(origin, areaId, field, "must be a non-empty contiguous list")
+    end
+    local maximum = kind == "note" and 2 or 3
+    if count > maximum then
+        invalidPluginField(origin, areaId, field,
+            "supports at most " .. maximum .. " choices for " .. kind .. " panels")
+    end
+
+    local ids = {}
+    for index = 1, largestIndex do
+        local option = choices[index]
+        local optionField = field .. "[" .. index .. "]"
+        if type(option) ~= "table" then
+            invalidPluginField(origin, areaId, optionField, "must be a table")
+        end
+        if type(option.id) ~= "string" or option.id == "" then
+            invalidPluginField(origin, areaId, optionField .. ".id", "must be a non-empty string")
+        end
+        if ids[option.id] then
+            invalidPluginField(origin, areaId, optionField .. ".id", "duplicates another choice ID")
+        end
+        ids[option.id] = true
+        if type(option.label) ~= "string" or not option.label:match("%S") then
+            invalidPluginField(origin, areaId, optionField .. ".label", "must be a non-empty string")
+        end
+        if option.detail ~= nil and type(option.detail) ~= "string" then
+            invalidPluginField(origin, areaId, optionField .. ".detail", "must be a string")
+        end
+        if option.extra ~= nil and type(option.extra) ~= "table" then
+            invalidPluginField(origin, areaId, optionField .. ".extra", "must be a table")
+        end
+        if option.id == "close" then
+            if option.onChoose ~= nil then
+                invalidPluginField(origin, areaId, optionField .. ".onChoose", "is not supported for close")
+            end
+        elseif type(option.onChoose) ~= "function" then
+            invalidPluginField(origin, areaId, optionField .. ".onChoose",
+                "is required for a non-close custom choice")
+        end
+    end
+end
+
+local function validateInteraction(origin, areaId, interactionId, interaction)
+    local field = "interactions." .. interactionId
+    if type(interaction) ~= "table" then
+        invalidPluginField(origin, areaId, field, "must be a table")
+    end
+    if type(interaction.text) ~= "string" or not interaction.text:match("%S") then
+        invalidPluginField(origin, areaId, field .. ".text", "must be a non-empty string")
+    end
+    if interaction.title ~= nil
+        and (type(interaction.title) ~= "string" or not interaction.title:match("%S")) then
+        invalidPluginField(origin, areaId, field .. ".title", "must be a non-empty string")
+    end
+    if interaction.kind ~= nil
+        and interaction.kind ~= "inspect" and interaction.kind ~= "dialogue" and interaction.kind ~= "note" then
+        invalidPluginField(origin, areaId, field .. ".kind", "must be 'inspect', 'dialogue' or 'note'")
+    end
+    if interaction.context ~= nil and type(interaction.context) ~= "string" then
+        invalidPluginField(origin, areaId, field .. ".context", "must be a string")
+    end
+    if interaction.journal ~= nil then
+        local journal = interaction.journal
+        if type(journal) ~= "table" or type(journal.id) ~= "string" or journal.id == ""
+            or type(journal.text) ~= "string" or not journal.text:match("%S") then
+            invalidPluginField(origin, areaId, field .. ".journal", "needs a non-empty id and text")
+        end
+    end
+    if interaction.choices ~= nil then
+        validateChoices(origin, areaId, field .. ".choices", interaction.choices, interaction.kind or "inspect")
+    end
+end
+
 for _, id in ipairs(pluginAreaIds) do
     local area = contentAreas[id]
     local origin = catalog.origins and catalog.origins.areas and catalog.origins.areas[id]
@@ -83,6 +173,22 @@ for _, id in ipairs(pluginAreaIds) do
             end
         end
     end
+    if area.interactions ~= nil then
+        if type(area.interactions) ~= "table" then
+            invalidPluginField(origin, id, "interactions", "must be a table")
+        end
+        local interactionIds = {}
+        for interactionId in pairs(area.interactions) do
+            if type(interactionId) ~= "string" or interactionId == "" then
+                invalidPluginField(origin, id, "interactions", "keys must be non-empty strings")
+            end
+            interactionIds[#interactionIds + 1] = interactionId
+        end
+        table.sort(interactionIds)
+        for _, interactionId in ipairs(interactionIds) do
+            validateInteraction(origin, id, interactionId, area.interactions[interactionId])
+        end
+    end
 end
 
 local function areaName(id)
@@ -106,6 +212,15 @@ local function choice(id, label, detail, extra)
     if extra then
         for key, value in pairs(extra) do result[key] = value end
     end
+    return result
+end
+
+local function interactionChoice(option)
+    local result = choice(option.id, option.label, option.detail, option.extra)
+    result.id = option.id
+    result.label = option.label
+    result.detail = option.detail
+    result.onChoose = option.onChoose
     return result
 end
 
@@ -701,7 +816,7 @@ function Story:interact(id)
         return nil
     end
 
-    if id == "omi" then
+    if id == "omi" and (self.area == "village" or self.area == "church") then
         if self.area == "village" and self.omiPresent then
             showVillageOmi(self)
         elseif self.area == "church" and self.omiAtChurch then
@@ -752,11 +867,13 @@ function Story:interact(id)
             appendJournal(self, interaction.journal.id, interaction.journal.text)
         end
         local choices = {}
-        for i, option in ipairs(interaction.choices or {{id = "close", label = "离开"}}) do
-            choices[i] = choice(option.id, option.label, option.detail, option.extra)
+        local options = interaction.choices or {{id = "close", label = "离开"}}
+        for i, option in ipairs(options) do
+            choices[i] = interactionChoice(option)
         end
-        setPanel(self, interaction.kind or "inspect", interaction.title, nil, nil,
+        setPanel(self, interaction.kind or "inspect", interaction.title or area.name, nil, nil,
             interaction.text, choices, interaction.sourceQuote, interaction.context)
+        self.panel.pluginInteraction = true
         return nil
     end
 
@@ -811,6 +928,17 @@ function Story:choose(index)
     if option.enabled == false then return nil end
     panel.selected = selectedIndex
     local id = option.id
+
+    if panel.pluginInteraction then
+        if id == "close" then
+            closePanel(self)
+            return nil
+        end
+        local onChoose = option.onChoose
+        if not onChoose then return nil end
+        closePanel(self)
+        return onChoose(self, option)
+    end
 
     if panel.kind == "intro" and id == "continue" then
         showSelection(self)

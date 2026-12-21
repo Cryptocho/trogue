@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 插件装配校验与区域选项
+
+- 影响的文件: `AGENTS.md`, `CHANGELOG.md`, `src/core/content.lua`, `src/core/definition_copy.lua` (新建), `src/core/rule_engine.lua`, `src/data/skill_trees.lua`, `src/story/prologue.lua`, `tests/test_area_plugins.lua`, `tests/test_content.lua`, `tests/test_skill_trees.lua`
+- 装配技能树时校验必填字段、布局、前置与互斥引用；错误指出插件来源、树和字段，不再等到加点或打开面板才失败。
+- 安装插件时检测对已有规则定义的覆盖和嵌套原地修改，同时保留只增加新键的能力钩子扩展。内置与插件定义按引擎复制，运行时修改或一次安装失败不污染新局。
+- 区域自定义选项可通过 `onChoose(story, option)` 更新剧情，保留默认离开和返回行为。缺少互动正文或选项格式不合法时在剧情初始化报错。补充三处回归用例与插件接入示例。
+
 ### 内容插件发现与每局装配
 
 - 影响的文件: `AGENTS.md`, `CHANGELOG.md`, `src/core/content.lua` (新建), `src/core/run_systems.lua` (新建), `src/main.lua`, `tests/test_content.lua` (新建), `tests/test_run_systems.lua` (新建)

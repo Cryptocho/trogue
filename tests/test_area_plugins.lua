@@ -155,6 +155,186 @@ return function(register)
             "thorsby must remain reserved as a built-in area ID")
     end)
 
+    register("plugin interactions dispatch custom search options and retain close/back behavior", function()
+        local calls = 0
+        local story = fakePrologue(areaCatalog("search_site", {
+            name = "搜查地点",
+            buildScene = function() return {mapData = {"."}, objects = {}, enemies = {}} end,
+            interactions = {
+                search = {
+                    title = "翻找现场",
+                    kind = "dialogue",
+                    context = "elder_request",
+                    text = "现场还有可供搜查的痕迹。",
+                    journal = {id = "search-site", text = "你记录了搜查地点的线索。"},
+                    choices = {
+                        {
+                            id = "elder_wood",
+                            label = "仔细搜查",
+                            extra = {
+                                id = "close",
+                                detail = "extra detail",
+                                target = "搜查结果",
+                                onChoose = function() error("extra fields must not replace dispatch") end,
+                            },
+                            detail = "仔细查看痕迹",
+                            onChoose = function(activeStory, option)
+                                calls = calls + 1
+                                assertTrue(activeStory.panel == nil,
+                                    "the plugin panel must close before its callback")
+                                activeStory.searched = option.target
+                                activeStory:interact("followup")
+                                return {type = "search", target = option.target}
+                            end,
+                        },
+                        {
+                            id = "disabled_search",
+                            label = "暂不可用",
+                            extra = {enabled = false},
+                            onChoose = function() error("disabled options must not run") end,
+                        },
+                        {id = "close", label = "离开"},
+                    },
+                },
+                followup = {
+                    text = "搜查后可以继续。",
+                    choices = {{
+                        id = "search_more",
+                        label = "再搜查一次",
+                        onChoose = function()
+                            calls = calls + 1
+                            return {type = "search_again"}
+                        end,
+                    }},
+                },
+                plain = {text = "这里只提供离开选项。"},
+                omi = {
+                    text = "这处地点也有一段自己的互动。",
+                    choices = {{
+                        id = "omi_leave",
+                        label = "继续",
+                        onChoose = function() return {type = "plugin_omi"} end,
+                    }},
+                },
+                note_panel = {
+                    kind = "note",
+                    text = "纸条上有两条可选操作。",
+                    choices = {
+                        {id = "note_read", label = "读完", onChoose = function()
+                            return {type = "note_read"}
+                        end},
+                        {id = "close", label = "离开"},
+                    },
+                },
+            },
+        })).create()
+        story:choose("continue")
+        story:choose("sword")
+        story:choose("confirm_survivor")
+        story:choose("camp_leave")
+        story.area = "search_site"
+        story:interact("search")
+        assertEqual(story.panel.text, "现场还有可供搜查的痕迹。")
+        assertEqual(story.panel.choices[2].enabled, false,
+            "option.extra fields must be copied to the displayed choice")
+        assertEqual(story.panel.choices[1].detail, "仔细查看痕迹",
+            "option.extra must not override dispatch or display fields")
+        local journaled = false
+        for _, entry in ipairs(story.journalEntries) do
+            if entry.id == "search-site" then journaled = true end
+        end
+        assertTrue(journaled, "interaction journals must still be recorded")
+
+        assertEqual(story:choose("disabled_search"), nil)
+        assertTrue(story.panel ~= nil, "a disabled choice must leave its panel open")
+        assertEqual(calls, 0, "disabled callbacks must not run")
+
+        local command = story:choose(1)
+        assertEqual(command.type, "search")
+        assertEqual(command.target, "搜查结果")
+        assertEqual(story.searched, "搜查结果",
+            "extra.id must not replace the option's dispatch ID")
+        assertEqual(story.jobStatus, "not_started",
+            "plugin dispatch must not fall through to the colliding built-in plot handler")
+        assertEqual(calls, 1)
+        assertEqual(story.panel.text, "搜查后可以继续。")
+        assertEqual(story:choose("search_more").type, "search_again",
+            "custom choices must also dispatch by ID")
+        assertEqual(story.panel, nil)
+        assertEqual(story:choose("elder_wood"), nil, "a stale option ID must not dispatch twice")
+        assertEqual(calls, 2)
+
+        story:interact("omi")
+        assertEqual(story.panel.text, "这处地点也有一段自己的互动。",
+            "a plugin may use the same entity ID as the built-in Omi interaction")
+        assertEqual(story:choose("omi_leave").type, "plugin_omi")
+
+        story:interact("note_panel")
+        assertEqual(story.panel.kind, "note")
+        assertEqual(#story.panel.choices, 2)
+        assertEqual(story:choose("note_read").type, "note_read")
+
+        story:interact("plain")
+        assertEqual(story.panel.title, "搜查地点", "an omitted title should use the area name")
+        assertEqual(story.panel.choices[1].id, "close",
+            "an omitted choice list must generate the standard close option")
+        assertEqual(story:back(), true, "back must remain available on plugin panels")
+        assertEqual(story.panel, nil)
+        story:interact("plain")
+        assertEqual(story:choose("close"), nil)
+        assertEqual(story.panel, nil, "the generated close option must close by ID")
+        assertEqual(calls, 2, "close options must not invoke a custom action")
+    end)
+
+    register("invalid plugin interactions and choices fail with their content origin", function()
+        local function buildScene()
+            return {mapData = {"."}, objects = {}, enemies = {}}
+        end
+        local function option(id)
+            return {id = id, label = id, onChoose = function() end}
+        end
+        local cases = {
+            {name = "missing text", interaction = {}, field = "interactions.inspect.text"},
+            {name = "malformed text", interaction = {text = false}, field = "interactions.inspect.text"},
+            {name = "unsupported kind", interaction = {text = "有效", kind = "intro"},
+                field = "interactions.inspect.kind"},
+            {name = "malformed choices", interaction = {text = "有效", choices = "search"},
+                field = "interactions.inspect.choices"},
+            {name = "missing handler", interaction = {text = "有效", choices = {
+                {id = "search", label = "搜查"},
+            }}, field = "interactions.inspect.choices[1].onChoose"},
+            {name = "duplicate IDs", interaction = {text = "有效", choices = {
+                {id = "search", label = "搜查", onChoose = function() end},
+                {id = "search", label = "再搜查", onChoose = function() end},
+            }}, field = "interactions.inspect.choices[2].id"},
+            {name = "too many note choices", interaction = {text = "便笺", kind = "note", choices = {
+                option("first"), option("second"), option("third"),
+            }}, field = "interactions.inspect.choices", message = "at most 2 choices for note panels"},
+            {name = "too many inspect choices", interaction = {text = "调查", choices = {
+                option("first"), option("second"), option("third"), option("fourth"),
+            }}, field = "interactions.inspect.choices", message = "at most 3 choices for inspect panels"},
+        }
+        for _, case in ipairs(cases) do
+            local catalog = areaCatalog("invalid_interaction", {
+                name = "无效互动",
+                buildScene = buildScene,
+                interactions = {inspect = case.interaction},
+            })
+            local ok, err = pcall(fakePrologue, catalog)
+            assertTrue(not ok, case.name .. " should fail during story setup")
+            assertTrue(tostring(err):find("test/areas/invalid_interaction/plugin.lua", 1, true),
+                case.name .. " should include the content origin")
+            assertTrue(tostring(err):find("area 'invalid_interaction'", 1, true),
+                case.name .. " should include the area ID")
+            assertTrue(tostring(err):find(case.field, 1, true),
+                case.name .. " should identify the invalid field")
+            if case.message then
+                assertTrue(tostring(err):find(case.message, 1, true),
+                    case.name .. " should explain the supported choice count")
+            end
+        end
+    end)
+
     register("plugin routes can return to connected forest locations", function()
         local story = fakePrologue(areaCatalog("forest_waystation", {
             name = "林中驿站",

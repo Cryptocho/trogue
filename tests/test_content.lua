@@ -1,4 +1,9 @@
 local Content = require("src.core.content")
+local RuleEngine = require("src.core.rule_engine")
+local ECS = require("src.core.ecs")
+local EventBus = require("src.core.events")
+local AbilityDef = require("src.data.definitions.ability")
+local BuffDef = require("src.data.definitions.buff")
 
 local function expectError(run, fragments)
     local ok, err = pcall(run)
@@ -25,6 +30,13 @@ local function engine()
     function result:registerAbilityHooks(id, hooks) self.abilityHooks[id] = hooks end
     result.setAbilityHooks = result.registerAbilityHooks
     return result
+end
+
+local function freshWorldEngine()
+    local world = ECS.createWorld()
+    local events = EventBus.createEventBus()
+    world.eventBus = events
+    return RuleEngine.createRuleEngine(world, events)
 end
 
 local function withLove(filesystem, run)
@@ -123,6 +135,179 @@ return function(register)
         assert(first.abilityHooks.basic_attack ~= second.abilityHooks.basic_attack)
     end)
 
+    register("Content preserves real greatsword and dagger hook composition and events", function()
+        local catalog = Content.fromPlugins({
+            entry(plugin("greatsword", {
+                install = function(target) require("src.core.greatsword").register(target) end,
+            }), "greatsword/plugin.lua"),
+            entry(plugin("dagger", {
+                requires = {"greatsword"},
+                install = function(target) require("src.core.dagger").register(target) end,
+            }), "dagger/plugin.lua"),
+        })
+        local rules = freshWorldEngine()
+        catalog.install(rules)
+
+        local basic = rules.abilityHooks.basic_attack
+        assert(type(basic.validate) == "function" and type(basic.prepare) == "function")
+        assert(rules.events.listeners.TurnEnd and #rules.events.listeners.TurnEnd > 0)
+        assert(rules.events.listeners.AttackBlocked and #rules.events.listeners.AttackBlocked > 0)
+    end)
+
+    register("Rule engines isolate nested builtin definitions while retaining functions", function()
+        local first = freshWorldEngine()
+        local originalName = AbilityDef.builtin.punch.name
+        local originalEffect = AbilityDef.builtin.punch.effects[1]
+        local originalAbsorb = BuffDef.builtin.shield.statModifiers.damageAbsorb
+        local rangeFunc = AbilityDef.builtin.punch.rangeFunc
+
+        first.abilities.punch.name = "mutated"
+        first.abilities.punch.effects[1] = "mutated_effect"
+        first.buffs.shield.statModifiers.damageAbsorb = 999
+
+        local second = freshWorldEngine()
+        assert(AbilityDef.builtin.punch.name == originalName)
+        assert(AbilityDef.builtin.punch.effects[1] == originalEffect)
+        assert(BuffDef.builtin.shield.statModifiers.damageAbsorb == originalAbsorb)
+        assert(second.abilities.punch.name == originalName)
+        assert(second.abilities.punch.effects[1] == originalEffect)
+        assert(second.buffs.shield.statModifiers.damageAbsorb == originalAbsorb)
+        assert(first.abilities.punch ~= AbilityDef.builtin.punch)
+        assert(first.abilities.punch.effects ~= AbilityDef.builtin.punch.effects)
+        assert(first.abilities.punch.rangeFunc == rangeFunc)
+    end)
+
+    register("Content rejects nested changes across plugin origins", function()
+        local changes = {
+            {"replace", function(definition) definition.details = {damage = 4} end, "details"},
+            {"remove", function(definition) definition.details.damage = nil end, "details.damage"},
+            {"add", function(definition) definition.details.extra = 5 end, "details.extra"},
+            {"change", function(definition) definition.details.damage = 9 end, "details.damage"},
+        }
+        for _, field in ipairs({"abilities", "effects", "buffs", "abilityHooks"}) do
+            for _, change in ipairs(changes) do
+                local shared = {name = "Shared", details = {damage = 4}}
+                local catalog = Content.fromPlugins({
+                    entry(plugin("base", {
+                        install = function(target) target[field].shared = shared end,
+                    }), "base/plugin.lua"),
+                    entry(plugin("mutator", {
+                        requires = {"base"},
+                        install = function(target) change[2](target[field].shared) end,
+                    }), "mutator/plugin.lua"),
+                })
+
+                local target = engine()
+                expectError(function() catalog.install(target) end, {
+                    "engine." .. field, "id 'shared'", change[3], "base/plugin.lua", "mutator/plugin.lua",
+                })
+                assert(shared.details.damage == 4 and shared.details.extra == nil,
+                    field .. " " .. change[1] .. " mutated its shared original")
+            end
+        end
+    end)
+
+    register("Content rejects a second plugin renaming a prior ability", function()
+        local shared = {name = "Original"}
+        local catalog = Content.fromPlugins({
+            entry(plugin("first", {
+                install = function(target) target.abilities.foo = shared end,
+            }), "first/plugin.lua"),
+            entry(plugin("second", {
+                requires = {"first"},
+                install = function(target) target.abilities.foo.name = "Changed" end,
+            }), "second/plugin.lua"),
+        })
+
+        expectError(function() catalog.install(engine()) end, {
+            "duplicate engine.abilities id 'foo' from first/plugin.lua and second/plugin.lua at 'name'",
+        })
+        assert(shared.name == "Original")
+    end)
+
+    register("Content copies static plugin definitions per engine install", function()
+        local shared = {name = "Static plugin ability", data = {power = 3}}
+        local catalog = Content.fromPlugins({entry(plugin("static", {
+            install = function(target) target.abilities.static_plugin = shared end,
+        }), "static/plugin.lua")})
+        local first, second = engine(), engine()
+        catalog.install(first)
+        catalog.install(second)
+
+        assert(first.abilities.static_plugin ~= shared)
+        assert(second.abilities.static_plugin ~= shared
+            and second.abilities.static_plugin ~= first.abilities.static_plugin)
+        first.abilities.static_plugin.data.power = 50
+        assert(second.abilities.static_plugin.data.power == 3 and shared.data.power == 3)
+    end)
+
+    register("Content isolates plugin definitions after failed installs and runtime mutation", function()
+        local shared = {name = "Static plugin ability", data = {power = 3}}
+        local catalog = Content.fromPlugins({entry(plugin("broken", {
+            install = function(target)
+                target.abilities.static_plugin = shared
+                error("failure after registration")
+            end,
+        }), "broken/plugin.lua")})
+        local first, second = engine(), engine()
+
+        expectError(function() catalog.install(first) end, {"failure after registration"})
+        assert(first.abilities.static_plugin ~= shared)
+        first.abilities.static_plugin.data.power = 50
+        assert(shared.data.power == 3)
+
+        expectError(function() catalog.install(second) end, {"failure after registration"})
+        assert(second.abilities.static_plugin ~= first.abilities.static_plugin)
+        assert(second.abilities.static_plugin.data.power == 3)
+        assert(shared.data.power == 3)
+    end)
+
+    register("Failed builtin mutation does not escape its fresh world", function()
+        local originalAbsorb = BuffDef.builtin.shield.statModifiers.damageAbsorb
+        local catalog = Content.fromPlugins({entry(plugin("bad-builtin", {
+            install = function(target)
+                target.buffs.shield.statModifiers.damageAbsorb = 999
+                error("failed after mutation")
+            end,
+        }), "bad-builtin/plugin.lua")})
+
+        expectError(function() catalog.install(freshWorldEngine()) end, {"failed after mutation"})
+        assert(BuffDef.builtin.shield.statModifiers.damageAbsorb == originalAbsorb)
+        local nextEngine = freshWorldEngine()
+        assert(nextEngine.buffs.shield.statModifiers.damageAbsorb == originalAbsorb)
+    end)
+
+    register("Failed or rejected nested table assignments are detached from shared values", function()
+        local originalAbsorb = BuffDef.builtin.shield.statModifiers.damageAbsorb
+        local failedShared = {damageAbsorb = 80}
+        local failedCatalog = Content.fromPlugins({entry(plugin("failed-nested", {
+            install = function(target)
+                target.buffs.shield.statModifiers = failedShared
+                error("failure after nested assignment")
+            end,
+        }), "failed-nested/plugin.lua")})
+        local failedEngine = freshWorldEngine()
+        expectError(function() failedCatalog.install(failedEngine) end, {"failure after nested assignment"})
+        assert(failedEngine.buffs.shield.statModifiers ~= failedShared)
+        failedEngine.buffs.shield.statModifiers.damageAbsorb = 12
+        assert(failedShared.damageAbsorb == 80)
+
+        local rejectedShared = {damageAbsorb = 90}
+        local rejectedCatalog = Content.fromPlugins({entry(plugin("rejected-nested", {
+            install = function(target) target.buffs.shield.statModifiers = rejectedShared end,
+        }), "rejected-nested/plugin.lua")})
+        local rejectedEngine = freshWorldEngine()
+        expectError(function() rejectedCatalog.install(rejectedEngine) end, {
+            "duplicate engine.buffs id 'shield'", "pre-existing engine registration",
+            "rejected-nested/plugin.lua", "statModifiers",
+        })
+        assert(rejectedEngine.buffs.shield.statModifiers ~= rejectedShared)
+        rejectedEngine.buffs.shield.statModifiers.damageAbsorb = 12
+        assert(rejectedShared.damageAbsorb == 90)
+        assert(BuffDef.builtin.shield.statModifiers.damageAbsorb == originalAbsorb)
+        assert(freshWorldEngine().buffs.shield.statModifiers.damageAbsorb == originalAbsorb)
+    end)
+
     register("Content rejects duplicate engine definitions and non-composable hooks", function()
         for _, field in ipairs({"abilities", "effects", "buffs"}) do
             local target = engine()
@@ -145,6 +330,17 @@ return function(register)
         }), "bad-hook.lua")})
         expectError(function() catalog.install(target) end, {
             "duplicate engine.abilityHooks id 'basic_attack'", "bad-hook.lua",
+        })
+
+        target = engine()
+        target.abilityHooks.basic_attack = {validate = function() end}
+        catalog = Content.fromPlugins({entry(plugin("mutate-hook", {
+            install = function(current)
+                current.abilityHooks.basic_attack.prepare = function() end
+            end,
+        }), "mutate-hook.lua")})
+        expectError(function() catalog.install(target) end, {
+            "duplicate engine.abilityHooks id 'basic_attack'", "pre-existing engine registration", "mutate-hook.lua",
         })
 
         target = engine()

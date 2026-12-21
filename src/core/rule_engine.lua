@@ -10,6 +10,7 @@ local Coordinates = require("src.core.coordinates")
 local Terrain = require("src.core.terrain")
 local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
 local LimbDamage = require("src.components.limb_damage")
+local cloneDefinition = require("src.core.definition_copy").clone
 
 local DEBUG = false
 local function debugPrint(...)
@@ -23,19 +24,15 @@ local function createRuleEngine(world, eventBus)
     local instance = {
         world = world,
         events = eventBus,
-        abilities = {},
-        effects = {},
-        buffs = {},
+        abilities = cloneDefinition(AbilityDef.builtin),
+        effects = cloneDefinition(EffectDef.builtin),
+        buffs = cloneDefinition(BuffDef.builtin),
         abilityHooks = {},
         _actionControlTokens = {},
         _nextCastId = 1,
         -- Tracks the buff-tick callback boundary only; TurnSystem owns turn phase.
         _buffTickProcessedThisProcessing = false,
     }
-
-    for id, ability in pairs(AbilityDef.builtin) do instance.abilities[id] = ability end
-    for id, effect in pairs(EffectDef.builtin) do instance.effects[id] = effect end
-    for id, buff in pairs(BuffDef.builtin) do instance.buffs[id] = buff end
 
     _ruleEngineRegisterEvents(instance)
 

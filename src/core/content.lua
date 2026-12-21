@@ -1,4 +1,5 @@
 local Content = {}
+local cloneDefinition = require("src.core.definition_copy").clone
 
 local STATIC_FIELDS = {"areas", "prototypes", "weapons", "items"}
 local ENGINE_FIELDS = {"abilities", "effects", "buffs", "abilityHooks"}
@@ -32,14 +33,58 @@ local function arrayLength(values, label, origin)
     return maxIndex
 end
 
+local function snapshotValue(value, seen)
+    if type(value) ~= "table" then return {value = value} end
+    seen = seen or {}
+    if seen[value] then return seen[value] end
+    local result = {reference = value, entries = {}}
+    seen[value] = result
+    for key, child in pairs(value) do
+        result.entries[key] = snapshotValue(child, seen)
+    end
+    return result
+end
+
+local function childPath(path, key)
+    if type(key) == "string" then
+        return path == "" and key or path .. "." .. key
+    end
+    return path .. "[" .. tostring(key) .. "]"
+end
+
+local function snapshotDifference(value, previous, path, seen)
+    if previous.reference == nil then
+        if value ~= previous.value then return path end
+        return nil
+    end
+    if type(value) ~= "table" or value ~= previous.reference then return path end
+    seen = seen or {}
+    if seen[previous] then return nil end
+    seen[previous] = true
+    for key, child in pairs(previous.entries) do
+        if value[key] == nil then return childPath(path, key) end
+        local difference = snapshotDifference(value[key], child, childPath(path, key), seen)
+        if difference then return difference end
+    end
+    for key in pairs(value) do
+        if previous.entries[key] == nil then return childPath(path, key) end
+    end
+    return nil
+end
+
+local function snapshotMatches(value, previous)
+    return snapshotDifference(value, previous, "") == nil
+end
+
 local function hookExtension(previous, nextHooks)
     if type(previous) ~= "table" or type(nextHooks) ~= "table" then return false end
+    if previous.reference == nextHooks then return false end
     local added = false
-    for key, value in pairs(previous) do
-        if nextHooks[key] ~= value then return false end
+    for key, child in pairs(previous.entries) do
+        if nextHooks[key] == nil or not snapshotMatches(nextHooks[key], child) then return false end
     end
     for key in pairs(nextHooks) do
-        if previous[key] == nil then added = true end
+        if previous.entries[key] == nil then added = true end
     end
     return added
 end
@@ -107,12 +152,36 @@ local function snapshot(engine, owners, origin)
         if type(map) ~= "table" then fail(origin .. ": engine." .. field .. " must be a table") end
         local values = {}
         for id, value in pairs(map) do
-            values[id] = value
+            values[id] = snapshotValue(value)
             owners[field][id] = owners[field][id] or "pre-existing engine registration"
         end
         result[field] = {map = map, values = values}
     end
     return result
+end
+
+local function isolateNewRegistrations(engine, previous)
+    for _, field in ipairs(ENGINE_FIELDS) do
+        local map = engine[field]
+        if type(map) == "table" then
+            local oldValues = previous[field].values
+            for id, value in pairs(map) do
+                local old = oldValues[id]
+                local oldValue = old and (old.reference or old.value)
+                if not old or value ~= oldValue then
+                    map[id] = cloneDefinition(value)
+                end
+            end
+        end
+    end
+end
+
+local function detachDefinitions(engine)
+    for _, field in ipairs(ENGINE_FIELDS) do
+        if type(engine[field]) == "table" then
+            engine[field] = cloneDefinition(engine[field])
+        end
+    end
 end
 
 local function checkRegistrations(engine, previous, owners, origin)
@@ -129,13 +198,17 @@ local function checkRegistrations(engine, previous, owners, origin)
             local old = previous[field].values[id]
             if old == nil then
                 owners[field][id] = origin
-            elseif old ~= value then
+            else
                 local owner = owners[field][id] or "pre-existing engine registration"
-                if field == "abilityHooks" and hookExtension(old, value) then
+                local difference = snapshotDifference(value, old, "")
+                if not difference then
+                    -- Existing entries are unchanged.
+                elseif field == "abilityHooks" and hookExtension(old, value) then
                     owners[field][id] = owner .. " + " .. origin
                 else
+                    local location = difference ~= "" and (" at '" .. difference .. "'") or ""
                     fail("duplicate engine." .. field .. " id '" .. tostring(id) .. "' from "
-                        .. owner .. " and " .. origin)
+                        .. owner .. " and " .. origin .. location)
                 end
             end
         end
@@ -213,9 +286,17 @@ function Content.fromPlugins(entries)
                 local before = snapshot(engine, owners, record.origin)
                 local ok, err = pcall(record.plugin.install, engine)
                 if not ok then
+                    detachDefinitions(engine)
                     fail(record.origin .. " (plugin '" .. record.plugin.id .. "') install failed: " .. tostring(err))
                 end
-                checkRegistrations(engine, before, owners, record.origin)
+                local valid, validationError = pcall(checkRegistrations, engine, before, owners, record.origin)
+                if not valid then
+                    detachDefinitions(engine)
+                    error(validationError, 0)
+                end
+                -- Successful registrations publish engine-owned templates; later plugins should look
+                -- definitions up on the engine instead of retaining static source tables.
+                isolateNewRegistrations(engine, before)
             end
         end
     end

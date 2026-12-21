@@ -32,6 +32,26 @@ return {
 
 `travelCosts` 决定真实可走路线，`mapRoute` 仅是路线文案，`isKnown(story)` 控制地点可见/可选；`mapNode` 只提供布局，`StoryLayout` 从插件收集节点，无需另改节点列表。插件与内容 ID 必须唯一，依赖写入 `requires`。`areas`、`prototypes`、`weapons`、`items` 是静态表；`install(engine)` 注册 abilities/effects/buffs/abilityHooks，`systems` 是由 `RunSystems` 按 World 复制的模板。注册依赖放在 `install` 中，避免插件顶层引入回到 Content/消费者的 require 环。`src/story/` 中剧情阶段和文案仍是固定内容，不是动态 mod API。
 
+- 技能树 `tree` 必填 `title`（非空字符串）、`skills`（非空连续数组，每项有全局唯一的技能 `id`）、`hotbar`（连续的能力 ID 数组，可为空）和 `layout`（`tab` 矩形含 `x/y/w/h`，`nodes` 按技能顺序各给一个 `x/y` 坐标）。`requires` 只能引用同树技能；`exclusiveWith` 可以跨树，但目标技能必须存在。装配错误会指出插件来源和字段。
+- `install` 不得替换注册表，也不得删除、覆盖或原地修改已注册的能力、效果、Buff 或能力钩子，包括嵌套字段。扩展同一能力的钩子时，在 `requires` 中声明提供方依赖，用 `registerAbilityHooks` 提交保留原钩子、只增加新键的新表。注册提交的是静态定义模板，成功后引擎持有本局副本。回调如需读写运行时定义，须从当前引擎查找，不要捕获并使用注册时的输入表或模板。
+- 区域 `interactions` 按场景可交互物件的 ID 查找。互动需有非空 `text`；不写 `choices` 时默认只有「离开」。受 2K 布局限制，`note` 至多两个选项，`inspect` 和 `dialogue` 至多三个（含 `close`）。自定义选项须为非空连续数组，每项有唯一 `id` 和非空 `label`，除 `close` 外都必须提供选项级 `onChoose(story, option)`。确认后先关闭原面板，再运行回调；`extra` 可为选项传值。主入口不会识别新增的指令类型；例如，给 ID 为 `cache` 的物件添加搜查选项，直接在剧情中打开结果并记录札记：
+
+```lua
+interactions = {
+    cache = {
+        text = "墙角有个上了锁的木箱。",
+        choices = {{
+            id = "search", label = "查看锁孔", extra = {result = "cache_clue"},
+            onChoose = function(story, option) story:interact(option.result) end,
+        }, {id = "close", label = "离开"}},
+    },
+    cache_clue = {
+        text = "锁孔里卡着一片蓝蜡。",
+        journal = {id = "cache-blue-wax", text = "木箱锁孔里留有蓝蜡。"},
+    },
+}
+```
+
 ## 合并与交接
 
 - 按可验证里程碑提交自己的完整改动，只推当前分支已核实的 upstream；不直推/合并到 main 或另一作者分支，不强推。沿用下方 `$GIT_PAT` 临时凭据助手规则；遗留或归属不明改动保留并说明。交接写明改动边界、依赖、检查结果和未完成项。

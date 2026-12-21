@@ -1,7 +1,24 @@
 -- Weapon tree definitions are owned by their ordered content plugins.
 local Content = require("src.core.content")
 
-local function build(plugins)
+local function fail(origin, treeId, field, message)
+    error(("SkillTrees: %s: tree '%s' field '%s': %s"):format(
+        origin, tostring(treeId), field, message), 2)
+end
+
+local function arrayLength(value)
+    if type(value) ~= "table" then return nil end
+    local count, maxIndex = 0, 0
+    for key in pairs(value) do
+        if type(key) ~= "number" or key < 1 or key % 1 ~= 0 then return nil end
+        count = count + 1
+        maxIndex = math.max(maxIndex, key)
+    end
+    if count ~= maxIndex then return nil end
+    return maxIndex
+end
+
+local function build(plugins, pluginOrigins)
     local trees = {
         order = {}, treeBySkill = {}, requires = {}, names = {}, hints = {}, costs = {},
         exclusiveGroups = {}, exclusiveWith = {}, hotbars = {}, hotbarReplacements = {},
@@ -11,30 +28,137 @@ local function build(plugins)
 
     for _, plugin in ipairs(plugins) do
         local source = plugin.tree
-        if source then
-            local treeId, ids = plugin.id, {}
-            if trees[treeId] then error("SkillTrees: duplicate tree id '" .. treeId .. "'", 2) end
+        if source ~= nil then
+            local treeId = plugin.id
+            local origin = pluginOrigins and pluginOrigins[treeId]
+                or ("origin unavailable for plugin '" .. tostring(treeId) .. "'")
+            if type(treeId) ~= "string" or treeId == "" then
+                fail(origin, treeId, "id", "expected a non-empty tree id")
+            end
+            if trees[treeId] ~= nil or treeId == "hotbar" or treeId == "fromPlugins" then
+                fail(origin, treeId, "id", "duplicate or reserved tree id '" .. treeId .. "'")
+            end
+            if type(source) ~= "table" then
+                fail(origin, treeId, "tree", "expected a table")
+            end
+            if type(source.title) ~= "string" or source.title == "" then
+                fail(origin, treeId, "title", "expected a non-empty string")
+            end
+
+            local skillCount = arrayLength(source.skills)
+            if not skillCount or skillCount == 0 then
+                fail(origin, treeId, "skills", "expected a non-empty dense skill list")
+            end
+            local hotbarCount = arrayLength(source.hotbar)
+            if not hotbarCount then
+                fail(origin, treeId, "hotbar", "expected a dense ability id list")
+            end
+            for index = 1, hotbarCount do
+                if type(source.hotbar[index]) ~= "string" or source.hotbar[index] == "" then
+                    fail(origin, treeId, "hotbar[" .. index .. "]",
+                        "expected a non-empty ability id")
+                end
+            end
+
+            local layout = source.layout
+            if type(layout) ~= "table" then
+                fail(origin, treeId, "layout", "expected a table")
+            end
+            if type(layout.tab) ~= "table" then
+                fail(origin, treeId, "layout.tab", "expected a rectangle")
+            end
+            for _, key in ipairs({"x", "y", "w", "h"}) do
+                local value = layout.tab[key]
+                if type(value) ~= "number" or (key == "w" or key == "h") and value <= 0 then
+                    fail(origin, treeId, "layout.tab." .. key, "expected a valid number")
+                end
+            end
+            if arrayLength(layout.nodes) ~= skillCount then
+                fail(origin, treeId, "layout.nodes", "expected one node per skill")
+            end
+            for index, node in ipairs(layout.nodes) do
+                if type(node) ~= "table" or type(node.x) ~= "number" or type(node.y) ~= "number" then
+                    fail(origin, treeId, "layout.nodes[" .. index .. "]",
+                        "expected a point with numeric x and y")
+                end
+            end
+
+            local selection = source.initialSelection or 1
+            if type(selection) ~= "number" or selection % 1 ~= 0
+                or selection < 1 or selection > skillCount then
+                fail(origin, treeId, "initialSelection", "must select a skill from 1 to "
+                    .. skillCount)
+            end
+
+            local ids = {}
+            local replacements = source.hotbarReplacements
+            if replacements ~= nil and type(replacements) ~= "table" then
+                fail(origin, treeId, "hotbarReplacements", "expected a table")
+            end
             trees.order[#trees.order + 1] = treeId
             trees[treeId], trees.hotbars[treeId] = ids, source.hotbar
-            trees.hotbarReplacements[treeId] = source.hotbarReplacements or {}
+            trees.hotbarReplacements[treeId] = replacements or {}
             trees.replacementOptions[treeId], trees.replacementSlots[treeId] = {}, {}
             trees.weaponTrees[treeId] = treeId
             trees.titles[treeId] = source.title
-            trees.initialSelection[treeId] = source.initialSelection or 1
-            trees.layouts[treeId] = source.layout
+            trees.initialSelection[treeId] = selection
+            trees.layouts[treeId] = layout
 
-            for _, skill in ipairs(source.skills) do
-                if trees.treeBySkill[skill.id] then
-                    error("SkillTrees: duplicate skill id '" .. skill.id .. "'", 2)
+            for index, skill in ipairs(source.skills) do
+                local field = "skills[" .. index .. "]"
+                if type(skill) ~= "table" then
+                    fail(origin, treeId, field, "expected a skill table")
                 end
-                ids[#ids + 1] = skill.id
-                trees.treeBySkill[skill.id] = treeId
-                trees.requires[skill.id] = skill.requires or {}
-                trees.names[skill.id] = skill.name
-                trees.hints[skill.id] = skill.hint
-                trees.costs[skill.id] = skill.cost
-                trees.exclusiveGroups[skill.id] = skill.exclusiveGroup
-                trees.exclusiveWith[skill.id] = skill.exclusiveWith or {}
+                local skillId = skill.id
+                if type(skillId) ~= "string" or skillId == "" then
+                    fail(origin, treeId, field .. ".id", "expected a non-empty skill id")
+                end
+                if trees.treeBySkill[skillId] then
+                    local previousTree = trees.treeBySkill[skillId]
+                    local previousOrigin = pluginOrigins and pluginOrigins[previousTree]
+                        or ("origin unavailable for plugin '" .. previousTree .. "'")
+                    fail(origin, treeId, field .. ".id", "duplicate skill id '" .. skillId
+                        .. "' (also declared in tree '" .. previousTree .. "' from " .. previousOrigin .. ")")
+                end
+
+                local requires = skill.requires
+                if requires == nil then requires = {} end
+                if not arrayLength(requires) then
+                    fail(origin, treeId, "skills." .. skillId .. ".requires",
+                        "expected a dense prerequisite id list")
+                end
+                local exclusiveWith = skill.exclusiveWith
+                if exclusiveWith == nil then exclusiveWith = {} end
+                if not arrayLength(exclusiveWith) then
+                    fail(origin, treeId, "skills." .. skillId .. ".exclusiveWith",
+                        "expected a dense skill id list")
+                end
+                for _, list in ipairs({requires, exclusiveWith}) do
+                    for _, reference in ipairs(list) do
+                        if type(reference) ~= "string" or reference == "" then
+                            fail(origin, treeId, "skills." .. skillId,
+                                "requires and exclusiveWith entries must be non-empty ids")
+                        end
+                    end
+                end
+
+                ids[#ids + 1] = skillId
+                trees.treeBySkill[skillId] = treeId
+                trees.requires[skillId] = requires
+                trees.names[skillId] = skill.name
+                trees.hints[skillId] = skill.hint
+                trees.costs[skillId] = skill.cost
+                trees.exclusiveGroups[skillId] = skill.exclusiveGroup
+                trees.exclusiveWith[skillId] = exclusiveWith
+            end
+
+            for _, skillId in ipairs(ids) do
+                for _, prerequisite in ipairs(trees.requires[skillId]) do
+                    if trees.treeBySkill[prerequisite] ~= treeId then
+                        fail(origin, treeId, "skills." .. skillId .. ".requires",
+                            "unknown prerequisite '" .. prerequisite .. "'")
+                    end
+                end
             end
 
             for skillId, baseId in pairs(trees.hotbarReplacements[treeId]) do
@@ -57,10 +181,13 @@ local function build(plugins)
     end
 
     for _, treeId in ipairs(trees.order) do
+        local origin = pluginOrigins and pluginOrigins[treeId]
+            or ("origin unavailable for plugin '" .. treeId .. "'")
         for _, skillId in ipairs(trees[treeId]) do
-            for _, parentId in ipairs(trees.requires[skillId]) do
-                if trees.treeBySkill[parentId] ~= treeId then
-                    error("SkillTrees: unknown prerequisite '" .. parentId .. "' for '" .. skillId .. "'", 2)
+            for _, reference in ipairs(trees.exclusiveWith[skillId]) do
+                if not trees.treeBySkill[reference] then
+                    fail(origin, treeId, "skills." .. skillId .. ".exclusiveWith",
+                        "unknown mutually exclusive skill '" .. reference .. "'")
                 end
             end
         end
@@ -91,6 +218,7 @@ local function build(plugins)
     return trees
 end
 
-local Trees = build(Content.get().plugins)
+local catalog = Content.get()
+local Trees = build(catalog.plugins, catalog.origins.plugins)
 Trees.fromPlugins = build
 return Trees
