@@ -15,9 +15,15 @@ The player can investigate the missing convoy, decide what to bring back, and se
 - The player can tell which day it is, how much time remains to answer 奥米乌斯, and when a journey or rest would take them past the deadline. Time advances through actions in the world, never through time spent reading, choosing dialogue, inspecting equipment or planning a route.
 - The three-day offer and the carpenter's request are independent. The player has time to investigate the convoy and return before the deadline, but may also stay in Thorsby after the offer expires. Neither helping the village nor hunting the wolf is a condition for answering 奥米乌斯.
 
+### The bandit camp
+
+Once the camp phase begins, the world map also marks the bandit camp (强盗的营地), a small forest clearing two cells (two hours) from Thorsby with a way back. Its fixed layout holds the chief's hide tent, a cooking fire, a weapon rack, a loot heap, palisades and the surrounding woodland. The party is rolled when the camp is first entered: three to four melee bandits (pitchfork or blade), one or two shortbow archers, and one of two bandit chiefs (巴尔哈 or 巴伯). Surviving and defeated bandits persist across map trips like the other named places.
+
+The camp is an available destination and encounter, not a finished questline. The chiefs' signature skills, special drops and the elder's later random job are not part of this delivery, and no quest or canonical outcome is implied.
+
 ## M5.1 — A voice among the ruins
 
-After the shipwreck, 奥米乌斯 reaches Thorsby. The player sees him clear the last few 游魂 (will-less souls) from the ruins and call to the people in hiding:
+After the shipwreck, 奥米乌斯 walks into the ruins of Thorsby from the west. Three 游魂 drift in as he arrives; a crimson hostility mark pops over each shade's head one by one, they stiffen, and 奥米乌斯 cuts them down one at a time before lowering his greatsword. A dialogue box then appears over the scene, types out his call to the people in hiding, and waits for the player to click (or press Enter/Space) to continue:
 
 > Come out, anyboby alive?
 >
@@ -108,4 +114,5 @@ The forest varies between runs. Within a run, the bends in the path, individual 
 - The playable opening begins in Thorsby after the shipwreck. The shipwreck itself awaits the separate account referenced in the story. The full survivor roster, their backgrounds and the exact relationship between turns, travel and days remain open.
 - The blacksmith referral and the journey toward the next town are story leads. Axe production, the next town's interior and the wider faction conflicts are beyond this prologue. Gold and reputation have a local meaning here; a full trading or faction system is not required.
 - The elder's later random job is not part of the first village job. The story names 林间低语 and 强盗 but leaves the third alternative and their outcomes unwritten. No additional quest or canonical outcome is implied.
+- The bandit camp is available as a map destination and encounter only: its chiefs use the shared bandit strike, and their named skills, special loot and the elder's later random job are not implemented.
 - The prologue does not introduce a separate SAN system or rewrite the Greatsword and wolf combat rules.

@@ -1,5 +1,6 @@
 -- Select a reachable, distant boss tile from a forest character map.
--- Forest movement treats '.', ',' and 'E' as walkable. Trees and bushes are solid.
+-- Forest movement treats '.', ',' and the 'E'/'V' passages as walkable.
+-- Trees and bushes are solid.
 local Coordinates = require("src.core.coordinates")
 
 local MINIMUM_DISTANCE = 22
@@ -30,7 +31,7 @@ local function isWalkable(mapData, x, y)
     local row = mapData[y]
     if type(row) ~= "string" or x < 1 or x > #row then return false end
     local tile = row:sub(x, x)
-    return tile == "." or tile == "," or tile == "E"
+    return tile == "." or tile == "," or tile == "E" or tile == "V"
 end
 
 local function markPosition(positions, x, y)
@@ -62,7 +63,8 @@ local function findEntrances(mapData, explicitEntrance)
     for y, row in ipairs(mapData) do
         if type(row) == "string" then
             for x = 1, #row do
-                if row:sub(x, x) == "E" then markPosition(entrances, x, y) end
+                local tile = row:sub(x, x)
+                if tile == "E" or tile == "V" then markPosition(entrances, x, y) end
             end
         end
     end

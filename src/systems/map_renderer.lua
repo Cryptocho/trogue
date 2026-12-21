@@ -5,6 +5,7 @@ local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
 local Viewport = require("src.ui.viewport")
 local Autotile = require("src.utils.autotile")
+local Thorsby = require("src.data.thorsby")
 local Church = require("src.ui.story_church")
 local ForestEcology = require("src.utils.forest_ecology")
 
@@ -18,6 +19,15 @@ local TILE_TREE = 8
 local TILE_CHURCH_FLOOR = 20
 local TILE_CHURCH_WALL = 21
 local TILE_EMPTY = 30        -- void area: not rendered, solid
+
+-- Thorsby village tile types
+local TILE_VILLAGE_GRASS = 40
+local TILE_VILLAGE_MUD = 41
+
+-- Shared cool dusk tint for the village ground and props; the campfire glow
+-- adds warmth back on the ground layer before props and actors are drawn.
+local VILLAGE_TINT = {0.76, 0.78, 0.88}
+local VILLAGE_GLOW_SPAN = 380  -- world pixels across the additive fire halo
 
 local CHURCH_METADATA_PATH = "assets/church/tileset/metadata.json"
 local FOREST_GROUND_KINDS = {"grass", "deep", "dry", "moss", "dirt",
@@ -78,6 +88,23 @@ local MapRenderer = {
     forestPathCells = {},
     forestEcology = nil,
     mapType = nil,
+    -- Thorsby village resources
+    isVillageMap = false,
+    villageEntrancePos = nil,        -- forest-only: trailhead tile 'V'
+    villageFloorImage = nil,
+    villageFloorQuads = {},          -- quads[cornerKey 0-15]
+    villageCornerKeys = {},          -- cornerKeys[y][x] = 0-15
+    villageObjectMap = {},           -- objectMap[y][x] = anchor char
+    villageObjectImages = {},        -- images[char] = { image, quad, w, h }
+    villageFireSheet = nil,          -- 9-frame campfire strip
+    villageFireQuads = {},
+    villageFireFrame = 1,
+    villageScenery = {},             -- bottom-centre anchored props, world coords
+    villageSolid = {},               -- solid[y][x] = true from prop footprints
+    villageDecorImage = nil,
+    villageDecals = {},              -- ground scatter quads (Decorations.png)
+    villageGlowImage = nil,
+    villageGlows = {},               -- campfire anchor tiles
 
     -- Church tile resources
     isChurchMap = false,
@@ -337,6 +364,76 @@ function MapRenderer:init(world)
         end
     end
 
+    -- Thorsby village ground: 16-tile Wang set keyed by 4 corner bits.
+    self.villageFloorQuads = {}
+    local okVillageFloor, villageFloorImg = pcall(love.graphics.newImage, "assets/thorsby/tileset/tileset.png")
+    if okVillageFloor then
+        villageFloorImg:setFilter("nearest", "nearest")
+        self.villageFloorImage = villageFloorImg
+        local okTiles, tileSet = pcall(require, "assets.thorsby.tileset.tileset")
+        if okTiles and type(tileSet) == "table" and type(tileSet.tiles) == "table" then
+            local sheetW, sheetH = villageFloorImg:getDimensions()
+            for key, rect in pairs(tileSet.tiles) do
+                self.villageFloorQuads[tonumber(key)] = love.graphics.newQuad(
+                    rect.x, rect.y, rect.w, rect.h, sheetW, sheetH)
+            end
+        end
+    end
+
+    -- Village props: trimmed sprites anchored bottom-centre on their tile.
+    self.villageObjectImages = {}
+    for char, def in pairs(Thorsby.objects) do
+        local ok, img = pcall(love.graphics.newImage, "assets/thorsby/objects/" .. def.sprite .. ".png")
+        if ok then
+            img:setFilter("nearest", "nearest")
+            local imgW, imgH = img:getDimensions()
+            self.villageObjectImages[char] = {
+                image = img,
+                quad = love.graphics.newQuad(0, 0, imgW, imgH, imgW, imgH),
+                w = imgW,
+                h = imgH,
+            }
+        end
+    end
+
+    -- Campfire flicker strip: frame 0 matches objects/campfire.png (40x52).
+    self.villageFireQuads = {}
+    self.villageFireSheet = nil
+    local okFireSheet, fireSheet = pcall(love.graphics.newImage,
+        "assets/thorsby/objects/campfire_sheet.png")
+    if okFireSheet then
+        fireSheet:setFilter("nearest", "nearest")
+        self.villageFireSheet = fireSheet
+        local sheetW, sheetH = fireSheet:getDimensions()
+        for index = 0, 8 do
+            self.villageFireQuads[#self.villageFireQuads + 1] = love.graphics.newQuad(
+                index * 40, 0, 40, 52, sheetW, sheetH)
+        end
+    end
+
+    -- Ground scatter quads cropped from the shared Decorations sheet.
+    self.villageDecals = {}
+    local okDecor, decorImg = pcall(love.graphics.newImage, "assets/Decorations.png")
+    if okDecor then
+        decorImg:setFilter("nearest", "nearest")
+        self.villageDecorImage = decorImg
+        local decorW, decorH = decorImg:getDimensions()
+        for _, decal in ipairs(Thorsby.decals) do
+            self.villageDecals[#self.villageDecals + 1] = {
+                quad = love.graphics.newQuad(decal.x, decal.y, decal.w, decal.h, decorW, decorH),
+                w = decal.w, h = decal.h, ox = decal.ox, oy = decal.oy,
+            }
+        end
+    end
+
+    -- Warm additive halo drawn under the campfire.
+    self.villageGlowImage = nil
+    local okGlow, glowImg = pcall(love.graphics.newImage, "assets/thorsby/fx/fire_glow.png")
+    if okGlow then
+        glowImg:setFilter("linear", "linear")
+        self.villageGlowImage = glowImg
+    end
+
 end
 
 function MapRenderer:loadMap(mapData, mapType)
@@ -360,30 +457,57 @@ function MapRenderer:loadMap(mapData, mapType)
         end
         return math.random(count)
     end
+    self.villageObjectMap = {}
+    self.villageScenery = {}
+    self.villageSolid = {}
+    self.villageCornerKeys = {}
+    self.villageGlows = {}
 
-    -- Detect if this is a church map (contains '#' and '.')
+    -- Callers name the scene; legacy church maps also self-identify by '#'.
+    self.isVillageMap = mapType == "thorsby"
     self.isChurchMap = false
     self.entrancePos = nil
+    self.villageEntrancePos = nil
     self.exitPos = nil
-    for y, row in ipairs(mapData) do
-        for x = 1, #row do
-            local char = row:sub(x, x)
-            if char == "#" then
-                self.isChurchMap = true
-                break
+    if not self.isVillageMap then
+        for y, row in ipairs(mapData) do
+            for x = 1, #row do
+                local char = row:sub(x, x)
+                if char == "#" then
+                    self.isChurchMap = true
+                    break
+                end
             end
+            if self.isChurchMap then break end
         end
-        if self.isChurchMap then break end
     end
 
     for y, row in ipairs(mapData) do
         self.tiles[y] = {}
         self.churchObjectMap[y] = self.churchObjectMap[y] or {}
+        self.villageObjectMap[y] = {}
         for x = 1, #row do
             local char = row:sub(x, x)
             local tileIndex
 
-            if self.isChurchMap then
+            if self.isVillageMap then
+                -- Terrain comes from the ground layer so props standing on
+                -- mud keep seamless Wang transitions under their footprints.
+                local groundRow = Thorsby.ground[y]
+                local groundChar = groundRow and groundRow:sub(x, x) or "."
+                if char == "x" or groundChar == "x" then
+                    tileIndex = TILE_EMPTY
+                elseif char == "^" then
+                    tileIndex = TILE_TREE
+                else
+                    tileIndex = groundChar == "," and TILE_VILLAGE_MUD or TILE_VILLAGE_GRASS
+                    if char == "E" then
+                        self.exitPos = {x = x, y = y}
+                    elseif Thorsby.objects[char] then
+                        self.villageObjectMap[y][x] = char
+                    end
+                end
+            elseif self.isChurchMap then
                 if char == "#" then
                     tileIndex = TILE_CHURCH_WALL
                 elseif char == "." or char == "E" then
@@ -409,6 +533,9 @@ function MapRenderer:loadMap(mapData, mapType)
                 elseif char == "E" then
                     tileIndex = TILE_FLOOR  -- entrance is walkable floor
                     self.entrancePos = {x = x, y = y}
+                elseif char == "V" then
+                    tileIndex = TILE_FLOOR  -- Thorsby trailhead is walkable floor
+                    self.villageEntrancePos = {x = x, y = y}
                 end
             end
 
@@ -429,7 +556,30 @@ function MapRenderer:loadMap(mapData, mapType)
 
     self.floorBitmasks = {}
 
-    if self.isChurchMap then
+    if self.isVillageMap then
+        -- Village ground: corner-based Wang tiles, mud is the upper terrain.
+        -- Each corner takes the terrain of the cell above-left of that corner
+        -- (the same rule as the church floor), so adjacent tiles agree.
+        local isMudTile = function(px, py)
+            if px < 1 or px > self.width or py < 1 or py > self.height then
+                return false
+            end
+            return self.tiles[py][px] == TILE_VILLAGE_MUD
+        end
+        for y = 1, self.height do
+            self.villageCornerKeys[y] = {}
+            for x = 1, self.width do
+                local tile = self.tiles[y][x]
+                if tile == TILE_VILLAGE_GRASS or tile == TILE_VILLAGE_MUD or tile == TILE_TREE then
+                    local nw = isMudTile(x - 1, y - 1) and 1 or 0
+                    local ne = isMudTile(x, y - 1) and 1 or 0
+                    local sw = isMudTile(x - 1, y) and 1 or 0
+                    local se = isMudTile(x, y) and 1 or 0
+                    self.villageCornerKeys[y][x] = nw + ne * 2 + sw * 4 + se * 8
+                end
+            end
+        end
+    elseif self.isChurchMap then
         -- Church: corner-based Wang tile matching for FLOOR tiles
         -- lower=0 base floor variant, upper=1 alternate floor variant
         -- For a floor tile, check diagonal neighbors: if NOT floor, set corner bit
@@ -479,6 +629,48 @@ function MapRenderer:loadMap(mapData, mapType)
                     self.floorBitmasks[y][x] = 15
                 end
             end
+        end
+    end
+
+    if self.isVillageMap then
+        -- Blocked prop footprints and bottom-centre anchored scenery entries.
+        for y = 1, self.height do
+            self.villageSolid[y] = {}
+        end
+        for y = 1, self.height do
+            for x = 1, self.width do
+                local char = self.villageObjectMap[y] and self.villageObjectMap[y][x]
+                if char then
+                    local def = Thorsby.objects[char]
+                    local visual = self.villageObjectImages[char]
+                    for _, cell in ipairs(def.solid or {}) do
+                        local solidX, solidY = x + cell[1], y + cell[2]
+                        if self.villageSolid[solidY] then
+                            self.villageSolid[solidY][solidX] = true
+                        end
+                    end
+                    if visual then
+                        local image, quad = visual.image, visual.quad
+                        if char == "f" and self.villageFireSheet
+                            and #self.villageFireQuads > 0 then
+                            image = self.villageFireSheet
+                            quad = self.villageFireQuads[1]
+                        end
+                        self.villageScenery[#self.villageScenery + 1] = {
+                            char = char,
+                            x = x, y = y,
+                            drawX = (x - 0.5) * Config.TILE_SIZE - visual.w / 2,
+                            drawY = y * Config.TILE_SIZE - visual.h,
+                            w = visual.w, h = visual.h,
+                            image = image,
+                            quad = quad,
+                        }
+                    end
+                end
+            end
+        end
+        for _, fire in ipairs(Thorsby.fires or {}) do
+            self.villageGlows[#self.villageGlows + 1] = { x = fire.x, y = fire.y }
         end
     end
 
@@ -654,6 +846,10 @@ function MapRenderer:isSolid(x, y)
         return true
     end
     local t = self.tiles[y][x]
+    if self.isVillageMap then
+        if t == TILE_TREE or t == TILE_EMPTY then return true end
+        return (self.villageSolid[y] and self.villageSolid[y][x]) == true
+    end
     if self.isChurchMap then
         if t == TILE_CHURCH_WALL or t == TILE_EMPTY then return true end
         local obj = self.churchObjectMap[y] and self.churchObjectMap[y][x]
@@ -664,7 +860,7 @@ function MapRenderer:isSolid(x, y)
 end
 
 function MapRenderer:isExitTile(x, y)
-    return self.isChurchMap and self.exitPos ~= nil
+    return (self.isChurchMap or self.isVillageMap) and self.exitPos ~= nil
         and self.exitPos.x == x and self.exitPos.y == y
 end
 
@@ -760,10 +956,100 @@ local function drawPassage(map, x, y, fogAlpha)
     end
 end
 
+-- Thorsby: Wang ground and scatter, additive fire glow, then exit/fog markers.
+-- Props and forest-edge trees are returned by getTreePositions() so main can
+-- y-sort them together with actors and fade foreground cover.
+function MapRenderer:drawVillage(startX, endX, startY, endY, offsetX, offsetY, fogOfWar)
+    local tileSize = Config.TILE_SIZE
+    local tint = VILLAGE_TINT
+
+    if self.villageFloorImage and next(self.villageFloorQuads) ~= nil then
+        love.graphics.setColor(tint[1], tint[2], tint[3], 1)
+        for y = startY, endY do
+            for x = startX, endX do
+                local fogAlpha = fogOfWar and fogOfWar:getFogAlpha(x, y) or 0
+                if fogAlpha >= 1 then goto nextVillageGround end
+                local tileIndex = self.tiles[y][x]
+                if tileIndex == TILE_VILLAGE_GRASS or tileIndex == TILE_VILLAGE_MUD
+                    or tileIndex == TILE_TREE then
+                    local screenX, screenY = drawPosition(x, y, offsetX, offsetY)
+                    local key = self.villageCornerKeys[y] and self.villageCornerKeys[y][x]
+                    local quad = key and self.villageFloorQuads[key]
+                    if quad then
+                        love.graphics.draw(self.villageFloorImage, quad, screenX, screenY)
+                    end
+                    -- Deterministic scatter keeps the 16px turf from reading flat.
+                    if tileIndex ~= TILE_TREE and self.villageDecorImage
+                        and #self.villageDecals > 0 then
+                        local hash = (x * 73 + y * 151 + x * y * 7) % 100
+                        if hash < 11 then
+                            local decal = self.villageDecals[(hash % #self.villageDecals) + 1]
+                            local decalX = screenX + tileSize / 2 - decal.w / 2 + decal.ox
+                            local decalY = screenY + tileSize / 2 - decal.h / 2 + decal.oy
+                            love.graphics.draw(self.villageDecorImage, decal.quad, decalX, decalY)
+                        end
+                    end
+                end
+                ::nextVillageGround::
+            end
+        end
+    end
+    love.graphics.setColor(1, 1, 1, 1)
+
+    -- Campfire halo: additive warm light on the ground, with a small flicker.
+    local clock = love.timer and love.timer.getTime and love.timer.getTime() or 0
+    if #self.villageFireQuads > 0 then
+        self.villageFireFrame = (math.floor(clock * 9) % #self.villageFireQuads) + 1
+    end
+    if self.villageGlowImage then
+        local glowW, glowH = self.villageGlowImage:getDimensions()
+        for _, fire in ipairs(self.villageGlows) do
+            local fogAlpha = fogOfWar and fogOfWar:getFogAlpha(fire.x, fire.y) or 0
+            if fogAlpha < 1 then
+                local flicker = 0.9 + 0.08 * math.sin(clock * 6.7 + fire.x * 0.7)
+                    + 0.04 * math.sin(clock * 11.3 + fire.y)
+                local pulse = 1 + 0.035 * math.sin(clock * 5.2 + fire.x)
+                local screenX, screenY = drawPosition(fire.x, fire.y, offsetX, offsetY)
+                local glowX = screenX + tileSize / 2
+                local glowY = screenY + tileSize * 0.45
+                local span = VILLAGE_GLOW_SPAN * pulse
+                love.graphics.setBlendMode("add")
+                love.graphics.setColor(1, 1, 1, (1 - fogAlpha) * flicker)
+                love.graphics.draw(self.villageGlowImage, glowX, glowY, 0,
+                    span / glowW, span / glowH, glowW / 2, glowH / 2)
+                love.graphics.setBlendMode("alpha")
+                love.graphics.setColor(1, 1, 1, 1)
+            end
+        end
+    end
+
+    -- Exit marker and remembered-ground fog.
+    for y = startY, endY do
+        for x = startX, endX do
+            local fogAlpha = fogOfWar and fogOfWar:getFogAlpha(x, y) or 0
+            if fogAlpha >= 1 then goto nextVillageMarker end
+            local screenX, screenY = drawPosition(x, y, offsetX, offsetY)
+            if self:isExitTile(x, y) then
+                drawPassage(self, screenX, screenY, fogAlpha)
+            end
+            if fogAlpha > 0 then
+                drawMemory(screenX, screenY)
+            end
+            ::nextVillageMarker::
+        end
+    end
+    love.graphics.setColor(1, 1, 1, 1)
+end
+
 function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
     local startX, endX, startY, endY = viewBounds(self, cameraX, cameraY)
     local forestGroundProps = self.mapType == "forest" and self.forestPropsImage ~= nil
     love.graphics.setColor(1, 1, 1, 1)
+
+    if self.isVillageMap then
+        self:drawVillage(startX, endX, startY, endY, offsetX, offsetY, fogOfWar)
+        return
+    end
 
     if self.isChurchMap then
         if Church.matches(self) then
@@ -926,6 +1212,11 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
                 drawPassage(self, screenX, screenY, fogAlpha)
                 forestGroundTint(self)
             end
+            if self.villageEntrancePos and x == self.villageEntrancePos.x
+                and y == self.villageEntrancePos.y then
+                drawPassage(self, screenX, screenY, fogAlpha)
+                forestTint()
+            end
 
             -- Unknown tiles were skipped; only remembered ground needs fog.
             if fogAlpha > 0 and not forestGroundProps then
@@ -978,6 +1269,37 @@ function MapRenderer:getTreePositions(cameraX, cameraY, offsetX, offsetY, fogOfW
     end
 
     local objects = {}
+    if self.isVillageMap then
+        -- Forest-edge trees use the shared forest variants and variant map.
+        for y = startY, endY do
+            for x = startX, endX do
+                if self.tiles[y][x] == TILE_TREE and #self.treeVariants > 0 then
+                    local vi = (self.treeVariantMap[y] and self.treeVariantMap[y][x]) or 1
+                    local v = self.treeVariants[vi] or self.treeVariants[1]
+                    local screenX, screenY = drawPosition(x, y, offsetX, offsetY)
+                    local drawX = screenX + Config.TILE_SIZE / 2 - v.regionW / 2 + v.offsetX
+                    local drawY = screenY + Config.TILE_SIZE / 2 - v.regionH / 2 + v.offsetY
+                    objects[#objects + 1] = {
+                        x = x, y = y, drawX = drawX, drawY = drawY,
+                        w = v.regionW, h = v.regionH, variant = vi, tileType = TILE_TREE,
+                    }
+                end
+            end
+        end
+        -- Props can reach several rows above their anchor; include that margin.
+        for _, prop in ipairs(self.villageScenery) do
+            if prop.x >= startX - 4 and prop.x <= endX + 4
+                and prop.y >= startY - 8 and prop.y <= endY + 2 then
+                objects[#objects + 1] = {
+                    x = prop.x, y = prop.y,
+                    drawX = prop.drawX + offsetX, drawY = prop.drawY + offsetY,
+                    w = prop.w, h = prop.h,
+                    tileType = "village", object = prop,
+                }
+            end
+        end
+        return objects
+    end
     for y = startY, endY do
         for x = startX, endX do
             local tile = self.tiles[y][x]
@@ -1025,6 +1347,19 @@ end
 
 function MapRenderer:drawSingleTree(tree, alpha, keepAnchor, visibilityAlpha)
     if tree.churchFixture then return Church.drawFixture(tree, alpha) end
+    if tree.tileType == "village" then
+        local object = tree.object
+        if not object or not object.image then return end
+        local quad = object.quad
+        if object.char == "f" and #self.villageFireQuads > 0 then
+            quad = self.villageFireQuads[self.villageFireFrame] or quad
+        end
+        local tint = VILLAGE_TINT
+        love.graphics.setColor(tint[1], tint[2], tint[3], alpha or 1)
+        love.graphics.draw(object.image, quad, tree.drawX, tree.drawY)
+        love.graphics.setColor(1, 1, 1, 1)
+        return
+    end
     local variant
     if tree.forestProp then
         variant = tree.variant

@@ -42,9 +42,13 @@ local function assertNativePresentation(game)
         and flags.resizable == false,
         "expected a native, non-resizable desktop-fullscreen window")
     local drawableWidth, drawableHeight = love.graphics.getDimensions()
+    local expectedScale = Layout.WORLD_SCALE
+    if game.storyIntro and game.storyIntro.phase == "dispatch" then
+        expectedScale = expectedScale * require("src.story.intro_cutscene").ZOOM
+    end
     check(drawableWidth == Layout.W and drawableHeight == Layout.H
         and game.lastWorldWidth == Layout.W and game.lastWorldHeight == Layout.H
-        and game.lastWorldScale == Layout.WORLD_SCALE,
+        and game.lastWorldScale == expectedScale,
         "the authored intro was not presented at the native viewport size")
 end
 
@@ -122,7 +126,8 @@ end
 function RuntimeSmoke.afterUpdate(game)
     local smoke = game.runtimeSmoke
     if not smoke or smoke.completed or game.runtimeSmokeFailed then return end
-    if game.storyIntro and game.storyIntro.phase == "ready" then smoke.ready = true end
+    if game.storyIntro and game.storyIntro.phase == "ready"
+        and (game.storyIntro.dialogueT or 0) >= 1.2 then smoke.ready = true end
 end
 
 function RuntimeSmoke.afterDraw(game)
@@ -133,7 +138,9 @@ function RuntimeSmoke.afterDraw(game)
             assertNativePresentation(game)
             smoke.nativeFramePresented = true
         end
-        if smoke.captureDir and not smoke.initialCaptureRequested then
+        if smoke.captureDir and not smoke.initialCaptureRequested
+            and not smoke.capturePending and game.storyIntro
+            and (game.storyIntro.elapsed or 0) >= 1.4 then
             smoke.initialCaptureRequested = true
             requestCapture(game, smoke, "prologue_intro")
         end

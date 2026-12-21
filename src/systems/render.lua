@@ -294,7 +294,8 @@ function RenderSystem:getEntityPositions(world)
         local renderable = result.components.Renderable
         local tween = result.components.PositionTween
 
-        if (result.components.Player or result.components.Actor) and pos and renderable then
+        if (result.components.Player or result.components.Actor or result.components.Npc)
+            and pos and renderable then
             local renderX, renderY
             if tween and tween.active then
                 renderX, renderY = tween.visualX, tween.visualY
@@ -308,6 +309,7 @@ function RenderSystem:getEntityPositions(world)
                 logicX = pos.x,
                 logicY = pos.y,
                 isPlayer = result.components.Player ~= nil,
+                isNpc = result.components.Npc ~= nil,
                 tileIndex = renderable.tileIndex,
                 sprite = renderable.sprite,
                 drawWidth = renderable.drawWidth,

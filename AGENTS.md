@@ -101,7 +101,8 @@ src/
 │   ├── position_tween.lua # 移动动画插值状态
 │   ├── inventory.lua    # 背包网格 (10×8, slots/items)
 │   ├── inventory_item.lua # 地面物品标记
-│   └── equipment.lua    # 装备槽 (main_hand/off_hand/armor/helmet)
+│   ├── equipment.lua    # 装备槽 (main_hand/off_hand/armor/helmet)
+│   └── npc.lua          # 村庄 NPC 标记 {id, name, title} (静态、和平、阻挡)
 ├── systems/
 │   ├── input.lua        # 统一输入处理 (WASD+斜向/点击移动+A*/数字键选技能)
 │   ├── movement.lua     # 移动系统 (碰撞检测)
@@ -121,11 +122,12 @@ src/
 │   │   ├── buff.lua    # Buff 定义 (shield/burning/strength)
 │   │   ├── item.lua    # 物品定义 (grid尺寸/类型/掉落表)
 │   │   └── weapon.lua  # 武器定义库 (22 种武器)
-│   └── prototypes/
-│       └── entities.lua # 实体原型 (player/goblin/rat/orc/_item_placeholder)
+│   ├── prototypes/
+│   │   └── entities.lua # 实体原型 (player/goblin/rat/orc/_item_placeholder)
+│   └── thorsby.lua      # 索尔比村庄固定地图: rows/ground、物件脚印、散点、篝火与村民站位
 ├── utils/
 │   ├── prototype.lua    # 原型管理器 (深拷贝/覆盖)
-│   ├── map_generator.lua # 程序化地图生成器 (Perlin+FBM+Poisson → forest)
+│   ├── map_generator.lua # 地图生成器 (forest 程序化; church / thorsby 固定场景)
 │   ├── perlin.lua       # Perlin 噪声
 │   ├── fbm.lua          # Fractional Brownian Motion
 │   ├── poisson_disk.lua # Poisson 圆盘采样
@@ -168,6 +170,24 @@ TurnEnd (priority=100)
 ```
 
 详见 [回合流程](#14-回合流程完整) 和 [事件类型表](#15-事件类型与流动)。
+
+---
+
+## 场景与地图
+
+当前有两种地图体系 (`game.currentMapType`)：
+
+- **M5 故事场景** (`village` / `convoy` / `church` / `forest` / `bandit_camp`)：由 `src/story/` 与 `src/ui/story_art.lua` 驱动，场景状态存 `game.storyAreaStates[area]`，经 `arriveStoryArea()` 切换；`village`/`convoy`/`bandit_camp` 由 `StoryScenes.build` 生成地图，`church`/`forest` 仍走 `MapGenerator` / `ForestPassage`。
+- **Thorsby 自由探索像素村** (`thorsby`)：`MapGenerator.generateMap("thorsby", 54, 42)` 返回 `src/data/thorsby.lua` 的固定 54×42 地图，`E` 在南侧小径尽头；从森林的 `V` 路牌（`placeVillageEntrance` 沿步行 BFS 放在出生点约 6 格处、离教堂 ≥4 格）踏入进入。
+
+- 森林 `V` 切换：`loadVillageMap()` 在故事模式下用 `_captureStoryArea()` 把冻结的森林存进 `storyAreaStates.forest`（无 `game.story` 的测试环境回退到 `_captureForestState()` 并存 `forestState`）；`returnFromVillage()` 恢复地图、树变体、实体、Buff 来源、Boss 引用与已探索格（故事模式经 `_restoreStoryAreaEntities()`）。入口无安全落点时置 `_blockedVillageEntry`，离开触发格后重试。教堂 `E` 仍走 `loadChurchMap()` / `returnFromChurch()`。
+- `MapRenderer:loadMap(mapData, mapType)`：`"thorsby"` 时 `isVillageMap=true`。村庄有两层：`Thorsby.rows`（物件锚点/树/出口）与 `Thorsby.ground`（地面 `.` 草 / `,` 泥）。Wang 拐角取「该角左上格」的地形（与教堂地板同规则，泥为 upper）。物件按底部中心锚定，`Thorsby.objects[ch].solid` 给出阻挡偏移，写入 `villageSolid`；`villageScenery` 由 `getTreePositions()` 返回与角色一起 y-sort，`drawSingleTree` 走村庄色调并支持前景半透明（教堂固定件走 `Church.drawFixture`）。
+- 村庄为安全据点：`loadVillageMap` 把 `FogOfWar.viewRange` 临时调为地图尺寸（全图可见），`returnFromVillage` 还原 `savedFogViewRange`；`love.draw` 在 `thorsby` 地图把相机夹在 32×18 画面内，避免露出地图外空虚。森林/教堂保持原 15×15 战争迷雾。
+- 故事模式下 Thorsby 内按 M 不打开故事地图（`openStoryMap` 直接返回 false，StoryView HUD 隐藏地图快捷键并显示「索尔比」标题）；`refreshStoryScene` 在 `thorsby` 时直接跳过，避免尝试把村庄当地图故事场景重建。
+- 篝火：`Thorsby.fires` 位置在 `MapRenderer:drawVillage` 地面层叠加 `fire_glow.png`（additive、闪烁），篝火物件用 `campfire_sheet.png` 9 帧 `villageFireQuads` 按 9fps 播放；`villageFireFrame` 在每帧 `drawVillage` 内更新。
+- 村民：`game:spawnVillageNpcs()` 按 `Thorsby.npcs` 生成 `Position + Solid + Renderable + Npc` 实体（**不是** `Actor`，不参与回合/AI/攻击/瞄准，`MovementSystem` 通过 Solid 阻挡）；`returnFromVillage` 离开前 despawn 村庄全部非玩家实体。`RenderSystem:getEntityPositions` 已纳入 `Npc`。
+- 强盗营地 (`bandit_camp`)：`story.phase == "camp"` 后出现在故事地图（索尔比 2 格 / 120 分钟往返，`Story:summary()` 仅给中性目标文案）；首次进入时 `Scenes.build` 随机生成阵容并存入 `storyAreaStates.bandit_camp`，往返沿用存活名单。地面用 Thorsby 16px Wang 瓦片烘焙 `camp_ground.png`，道具/旗帜/营火与 `map_bandit_camp.png` 在 `src/assets/story/`，绘制与 `bpot` 火光/烟在 `src/ui/story_art.lua`；营火/兵器架/赃物堆为 `inspect` 交互。
+- 强盗敌人：`src/data/prototypes/entities.lua` 的 `bandit_spear_a/b`、`bandit_blade_a/b`、`bandit_archer_a/b`、`bandit_barha`（40×40 大头目）、`bandit_babo`（32×32 兜帽双匕），贴图在 `src/assets/sprites/bandit_*.png`（PixelLab 生成筛选）。技能在 `src/core/bandit_abilities.lua` 注册（`bandit_strike` 1 格、`bandit_bow_shot` 2–5 格 + 视线 + 冷却 1），`main.lua` 初始化时随 `BanditAbilities.register(ruleEngine)` 写入。**Boss 不设 `isBoss`**，避免触发蓝狼胜利/绘制逻辑；专属技能、掉落与村长随机任务未接入。
 
 ---
 
@@ -710,5 +730,7 @@ MapGenerator.generateMap("forest", 60, 60, {
 8. **TILE_SIZE 同步**: `config.lua` (Config.TILE_SIZE) 和 `coordinates.lua` (局部 TILE_SIZE) 都硬编码为 16，修改时需同步
 9. **Component 添加**: `addComponent("Position")` 自动注册 SpatialHash；`removeComponent("Position")` 自动注销
 10. **System enable/disable**: 设置 `system.enabled = false` 可跳过该系统的 update 调用
-11. **中文 IME 兼容**: 中文输入法可能拦截字母键（如 `i`/`p`），导致 `love.keypressed` 和 `love.keyboard.isDown` 无法检测。背包开关（Tab）/拾取（P）在 `love.update` 中使用 `love.keyboard.isDown` 轮询，英文键盘模式下可正常工作
-12. **pixellab 使用说明**： 当询问使用pixellab时，应当访问 "https://api.pixellab.ai/mcp/docs" 知晓pixellab工具如何使用
+11. **村庄细节**：村庄村民是 `Solid + Npc + Renderable`，绝不要加 `Actor`（会被当敌人攻击/参与 AI）；`Thorsby.rows` 里的物件锚点不决定地面，加载时按 `Thorsby.ground` 取地形，改地图时两层一起改（`/tmp` 之外的生成脚本不入库，直接编辑 `src/data/thorsby.lua` 即可）；村庄物件坐标 `(x - 0.5) * TILE_SIZE - w / 2, y * TILE_SIZE - h`，脚印偏移相对锚点格。
+12. **中文 IME 兼容**: 中文输入法可能拦截字母键（如 `i`/`p`），导致 `love.keypressed` 和 `love.keyboard.isDown` 无法检测。背包开关（Tab）/拾取（P）在 `love.update` 中使用 `love.keyboard.isDown` 轮询，英文键盘模式下可正常工作
+13. **pixellab 使用说明**： 当询问使用pixellab时，应当访问 "https://api.pixellab.ai/mcp/docs" 知晓pixellab工具如何使用
+14. **序章开场过场**：`src/story/intro_cutscene.lua` 是纯时间线/相机/击杀节点数据，`src/ui/story_cutscene.lua` 负责世界层编排与屏幕层遮幅/题字；`storyIntro.phase` 仍为 `dispatch → ready`（ready 后 `dialogueT` 驱动逐字与遮幅收起），过场中 `worldScale` 乘以 `IntroCutscene.zoomScale(game)`，序章对话面板（intro）全屏可点击继续。改动过场时长/关键帧后记得重跑 `tests/test_intro_cutscene.lua` 与隔离烟测（烟测等待 ready 后 1.2 秒截图）

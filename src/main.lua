@@ -19,6 +19,7 @@ local FogOfWar = require("src.systems.fog_of_war")
 local Greatsword = require("src.core.greatsword")
 local Dagger = require("src.core.dagger")
 local WolfAbilities = require("src.core.wolf_abilities")
+local BanditAbilities = require("src.core.bandit_abilities")
 local BossPlacement = require("src.core.boss_placement")
 local ForestPassage = require("src.core.forest_passage")
 local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
@@ -28,6 +29,7 @@ local CombatFeedback = require("src.systems.combat_feedback")
 local RunLifecycle = require("src.core.run_lifecycle")
 local GameHUD = require("src.ui.game_hud")
 local CharacterModal = require("src.ui.character_modal")
+local Thorsby = require("src.data.thorsby")
 
 -- Load configuration
 local Config = require("src.config")
@@ -38,7 +40,7 @@ local Layout2K = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
 local StoryAreas = require("src.core.story_areas")
 local StoryControls = require("src.core.story_controls")
-local StoryPrologue, StoryScenes, StoryAudio, StoryView, StoryArt
+local StoryPrologue, StoryScenes, StoryAudio, StoryView, StoryArt, StoryCutscene, IntroCutscene
 local spawnStoryObjects, spawnStoryActors, setStoryPlayerEnergy
 
 local function loadStoryModules()
@@ -47,6 +49,8 @@ local function loadStoryModules()
     StoryAudio = StoryAudio or require("src.story.audio")
     StoryView = StoryView or require("src.ui.story_view")
     StoryArt = StoryArt or require("src.ui.story_art")
+    StoryCutscene = StoryCutscene or require("src.ui.story_cutscene")
+    IntroCutscene = IntroCutscene or require("src.story.intro_cutscene")
 end
 
 local FOREST_ITEM_TYPES = {
@@ -132,7 +136,8 @@ local RUN_STATE_FIELDS = {
     "bossSighted", "currentMapType", "churchEntrancePos", "playerReturnPos",
     "lastMapData", "lastEnemySpawns", "forestState", "initialItemSpawnCount",
     "lastCameraX", "lastCameraY", "lastWorldScale", "lastWorldWidth", "lastWorldHeight", "playerId",
-    "hoveredTile", "hoveredEntity", "_blockedChurchEntry", "story", "storyScene",
+    "hoveredTile", "hoveredEntity", "_blockedChurchEntry", "_blockedVillageEntry",
+    "savedFogViewRange", "villageEntrancePos", "story", "storyScene",
     "storyAreaStates", "storyClock", "storyIntro", "storyAction", "storyFocus",
     "pendingStoryInteraction", "storyVictoryUntil", "storyRunStarted", "_storySceneSignature",
 }
@@ -167,6 +172,8 @@ local game = {
     -- Map switching state
     currentMapType = "forest",
     churchEntrancePos = {x = 25, y = 25},
+    villageEntrancePos = nil,
+    savedFogViewRange = nil,
     playerReturnPos = nil,
     lastMapData = nil,
     lastEnemySpawns = nil,
@@ -241,6 +248,7 @@ function game:_clearTransitionTransients()
     end
     self.inventoryVisible = false
     self._blockedChurchEntry = false
+    self._blockedVillageEntry = false
     self._down_p = false
     self._down_tab = false
     self._down_i = false
@@ -384,8 +392,12 @@ function game:generateForestCandidate()
                     end
                 end
             end
+            local villageEntrance = bestX and ForestPassage.placeVillageEntrance(
+                mapData, enemySpawns, entrance, {x = bestX, y = bestY}) or nil
             if not bestX then
                 lastReason = "generated forest has no passable player spawn tile"
+            elseif not villageEntrance then
+                lastReason = "generated forest has no safe Thorsby entrance"
             else
                 local occupiedPositions = {}
                 for _, spawn in ipairs(enemySpawns or {}) do
@@ -408,6 +420,7 @@ function game:generateForestCandidate()
                         enemySpawns = enemySpawns,
                         itemSpawns = itemSpawns,
                         entrance = entrance,
+                        villageEntrance = villageEntrance,
                         playerX = bestX,
                         playerY = bestY,
                         bossSpawn = bossSpawn,
@@ -448,7 +461,7 @@ function game:initializeFreshRun()
     self.storyScene = initialScene
     self.storyAreaStates = {}
     self.storyClock = 0
-    self.storyIntro = {phase = "dispatch", elapsed = 0, duration = 1.0, cuePlayed = false}
+    self.storyIntro = IntroCutscene.new()
     self.storyAction = nil
     self.storyFocus = nil
     self.pendingStoryInteraction = nil
@@ -457,6 +470,8 @@ function game:initializeFreshRun()
     self._storySceneSignature = nil
     self.currentMapType = story.area or "village"
     self.churchEntrancePos = nil
+    self.villageEntrancePos = nil
+    self.savedFogViewRange = nil
     self.playerReturnPos = nil
     self.lastMapData = nil
     self.lastEnemySpawns = nil
@@ -496,6 +511,7 @@ function game:initializeFreshRun()
     Greatsword.register(self.ruleEngine)
     Dagger.register(self.ruleEngine)
     WolfAbilities.register(self.ruleEngine)
+    BanditAbilities.register(self.ruleEngine)
 
     local candidate = {
         storyArea = self.currentMapType,
@@ -638,20 +654,9 @@ function love.update(dt)
     dt = math.max(0, tonumber(dt) or 0)
     game.storyClock = (game.storyClock or 0) + dt
     if game.storyIntro and game.storyIntro.phase == "dispatch" then
-        local intro = game.storyIntro
-        intro.elapsed = math.min(intro.duration, intro.elapsed + dt)
-        if not intro.cuePlayed and intro.elapsed >= 0.25 then
-            intro.cuePlayed = true
-            if game.storyAudio and game.storyAudio.play then game.storyAudio:play("intro") end
-        end
-        if intro.elapsed >= intro.duration then
-            intro.phase = "ready"
-            for _, result in ipairs(game.world and game.world:query({"Actor"}) or {}) do
-                if result.components.Actor and result.components.Actor.prototypeId == "soul" then
-                    game.world:despawn(result.id, "intro_dispatch_complete")
-                end
-            end
-        end
+        IntroCutscene.update(game, dt)
+    elseif game.storyIntro and game.storyIntro.phase == "ready" then
+        game.storyIntro.dialogueT = (game.storyIntro.dialogueT or 0) + dt
     end
     if game.storyAction then
         local action = game.storyAction
@@ -718,10 +723,21 @@ function love.update(dt)
                     else
                         game._blockedChurchEntry = false
                     end
+                    if mapRenderer.villageEntrancePos and pos.x == mapRenderer.villageEntrancePos.x and
+                       pos.y == mapRenderer.villageEntrancePos.y then
+                        if not game._blockedVillageEntry then game:loadVillageMap() end
+                    else
+                        game._blockedVillageEntry = false
+                    end
                 elseif game.currentMapType == "church" then
                     local exitPos = mapRenderer.exitPos
                     if exitPos and pos.x == exitPos.x and pos.y == exitPos.y then
                         game:returnFromChurch()
+                    end
+                elseif game.currentMapType == "thorsby" then
+                    local exitPos = mapRenderer.exitPos
+                    if exitPos and pos.x == exitPos.x and pos.y == exitPos.y then
+                        game:returnFromVillage()
                     end
                 end
             end
@@ -887,6 +903,149 @@ function game:returnFromChurch()
 end
 
 
+-- Thorsby villagers are harmless static townsfolk: Solid + Npc keep them
+-- blocking and drawn with zero turn/AI involvement.
+function game:spawnVillageNpcs()
+    local units = 3 / Viewport.WORLD_SCALE
+    for _, npc in ipairs(Thorsby.npcs) do
+        self.world:spawn({
+            Position = {x = npc.x, y = npc.y},
+            Solid = {},
+            Renderable = {
+                sprite = "assets/thorsby/npcs/" .. npc.sprite .. ".png",
+                drawWidth = 32 * units,
+                drawHeight = 32 * units,
+                inkWidth = npc.inkW * units,
+                inkHeight = npc.inkH * units,
+            },
+            Npc = {id = npc.id, name = npc.name, title = npc.title},
+        })
+    end
+end
+
+function game:loadVillageMap()
+    if self.currentMapType ~= "forest" then return end
+    local players = self.world:query({"Player", "Position"})
+    if #players == 0 then return end
+
+    local mapRenderer = self:getSystem("MapRenderer")
+    if not mapRenderer then return end
+    local entrance = mapRenderer.villageEntrancePos or self.villageEntrancePos
+    if not entrance then return end
+    local safeReturnPos = ForestPassage.findReturnTile(
+        mapRenderer.savedMapData, entrance,
+        function(x, y) return tileHasBlocker(self.world, players[1].id, x, y) end)
+    if not safeReturnPos then
+        self._blockedVillageEntry = true
+        return false
+    end
+
+    local fogOfWar = self:getSystem("FogOfWar")
+    local forestState
+    if self.story and self._captureStoryArea then
+        forestState = self:_captureStoryArea(safeReturnPos)
+    else
+        forestState = self:_captureForestState(mapRenderer, fogOfWar, players[1].id)
+    end
+    if not forestState then return end
+
+    self.playerReturnPos = safeReturnPos
+    self.forestState = forestState
+    self.lastMapData = copyMapData(forestState.mapData)
+    self.visibleBoss = nil
+    if self.bossSpawn then
+        self.bossSpawn.entity, self.bossSpawn.entityId = nil, nil
+    end
+
+    local mapData = MapGenerator.generateMap("thorsby", Thorsby.width, Thorsby.height)
+    local spawnX, spawnY = nil, nil
+    for y, row in ipairs(mapData) do
+        for x = 1, #row do
+            if row:sub(x, x) == "E" then
+                spawnX, spawnY = x, y - 1
+                break
+            end
+        end
+        if spawnX then break end
+    end
+    if not spawnX then return end
+
+    mapRenderer:loadMap(mapData, "thorsby")
+    local villagePosition = {x = spawnX, y = spawnY}
+    self.world:setComponent(players[1].id, "Position", villagePosition)
+    self:_clearTransitionTransients()
+    self:_resetPositionTween(players[1].id, villagePosition)
+    self:spawnVillageNpcs()
+
+    if fogOfWar then
+        self.savedFogViewRange = fogOfWar.viewRange
+        fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
+        fogOfWar.viewRange = math.max(mapRenderer.width, mapRenderer.height)
+        fogOfWar:update(self.world, 0)
+    end
+    self.currentMapType = "thorsby"
+    self.lastCameraX = nil
+    self.lastCameraY = nil
+    print("Entered Thorsby")
+end
+
+function game:returnFromVillage()
+    if self.currentMapType ~= "thorsby" or not self.playerReturnPos then return end
+
+    local players = self.world:query({"Player", "Position"})
+    if #players == 0 then return end
+    local mapRenderer = self:getSystem("MapRenderer")
+    if not mapRenderer then return end
+
+    local state = (self.storyAreaStates and self.storyAreaStates.forest) or self.forestState
+    if not state then return end
+    local mapData = copyMapData(state.mapData)
+    local returnPos = copyTable(self.playerReturnPos)
+
+    local playerId = players[1].id
+    for _, result in ipairs(self.world:query({"Position"})) do
+        if result.id ~= playerId then
+            self.world:despawn(result.id, "map_switch")
+        end
+    end
+    self.world:processDespawns()
+
+    mapRenderer:loadMap(mapData)
+    mapRenderer.savedMapData = copyMapData(mapData)
+    mapRenderer.treeVariantMap = copyTable(state.treeVariantMap)
+    mapRenderer.grassVariantMap = copyTable(state.grassVariantMap)
+    mapRenderer.bushVariantMap = copyTable(state.bushVariantMap)
+
+    if self.story and self._restoreStoryAreaEntities then
+        self:_restoreStoryAreaEntities(state)
+    else
+        self:_restoreForestEntities(state)
+    end
+
+    self.world:setComponent(playerId, "Position", returnPos)
+    self:_clearTransitionTransients()
+    self:_resetPositionTween(playerId, returnPos)
+    self.currentMapType = "forest"
+    self.lastMapData = copyMapData(mapData)
+    self.villageEntrancePos = mapRenderer.villageEntrancePos
+
+    local fogOfWar = self:getSystem("FogOfWar")
+    if fogOfWar then
+        fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
+        fogOfWar.explored = copyTable(state.explored or fogOfWar.explored)
+        fogOfWar.viewRange = self.savedFogViewRange or fogOfWar.viewRange
+        self.savedFogViewRange = nil
+        fogOfWar:update(self.world, 0)
+    end
+    self.forestState = state
+    self:updateVisibleBoss()
+
+    self.playerReturnPos = nil
+    self.lastCameraX = nil
+    self.lastCameraY = nil
+    print("Returned to forest from Thorsby")
+end
+
 function love.draw()
     if game.world then
         local graphics = love.graphics
@@ -911,17 +1070,35 @@ function love.draw()
             local pos = players[1].components.Position
             local tween = players[1].components.PositionTween
             cameraX, cameraY = Viewport.cameraPosition(pos, tween)
+            if game.currentMapType == "thorsby" and mapRenderer then
+                -- Thorsby is fully revealed, so clamp the 32x18 frame inside
+                -- the authored map instead of showing the void past its edge.
+                local halfWidth = (Viewport.WIDTH / Viewport.worldScale()) / (2 * Config.TILE_SIZE)
+                local halfHeight = (Viewport.HEIGHT / Viewport.worldScale()) / (2 * Config.TILE_SIZE)
+                cameraX = math.max(halfWidth + 0.5,
+                    math.min(mapRenderer.width - halfWidth + 0.5, cameraX))
+                cameraY = math.max(halfHeight + 0.5,
+                    math.min(mapRenderer.height - halfHeight + 0.5, cameraY))
+            end
         else
             -- Player dead or not found, keep last rendered position.
             cameraX = game.lastCameraX or (mapRenderer and math.max(1, mapRenderer.width / 2) or 0)
             cameraY = game.lastCameraY or (game.storyScene and game.storyScene.spawn
                 and game.storyScene.spawn.y) or (mapRenderer and mapRenderer.height / 2 or 0)
         end
+        if game.story and game.storyIntro and game.storyIntro.phase == "dispatch"
+            and IntroCutscene then
+            local cutsceneX, cutsceneY = IntroCutscene.camera(game)
+            if cutsceneX then cameraX, cameraY = cutsceneX, cutsceneY end
+        end
         
         -- Unexplored tiles leave the native backdrop untouched.
         local screenWidth, screenHeight = Viewport.WIDTH, Viewport.HEIGHT
         Skin.drawTexture("texVoid", 0, 0, screenWidth, screenHeight, 1)
         local worldScale = Viewport.worldScale()
+        if game.story and game.storyIntro and IntroCutscene then
+            worldScale = worldScale * IntroCutscene.zoomScale(game)
+        end
         local offsetX, offsetY = Coordinates.cameraOffsets(
             cameraX, cameraY, screenWidth, screenHeight, worldScale
         )
@@ -940,7 +1117,7 @@ function love.draw()
             return not fogOfWar or fogOfWar:isVisible(tileX, tileY)
         end
         local sceneArea = game.story and (game.currentMapType == "village"
-            or game.currentMapType == "convoy")
+            or game.currentMapType == "convoy" or game.currentMapType == "bandit_camp")
         local safeVillage = game.story and game.currentMapType == "village"
         local function storyVisible(tileX, tileY)
             if safeVillage then return true end
@@ -976,8 +1153,16 @@ function love.draw()
                     w = width or Config.TILE_SIZE, h = height or Config.TILE_SIZE,
                 }
             end
-            local passage = mapRenderer.entrancePos or mapRenderer.exitPos
-            if passage and storyVisible(passage.x, passage.y) then protect(passage.x, passage.y) end
+            local function protectPassage(passage)
+                if passage and storyVisible(passage.x, passage.y) then protect(passage.x, passage.y) end
+            end
+            protectPassage(mapRenderer.entrancePos)
+            protectPassage(mapRenderer.villageEntrancePos)
+            protectPassage(mapRenderer.exitPos)
+            for _, item in ipairs(game.world:query({"Position", "InventoryItem"})) do
+                local pos = item.components.Position
+                if storyVisible(pos.x, pos.y) then protect(pos.x, pos.y) end
+            end
             for _, object in ipairs(storyObjects) do
                 if object.interactive and object.x and object.y
                     and storyVisible(object.x, object.y) then
@@ -1114,6 +1299,10 @@ function love.draw()
                     end
                 end
             end
+            if game.story and game.storyIntro and game.storyIntro.phase == "dispatch"
+                and StoryCutscene and StoryCutscene.drawWorld then
+                StoryCutscene.drawWorld(game, offsetX, offsetY)
+            end
             if game.story and StoryArt and StoryArt.drawImpact then
                 StoryArt.drawImpact(game, offsetX, offsetY)
             end
@@ -1224,6 +1413,12 @@ function game:_buildStoryArea(area)
         local scene = StoryScenes.build(view)
         return scene, nil, state
     end
+    if area == "bandit_camp" and not (state and state.scene) then
+        local view = copyTable(self.story)
+        view.area = area
+        local scene = StoryScenes.build(view)
+        return scene, nil, state
+    end
 
     if state and state.scene and area ~= "church" then
         local scene = copyTable(state.scene)
@@ -1241,6 +1436,7 @@ function game:_buildStoryArea(area)
             enemies = candidate.enemySpawns or {},
             items = candidate.itemSpawns or {},
             entrance = candidate.entrance,
+            villageEntrance = candidate.villageEntrance,
             bossSpawn = candidate.bossSpawn,
         }, candidate, nil
     end
@@ -1281,6 +1477,10 @@ function game:refreshStoryScene(force)
     local signature = storySceneSignature(self.story) .. "|map=" .. tostring(self.currentMapType)
     if not force and self._storySceneSignature == signature then return false end
     local area = self.currentMapType
+    if area ~= "village" and area ~= "convoy" and area ~= "forest" and area ~= "church"
+        and area ~= "bandit_camp" then
+        return false
+    end
     local scene, reason = self:_buildStoryArea(area)
     if not scene then
         if reason then print("故事场景更新失败: " .. tostring(reason)) end
@@ -1390,6 +1590,7 @@ function game:arriveStoryArea(area, options)
     self.storyScene = scene
     self.lastMapData = copyMapData(mapData)
     self.churchEntrancePos = renderer.entrancePos
+    self.villageEntrancePos = renderer.villageEntrancePos
     if area == "forest" and generated then
         self.bossSpawn = copyTable(generated.bossSpawn)
         self.lastEnemySpawns = copyTable(generated.enemySpawns or {})
@@ -1619,6 +1820,7 @@ function game:approachStoryObject(id)
 end
 
 function game:openStoryMap()
+    if self.currentMapType == "thorsby" then return false end
     if not self.story or not self.story.openMap then return false end
     self:cancelWorldInput()
     self.story:openMap()
@@ -1660,6 +1862,14 @@ function game:backStoryPanel()
     self.story:back()
     self:refreshStoryScene()
     return true
+end
+
+-- A click (or Enter/Space) during the opening choreography cuts straight to
+-- the call from the ruins; the dialogue itself still needs its own click.
+function game:skipStoryIntro()
+    if not self.storyIntro or self.storyIntro.phase ~= "dispatch" then return false end
+    if not IntroCutscene then return false end
+    return IntroCutscene.skip(self)
 end
 
 local function handleWorldKey(key, scancode, isrepeat)
@@ -1759,7 +1969,10 @@ function love.keypressed(key, scancode, isrepeat)
     end
 
     if game.story and canWorldInput() then
-        if key == "m" then game:openStoryMap(); return end
+        if key == "m" then
+            if game.currentMapType ~= "thorsby" then game:openStoryMap() end
+            return
+        end
         if key == "j" then game:openStoryJournal(); return end
         if key == "f" then
             game:updateStoryFocus()
@@ -1804,6 +2017,10 @@ function love.mousepressed(x, y, button)
     x, y = Viewport.mouseToLogical(x, y, love.graphics)
     if not x then return end
     if game.story and game.story.panel then
+        if game.storyIntro and game.storyIntro.phase == "dispatch" then
+            if button == 1 then game:skipStoryIntro() end
+            return
+        end
         if StoryView and StoryView.hitTest and button == 1 then
             local kind, index = StoryView.hitTest(game, x, y)
             if kind then game:storyPanelMouse(kind, index) end
@@ -1933,6 +2150,7 @@ function initGameWorld(runId, candidate)
         game.storyScene = candidate.scene
         game.bossSpawn = nil
         game.churchEntrancePos = candidate.entrance
+        game.villageEntrancePos = candidate.villageEntrance
         game.lastEnemySpawns = copyTable(enemySpawns or {})
         spawnStoryObjects(game.world, candidate.scene.objects)
         spawnStoryActors(game.prototypes, enemySpawns)
@@ -1958,6 +2176,7 @@ function initGameWorld(runId, candidate)
     else
         game.churchEntrancePos = candidate.entrance
         spawnForestSnare(game.world, candidate.snare)
+        game.villageEntrancePos = candidate.villageEntrance
         game.bossSpawn = {
             x = bossSpawn.x,
             y = bossSpawn.y,

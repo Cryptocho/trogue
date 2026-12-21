@@ -25,8 +25,11 @@ local modules = {
     "tests.test_story_audio",
     "tests.test_story_areas",
     "tests.test_prologue",
+    "tests.test_bandit_camp",
     "tests.test_story_controls",
     "tests.test_story_runtime_callbacks",
+    "tests.test_thorsby",
+    "tests.test_intro_cutscene",
 }
 
 local registered = {}

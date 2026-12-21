@@ -61,20 +61,11 @@ local function groundDetail(name, tx, ty, ox, oy, size, angle, alpha)
     effect(name, x, y, w * size / SCALE, h * size / SCALE, alpha, angle)
 end
 
-local function road(ox, oy, fog)
-    local g = love.graphics
-    local plate = Images.get('road')
-    g.draw(plate, ox, oy)
-    -- The narrowing end, not a quest marker, points east into the woods.
-    local x, y = feet(20, 12, ox, oy)
-    effect('ruts', x - 76, y - 7, 118, 38, 0.54, -0.16)
-    effect('blood', x + 8, y - 7, 62, 10, 0.95, 0.09)
-    effect('blood', x + 67, y - 2, 52, 8, 0.8, -0.09)
-    effect('blood', x + 105, y - 5, 29, 5, 0.7, 0.12)
-    effect('blood', x - 22, y - 39, 49, 10, 0.96, 0.52)
+-- Mask the drawn plate and its ground details together. Batch contiguous runs
+-- of equal fog rather than stretching a tile sprite or drawing one per cell.
+local function maskFog(plate, ox, oy, fog)
     if not fog then return end
-    -- Mask the plate and the clues together. Batch contiguous runs of equal
-    -- fog rather than stretching a tile sprite or drawing one per cell.
+    local g = love.graphics
     local w, h = plate:getDimensions()
     for row = 1, h / TILE do
         local start, alpha = 1, fog:getFogAlpha(1, row)
@@ -92,11 +83,34 @@ local function road(ox, oy, fog)
     end
 end
 
+local function road(ox, oy, fog)
+    local g = love.graphics
+    local plate = Images.get('road')
+    g.draw(plate, ox, oy)
+    -- The narrowing end, not a quest marker, points east into the woods.
+    local x, y = feet(20, 12, ox, oy)
+    effect('ruts', x - 76, y - 7, 118, 38, 0.54, -0.16)
+    effect('blood', x + 8, y - 7, 62, 10, 0.95, 0.09)
+    effect('blood', x + 67, y - 2, 52, 8, 0.8, -0.09)
+    effect('blood', x + 105, y - 5, 29, 5, 0.7, 0.12)
+    effect('blood', x - 22, y - 39, 49, 10, 0.96, 0.52)
+    maskFog(plate, ox, oy, fog)
+end
+
 function Art.drawGround(game, ox, oy, fog)
     local g, story = love.graphics, game.story
     g.setColor(1, 1, 1, 1)
     if story.area == 'convoy' then
         road(ox, oy, fog)
+    elseif story.area == 'bandit_camp' then
+        local plate = Images.get('camp_ground')
+        g.draw(plate, ox, oy)
+        groundDetail('hearthstones', 21, 12.0, ox, oy, 3, 0.0, 0.85)
+        groundDetail('campcloth', 13.3, 12.05, ox, oy, 3, 0.12, 0.95)
+        groundDetail('cloth', 20.4, 10.05, ox, oy, 3, -0.08, 0.95)
+        groundDetail('campcloth', 26.3, 16.9, ox, oy, 3, 0.18, 0.95)
+        groundDetail('cloth', 9.8, 14.4, ox, oy, 3, -0.25, 0.9)
+        maskFog(plate, ox, oy, fog)
     elseif story.area == 'village' then
         g.draw(Images.get('ash'), ox, oy)
         if story.phase ~= 'intro' then
@@ -121,6 +135,8 @@ local scale = {
     stump = 3, stump2 = 4, oak = 4, table = 4, pine = 5, spruce = 5, birch = 5,
     supplies = 3, bedding = 3, forge = 3, cart = 3, wheel = 3, logs = 3,
     pot = 2, cinders = 3, trough = 3, cellar = 3,
+    btent_big = 5, btent_a = 5, btent_b = 5, bshelter = 4, bspikes = 4,
+    bpalisade = 4, bracket = 4, bloot = 4, bbanner = 4, bpot = 4,
 }
 local faded = {oak = true, stump = true, stump2 = true, ruin3 = true, ruin = true,
     courtyard = true, hearth = true,
@@ -173,8 +189,6 @@ local function resident(game, art, x, y, t)
         -- Frame 7: the head of the hammer meets the workpiece. The sound
         -- and this cycle share an absolute clock, including across a pause.
         frame = floor((t % 1.25) * 13 / 1.25 + 7) % 13
-    elseif art == 'omi' and intro(game) then
-        art, frame = 'dispatch', math.min(8, floor(intro(game) * 15))
     else
         local cycle = floor(t * 6 + #art * 5) % 32
         local reach = art == 'elder' and 3 or 7
@@ -212,6 +226,17 @@ local function prop(art, obj, x, y, t, protected, mist)
         local f = flicker(t)
         light(x - 50, y - 40, 96, 86, 0.34 * f * alpha)
         light(x + 50, y - 40, 96, 86, 0.32 * f * alpha)
+    elseif art == 'bpot' then
+        -- The camp's cooking fire: warm flicker, rising smoke and embers.
+        local f = flicker(t) * alpha * (1 - mist)
+        light(x, y - 15, 94, 82, 0.34 * f)
+        light(x, y - 21, 48, 44, 0.26 * f)
+        local ember = (t * 0.72 + obj.x * 0.13) % 1
+        effect('dust', x + 3 * sin(t * 2.7), y - 22 - 15 * ember, 13, 16,
+            0.55 * sin(pi * ember) * f)
+        local smoke = (t * 0.5 + obj.x * 0.17) % 1
+        effect('smoke', x + 4 * sin(t * 1.9), y - 41 - 22 * smoke, 13, 36,
+            0.15 * sin(pi * smoke) * f)
     elseif art == 'torch' then
         light(x + 4, y - 14, 77, 78, 0.44 * flicker(t) * alpha)
     elseif art == 'ruin' then
@@ -224,6 +249,7 @@ end
 
 function Art.drawObject(game, obj, ox, oy, fog, protected)
     local art, story = obj.art, game.story
+    if art == 'omi' and intro(game) then return end
     if art == 'logs' and (story.timberTaken or story.timberHandedIn) then return end
     local mist = story.area ~= 'village' and fog and fog:getFogAlpha(obj.x, obj.y) or 0
     if mist >= 1 or (mist > 0 and residents[art]) then return end
@@ -252,17 +278,12 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
     love.graphics.setColor(1, 1, 1, 1)
 end
 
-local function soul(x, y, t, dispatch)
-    local alpha = dispatch and math.max(0, math.min(1, 4 - 6 * dispatch)) or 1
-    shade(x, y - 1, 29, 9, 0.7 * alpha)
+local function soul(x, y, t)
+    shade(x, y - 1, 29, 9, 0.7)
     local phase = t + x * 0.01
     y = y - 1.5 - math.floor(1.5 * sin(phase * 3))
-    light(x, y - 10, 68, 78, 0.22 * alpha, true)
-    stamp('soul', x, y, 3, floor(phase * 8) % 9, alpha)
-    if dispatch and dispatch > 0.44 then
-        local p = (dispatch - 0.44) / 0.56
-        effect('shatter', x, y - 9, 12 + 43 * p, 18 + 40 * p, sin(pi * p))
-    end
+    light(x, y - 10, 68, 78, 0.22, true)
+    stamp('soul', x, y, 3, floor(phase * 8) % 9, 1)
 end
 
 local function wolf(game, x, y, ox, oy, action, p)
@@ -310,7 +331,8 @@ function Art.drawActor(game, id, tx, ty, ox, oy, action, progress)
         shade(x, y - 1, 35, 10, 0.92)
         stamp('guard', x, y, 3, floor(game.storyClock * 5) % 9)
     elseif id == 'soul' then
-        soul(x, y, game.storyClock, intro(game))
+        if intro(game) then return true end
+        soul(x, y, game.storyClock)
     elseif id == 'wolf' then
         wolf(game, x, y, ox, oy, action, progress or 0)
     else
@@ -324,14 +346,6 @@ end
 -- foliage, but beneath combat labels. This never controls attack resolution.
 function Art.drawImpact(game, ox, oy)
     local g, cue = love.graphics, game.storyAction
-    local dispatch = intro(game)
-    if dispatch and dispatch > 0.25 and dispatch < 0.75 then
-        local x, y = feet(20, 12, ox, oy)
-        local p = (dispatch - 0.25) * 2
-        local width = 26 + 148 * p
-        effect('rift', x, y - 5, width, width * 0.66, sin(pi * p), p * 2 - 1)
-        light(x, y - 8, 152, 112, sin(pi * p) * 0.36)
-    end
     if cue and cue.landingX and cue.landingY then
         local x, y = feet(cue.landingX, cue.landingY, ox, oy)
         local p = fraction(cue)

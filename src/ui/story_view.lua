@@ -3,6 +3,7 @@ local Images = require('src.ui.story_images')
 local Layout = require('src.ui.story_layout')
 local Viewport = require('src.ui.viewport')
 local Names = require('src.ui.names')
+local CutsceneView = require('src.ui.story_cutscene')
 local P = Skin.PAL
 local View = {hitTest = Layout.hitTest, target = Layout.target}
 local floor = math.floor
@@ -158,6 +159,11 @@ end
 local function hud(v)
     local story, game = v.story, v.game
     local summary = story:summary()
+    local inThorsby = game.currentMapType == "thorsby"
+    if inThorsby then
+        summary.location = "索尔比"
+        summary.objective = "村庄暂时安宁。在篝火旁稍作休整。"
+    end
     if not Layout.aiming(game) then nameplates(v) end
     Skin.drawSoftPlate(8, 10, 586, 322, 0.76)
     text(summary.location, 64, 46, 270, 38, P.brassHi, 'left', true)
@@ -172,7 +178,7 @@ local function hud(v)
         else image('book', r.x + 12, r.y + 3, 2) end
         text(label, r.x + 68, r.y + 16, 94, 24, hover and P.focus or P.text, 'left', true)
     end
-    shortcut('map', 'M  地图')
+    if not inThorsby then shortcut('map', 'M  地图') end
     shortcut('journal', 'J  札记')
     if v.controls.interact then
         local r = v.controls.interact
@@ -203,16 +209,90 @@ local function inspectArt(v, x, y)
     end
 end
 
+local function smoothstep01(t)
+    if t <= 0 then return 0 end
+    if t >= 1 then return 1 end
+    return t * t * (3 - 2 * t)
+end
+
+local function charCount(s)
+    local n = 0
+    for _ in s:gmatch('[%z\1-\127\194-\244][\128-\191]*') do n = n + 1 end
+    return n
+end
+
+local function prefixChars(s, budget)
+    if budget >= charCount(s) then return s end
+    local result, count = {}, 0
+    for char in s:gmatch('[%z\1-\127\194-\244][\128-\191]*') do
+        if count >= budget then break end
+        result[#result + 1] = char
+        count = count + 1
+    end
+    return table.concat(result)
+end
+
+-- Cinematic wrap-up of the opening cutscene: the line is typed out over the
+-- silhouette and any click (or Enter/Space) continues to the name question.
+local function introDialogue(v)
+    local p, game = v.panel, v.game
+    local timer = game.storyIntro and game.storyIntro.dialogueT
+    local appear = timer and smoothstep01(timer / 0.42) or 1
+    local typed = 1
+    if timer then typed = smoothstep01((timer - 0.22) / 0.95) end
+    local function C(color, mul)
+        return {color[1], color[2], color[3], (mul or 1) * appear}
+    end
+    local bar = floor(140 * (1 - appear) + 0.5)
+    if bar > 0 then
+        fill(0, 0, 2560, bar, P.void, 1)
+        fill(0, 1440 - bar, 2560, bar, P.void, 1)
+        love.graphics.setColor(P.brassHi[1], P.brassHi[2], P.brassHi[3], 0.30 * appear)
+        love.graphics.rectangle('fill', 0, bar - 2, 2560, 2)
+        love.graphics.rectangle('fill', 0, 1440 - bar, 2560, 2)
+    end
+    local dy = floor((1 - appear) * 64)
+    if not art('ruins', 0, 256 + dy, nil, appear) then
+        fill(0, 938 + dy, 2560, 502, P.void, 0.98 * appear)
+    end
+    Skin.drawSoftPlate(984, 24, 592, 120, 0.70 * appear)
+    text('序章    索尔比', 900, 54, 760, 46, C(P.brassHi), 'center', true)
+    art('sprig', 1030, 108, 1, 0.8 * appear)
+    art('omi_face', 242, 832 + dy, 3, appear)
+    text('奥米乌斯', 850, 994 + dy, 550, 46, C(P.brassHi), 'left', true)
+    if p.title and p.title ~= '奥米乌斯' then
+        text(p.title, 1360, 1008 + dy, 366, 26, C(P.textDim), 'right')
+    end
+    art('sprig', 838, 1054 + dy, 1, 0.72 * appear)
+    local rows = lines(p.text, 1100, 42)
+    local total = 0
+    for _, row in ipairs(rows) do total = total + charCount(row) end
+    local budget = floor(total * typed + 0.5)
+    for i, row in ipairs(rows) do
+        if budget <= 0 then break end
+        local shown = prefixChars(row, budget)
+        budget = budget - charCount(row)
+        text(shown, 850, 1104 + dy + (i - 1) * 59, 1100, 42, C(P.text))
+    end
+    if typed >= 1 then
+        local pulse = 0.72 + 0.22 * math.sin((game.storyClock or 0) * 3.4)
+        local px, py = 1840, 1078 + dy
+        art('vermilion', px, py + 36, 1, 0.62 * pulse * appear)
+        art('dart', px + 26, py + 6, 1, pulse * appear)
+        text('点击继续', px + 76, py + 4, 320, 38, C(P.focus, 0.76 + 0.24 * pulse), 'left', true)
+    end
+    text('点击任意处 / Enter', 850, 1346 + dy, 760, 22, C(P.textDim, 0.88))
+end
+
 local function conversation(v)
     local p = v.panel
+    if p.kind == 'intro' then
+        introDialogue(v)
+        return
+    end
     -- The charred skyline rises only at the perimeter. The middle stays
     -- clear down to y=930, including the player and the subject at hand.
     if not art('ruins', 0, 256) then fill(0, 938, 2560, 502, P.void, 0.98) end
-    if p.kind == 'intro' then
-        Skin.drawSoftPlate(984, 24, 592, 120, 0.70)
-        text('序章    索尔比', 900, 54, 760, 46, P.brassHi, 'center', true)
-        art('sprig', 1030, 108, 1)
-    end
     if p.portrait then
         local face = p.portrait .. '_face'
         if not art(face, 242, 832, 3) then image(face, 338, 982, 2) end
@@ -269,7 +349,10 @@ local function selection(v)
     text('A / D  选择人物      W / S  切换选项      Enter  确认', 680, 1334, 1200, 23, P.textDim, 'center', true)
 end
 
-local location = {village = '索尔比', convoy = '旧路', forest = '东侧林地', church = '三圣一教堂'}
+local location = {
+    village = '索尔比', convoy = '旧路', forest = '东侧林地',
+    church = '三圣一教堂', bandit_camp = '强盗的营地',
+}
 
 local function atlas(v)
     local panel, story = v.panel, v.story
@@ -287,6 +370,7 @@ local function atlas(v)
     if story.wolfTrailKnown or story.noteRead then known.forest = true end
     if story.noteRead or story.area == 'church' then known.church = true end
     if known.church then known.forest = true end
+    if story.phase == 'camp' then known.bandit_camp = true end
     if not art('atlas', 196, 236) then image('atlas', 196, 236, 2) end
     local routeLength = known.forest and 4 or known.convoy and 3 or 0
     if routeLength > 0 then
@@ -305,21 +389,24 @@ local function atlas(v)
             local here, active = id == story.area, id == target
             local name = location[id]
             local ink = here and P.focus or active and P.brassHi or P.text
-            if id == 'church' then
+            if id == 'church' or id == 'bandit_camp' then
                 Skin.drawSoftPlate(r.x, r.y, r.w, r.h, 1)
-                centered('map_church', r.x + 82, r.y + 74, 2)
+                centered('map_' .. id, r.x + 82, r.y + 74, 2)
                 text(name, r.x + 160, r.y + 38, 218, 28, ink)
-                text(here and '当前位置' or '林地通道', r.x + 160, r.y + 88, 218, 22, P.text)
+                local sub = here and '当前位置'
+                    or (id == 'church' and '林地通道' or '林间营地')
+                text(sub, r.x + 160, r.y + 88, 218, 22, P.text)
                 if active then art('dart', r.x + 122, r.y + 38, 1) end
             else
                 local cx = r.x + r.w / 2
-                centered('map_' .. id, cx, 580, 2)
-                if id == 'convoy' then centered('pin', cx + 52, 570, 2) end
-                fill(cx - 12, 652, 24, 24, active and P.focus or P.brassHi)
-                if not here then fill(cx - 7, 657, 14, 14, P.voidHi) end
-                text(name, r.x, 694, r.w, 29, ink, 'center', true)
-                if here then text('当前位置', r.x, 743, r.w, 22, P.focus, 'center', true) end
-                if active then art('dart', cx - 48 - floor(Skin.getFont(29):getWidth(name) / 2), 693, 1) end
+                centered('map_' .. id, cx, r.y + 70, 2)
+                if id == 'convoy' then centered('pin', cx + 52, r.y + 60, 2) end
+                fill(cx - 12, r.y + 142, 24, 24, active and P.focus or P.brassHi)
+                if not here then fill(cx - 7, r.y + 147, 14, 14, P.voidHi) end
+                text(name, r.x, r.y + 184, r.w, 29, ink, 'center', true)
+                if here then text('当前位置', r.x, r.y + 233, r.w, 22, P.focus, 'center', true) end
+                if active then art('dart', cx - 48 - floor(Skin.getFont(29):getWidth(name) / 2),
+                    r.y + 183, 1) end
             end
         end
     end
@@ -404,6 +491,10 @@ end
 local views = {selection = selection, map = map, journal = journal, note = note, ending = ending}
 
 function View.draw(game)
+    if game.storyIntro and game.storyIntro.phase == 'dispatch' then
+        CutsceneView.drawScreen(game)
+        return
+    end
     local controls = Layout.controls(game)
     if not next(controls) then return end
     local g = love.graphics

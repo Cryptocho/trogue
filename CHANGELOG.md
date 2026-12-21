@@ -31,6 +31,62 @@ All notable changes to this project will be documented in this file.
 - 使用 PixelLab 制作十种地表的 124 个变体、62 套四角连接图和 230 个植被、障碍与装饰素材。
 - 根据林冠、植被密度、湿度和高程分布地貌，沿可通行路线铺出通往教堂入口的泥路。同一张地图重访时保持地貌和植被外观，不改变通行规则。
 
+### 强盗营地场景与 PixelLab 土匪/Boss 阵容
+
+- 影响的文件: `src/story/scenes.lua`, `src/story/prologue.lua`, `src/data/prototypes/entities.lua`, `src/core/bandit_abilities.lua` (新建), `src/main.lua`, `src/ui/story_art.lua`, `src/ui/story_view.lua`, `src/ui/story_layout.lua`, `src/assets/sprites/bandit_spear_a.png` (新建), `src/assets/sprites/bandit_spear_b.png` (新建), `src/assets/sprites/bandit_blade_a.png` (新建), `src/assets/sprites/bandit_blade_b.png` (新建), `src/assets/sprites/bandit_archer_a.png` (新建), `src/assets/sprites/bandit_archer_b.png` (新建), `src/assets/sprites/bandit_barha.png` (新建), `src/assets/sprites/bandit_babo.png` (新建), `src/assets/story/btent_big.png` (新建), `src/assets/story/btent_a.png` (新建), `src/assets/story/btent_b.png` (新建), `src/assets/story/bshelter.png` (新建), `src/assets/story/bspikes.png` (新建), `src/assets/story/bpalisade.png` (新建), `src/assets/story/bracket.png` (新建), `src/assets/story/bloot.png` (新建), `src/assets/story/bbanner.png` (新建), `src/assets/story/bpot.png` (新建), `src/assets/story/camp_ground.png` (新建), `src/assets/story/map_bandit_camp.png` (新建), `tests/test_bandit_camp.lua` (新建), `tests/run_tests.lua`, `SPEC.md`, `AGENTS.md`
+- 按 `doc/Story/story.md` 新增「强盗的营地」故事区域 `bandit_camp`（40×24）：酋长大帐与兽骨红幡、鹿角小帐、补丁帆布帐、斜棚、拒马尖桩、木桩栅栏、吊锅营火（火光闪烁/烟/余烬）、兵器架（干草叉/矛/刀/斧/圆盾）、赃物堆（破木箱/银币/麻袋/布匹/小神像）与军旗；四周以树木灌丛围合，留出泥地通路。地面 `camp_ground.png` 复用 Thorsby 16px Wang 瓦片与泥地掩码烘焙，`StoryArt.drawGround` 负责地面/贴花/雾遮罩，`prop` 增补 `bpot` 火光与烟；`map_bandit_camp.png` 为同风格世界地图图标。
+- 故事地图在 `story.phase == "camp"` 后显示「强盗的营地」节点，与索尔比相距 2 格（2 小时）且可往返；`storyAreaStates` 保存场景与存活名单，`summary()` 仅给中性目标文案，`interact` 新增营火/兵器架/赃物堆 `inspect` 面板（不改村庄火堆休息逻辑）；地图五个目的地的选项按钮改为 112 间距，节点与返回键不重叠。
+- 用 PixelLab 生成并逐张筛选 8 张 RGBA 敌人贴图：持叉土匪、持刀土匪、弓箭土匪各两套 32×32 变体，40×40 的「强盗头目·巴尔哈」（倒三角壮汉+带钉大木棒）与 32×32 的「强盗头目·巴伯」（深灰兜帽+双匕首）。新增 8 个 `bandit_*` 原型：武器依次为 `spear`/`shortsword`/`shortbow`/`mace`/`dagger`；每区首次进入随机生成 3–4 名近战（干草叉/刀交替）、1–2 名弓箭手与巴尔哈（21,10）或巴伯（27,13）之一。`BanditAbilities` 注册 `bandit_strike`（1 格近战）与 `bandit_bow_shot`（2–5 格、需视线、冷却 1），土匪与首领均不设 `isBoss`（不占用蓝狼 Boss 胜利/绘制逻辑）。
+- 未接入项（保持 story 边界）：巴尔哈的狠锤/强硕/节奏挥砍、巴伯的攻其不备/招架/灵敏等专属技能，首领掉落物（巨木棒/钱袋/1–5 级物品）与村长随机任务接取。`tests/test_bandit_camp.lua` 覆盖场景连通与交互格、随机阵容区间与双 Boss 出现、旅行/交互/往返、素材尺寸与轮廓规格、弓箭 2–5 格与近战 1 格 AI/RuleEngine 结算、地图五选项布局不重叠、入营与往返实体持久化；全量 **237 tests, 0 failures**，隔离烟测 2560×1440 通过，并完成隔离实机 2K 走查（地图选点→确认→营地渲染/战斗技能→营火面板→地图返村）与 1:1 局部截图审查。
+
+### 序章过场：奥米乌斯走入废墟与游魂敌意标志
+
+- 影响的文件: `src/story/intro_cutscene.lua`, `src/ui/story_cutscene.lua`, `src/story/audio.lua`, `src/assets/story/omi_walk.png` (新建), `src/assets/story/hostile_mark.png` (新建), `tests/test_intro_cutscene.lua`, `tests/test_story_audio.lua`, `SPEC.md`
+- 开场先加 1.4 秒入场：奥米乌斯沿 8 帧行走条从西侧 (17.05, 12.18) 走到村中锚点 (20.0, 12.0)，落脚扬起尘土并配 7 声脚步音效；镜头随他平移，到位后交叉淡入持剑待机姿态，三段斩杀与音频时间整体顺延 1.4 秒（总时长 9.45 秒）。
+- 三个游魂在他走近时依次飘入；2.80 秒到位后从 3.02 秒起，每个游魂头顶错开 0.13 秒弹出赤红「敌意」标志（弹出回弹、脉冲浮动、红色泛光与冲击环），被标记的游魂僵直颤抖、幽光加深，并伴随一次敌意音效；随后无缝接上原三段斩杀编排。
+- 新增 8 格行走像素条 `omi_walk.png`（每格 80×80）与 32×38 敌意标志 `hostile_mark.png`；`src/story/audio.lua` 新增程序化 `step`、`hostile` 音效，`src/ui/story_cutscene.lua` 增加角色行走绘制、敌意标志层与脚步尘土。
+- `tests/test_intro_cutscene.lua` 新增「开篇向右走到锚点」「三魂依次标记敌意后俯冲」「音频 cue 只触发一次」用例；全量 **230 tests, 0 failures**，隔离烟测 2560×1440 通过，隔离实机 2K 连续取帧核对行走、敌意标志与三段斩杀的衔接。
+
+### 序章开场 CG 与点击继续对话
+
+- 影响的文件: `src/story/intro_cutscene.lua` (新建), `src/ui/story_cutscene.lua` (新建), `src/assets/story/omi_blade.png` (新建), `src/assets/story/sword_arc.png` (新建), `src/assets/story/soul_ring.png` (新建), `src/assets/story/soul_wisp.png` (新建), `src/assets/story/blade_glint.png` (新建), `src/main.lua`, `src/ui/story_view.lua`, `src/ui/story_art.lua`, `src/ui/story_layout.lua`, `src/core/story_controls.lua`, `src/story/audio.lua`, `src/runtime_smoke.lua`, `tests/test_intro_cutscene.lua` (新建), `tests/test_story_audio.lua`, `tests/run_tests.lua`, `SPEC.md`, `AGENTS.md`
+- 将原来 1 秒的 dispatch 占位动画替换为约 8 秒的编排序幕：黑场淡入、电影遮幅滑入、镜头以 4/3 整数像素倍率推近并缓慢平移、地点题字「序章 / 索尔比 · 废墟」淡入淡出；三个游魂依次从三个方向逼近，奥米乌斯拔剑、蓄力、一击一个斩碎，每一击都有独立的剑弧、命中停顿、镜头震动、冷色闪白、碎魂白影、冲击环、光晕与上飘魂火；收势后剑光淡回普通待机姿态。
+- 新增手绘像素资产：奥米乌斯持大剑的 14 格姿态条 `omi_blade.png`（80×80：待机呼吸两变体、两段风起手、三组斩击/收招、回势、休息）、月牙剑弧 `sword_arc.png`、冲击环 `soul_ring.png`、四帧魂火 `soul_wisp.png` 与剑尖闪光 `blade_glint.png`。
+- `src/story/intro_cutscene.lua` 为纯时间线数据（击杀时刻、姿态表、相机关键帧、镜头震动、闪白、遮幅、题字、倍率与音频 cue、跳过阈值），`src/ui/story_cutscene.lua` 负责世界层角色/特效绘制与屏幕层遮幅/题字/飘灰/提示；`storyIntro.phase` 仍保持 `dispatch → ready`，便于既有测试与烟测兼容。
+- 过场结束后进入新的序章对话框：沿用奥米乌斯 3× 肖像与暗色剪影底板，文本逐字显示，右侧出现朱砂笔触 + 箭头的「点击继续」脉冲提示；鼠标点击任意处或 Enter/Space 继续，交接后的 0.35 秒内忽略误触；点击时遮幅收起、场景从 4/3 倍率平滑拉回原比例、底板与肖像上滑。
+- 播放中左侧点击（0.35 秒后）或 Enter/Space 可跳过过场直达对话；`src/story/audio.lua` 新增 `blade_draw`、`blade_slash`、`soul_shatter` 三个程序化音效；`runtime_smoke.lua` 的首次截图延迟到过场定场帧并接受过场倍率，就绪截图等到对话文字打完。
+- `tests/test_intro_cutscene.lua` 覆盖三段击杀节奏与相机归位、镜头震动/闪白/遮幅曲线、失焦倍率过渡、cue 只触发一次与游魂清理、跳过阈值、键盘跳过、全屏点击热区与对话防误触；全量 **228 tests, 0 failures**，隔离烟测与隔离实机（xdotool 点击）验证完整「过场→对话→选人→营地」流程。
+
+### 合并 cryptocho 分支到 Hoslow（故事 M5 与 Thorsby 村庄共存）
+
+- 影响的文件: `src/main.lua`, `src/systems/map_renderer.lua`, `src/ui/game_hud.lua`, `src/ui/story_view.lua`, `tests/test_thorsby.lua`, `tests/run_tests.lua`, `src/runtime_smoke.lua`, `tests/run_isolated_smoke.sh`, `SPEC.md`, `AGENTS.md`, `CHANGELOG.md`
+- 将朋友的 cryptocho 分支（序章故事 M5、手绘场景与风格化 UI、218 测试）合入 Hoslow：重叠文件以 cryptocho 为主干，保留 Hoslow 的 Thorsby 像素村、PixelLab 素材、`test_thorsby` 与启动器兼容修复。
+- 把 Thorsby 自由探索村重新接入 M5 的 `main.lua`：`currentMapType` 使用独立的 `"thorsby"` 避免与故事 `"village"` 冲突；故事模式的森林 `V` 路牌通过 `_captureStoryArea` 把森林存进 `storyAreaStates.forest`，`returnFromVillage` 用 `_restoreStoryAreaEntities` 恢复；非故事测试环境回退到 `_captureForestState`/`_restoreForestEntities`。
+- Thorsby 内禁用故事地图与场景刷新（`openStoryMap` 返回 false、`refreshStoryScene` 跳过、HUD 隐藏 M 并显示「索尔比」标题）；检视面板改用新皮肤 `marginalia` 并保留村庄出口、林中索尔比小路与村民信息。
+- `tests/test_thorsby.lua` 增加故事模式往返用例（`storyAreaStates.forest` 存取、村民清理、森林实体/迷雾/Boss 恢复），全量 **222 tests, 0 failures**；隔离烟测与实机走通「序章→木料旧路→东侧林地→V 路牌→索尔比→出口返林」。
+
+### 索尔比验收反馈：村口贴近出生点、铁匠的破败小木屋
+
+- 影响的文件: `src/core/forest_passage.lua`, `src/main.lua`, `src/data/thorsby.lua`, `src/assets/thorsby/objects/shabby_hut.png` (新建), `src/assets/thorsby/objects/anvil.png` (删除), `tests/test_thorsby.lua`, `SPEC.md`, `AGENTS.md`
+- 索尔比村口路牌 `V` 改为按步行 BFS 距玩家出生点约 6 格放置（优先空地、避开敌人与教堂入口，保持与教堂 ≥4 格），首屏即可看到灯标；`generateForestCandidate` 先算出生点再放路牌。新增测试覆盖开阔地精确 6 格、隔墙不可达与真实生成森林。
+- 用 PixelLab 16 候选中选出并替换铁匠旁的大铁砧：新的 64×74 `shabby_hut.png`（歪斜补丁木瓦屋顶、砖烟囱与一缕烟、柴火棚、石阶木门），在村中占据 5×3 阻挡脚印；铁匠改站到木屋门前。移除 `anvil.png` 与地图中的 `i` 锚点。
+
+### 索尔比村庄场景（Thorsby）
+
+- 影响的文件: `src/data/thorsby.lua` (新建), `src/components/npc.lua` (新建), `src/assets/thorsby/tileset/tileset.png`, `src/assets/thorsby/tileset/tileset.lua`, `src/assets/thorsby/objects/*.png`, `src/assets/thorsby/objects/campfire_sheet.png`, `src/assets/thorsby/npcs/*.png`, `src/assets/thorsby/fx/fire_glow.png`, `src/systems/map_renderer.lua`, `src/systems/render.lua`, `src/systems/input.lua`, `src/core/forest_passage.lua`, `src/core/boss_placement.lua`, `src/utils/map_generator.lua`, `src/main.lua`, `src/ui/game_hud.lua`, `src/runtime_smoke.lua`, `tests/test_thorsby.lua` (新建), `tests/run_tests.lua`, `tests/run_isolated_smoke.sh`
+- 用 PixelLab 生成索尔比村庄素材：16px 草地/泥地 Wang 地面（修补三块接缝瓦片）、大帐篷、三种小帐篷、篝火（9 帧燃烧动画）、焦树两档、两种倒塌房屋、木料堆、营地补给、路牌、断栅栏、水井、铁砧，以及奥米乌斯、村长、木匠、铁匠与三名难民共 7 个 32px NPC 精灵；地面与物件统一黄昏冷色，篝火叠加闪烁的暖色加法光晕。
+- `src/data/thorsby.lua` 记录 54×42 固定地图、独立地面层、物件锚点/阻挡脚印、草丛与石块散点、篝火位置与 10 个村民站位；`MapGenerator.generateMap("thorsby")` 返回浅拷贝。
+- `MapRenderer:loadMap(mapData, mapType)` 支持 `"thorsby"`：按 ground 层做 Wang 拐角拼接（物件站在泥地上也保持无缝）、物件按底部中心 Y-sort 并参与前景半透明、树木沿用森林树变体、村口出口绘制灯标与归途箭头；地面散点用确定性哈希避免 16px 重复纹理。
+- 森林新增可步行入口 `V`（与教堂 `E` 至少相距 10 格、避开敌人与 Boss 判定），踏入进入索尔比；村庄出口 `E` 返回森林并完整恢复地图、敌人、掉落物、Boss 引用与已探索迷雾。村庄为安全据点：整张地图可见、相机以 32×18 画面夹在场景内，离开时恢复森林视野范围。
+- 村民为 `Solid + Npc + Renderable` 静态实体：阻挡移动、可被悬停检视姓名与身份，不参与回合/AI/攻击；`getEntityPositions` 纳入 NPC 绘制。
+- HUD 目标栏在索尔比显示地名与「在篝火旁稍作休整」，检视面板支持村庄出口、林中通往索尔比的小路与 NPC。
+- 隔离烟测加入 Thorsby 往返验证与两张实机截图（`thorsby_entrance`、`thorsby_camp`）；`tests/test_thorsby.lua` 覆盖地图连通性、入口距离、村民阻挡与森林状态恢复。
+
+### 隔离烟测兼容当前 xvfb-run
+
+- 影响的文件: `tests/run_isolated_smoke.sh`
+- `private_xvfb_pids` 同时识别 `-auth FILE` 参数与 Xvfb 自身 `XAUTHORITY` 环境变量两种 xvfb-run 传参方式。
+- 无窗口管理器的裸 Xvfb 下 SDL 不把桌面全屏报告为 fullscreen：在私有显示内启动 `/usr/bin/openbox` 辅助（存在时），随 Xvfb 退出。
 ### 风格化界面素材与布局整合
 
 - 影响的文件: `CHANGELOG.md`, `src/assets/ui/NotoSerifCJKsc-SemiBold.otf`, `src/assets/ui/OFL-NotoSerifCJK.txt`, `src/assets/ui/atlas.png`, `src/assets/ui/belt.png`, `src/assets/ui/binding.png`, `src/assets/ui/blade.png`, `src/assets/ui/camp.png`, `src/assets/ui/carpenter_face.png`, `src/assets/ui/cell.png`, `src/assets/ui/compass.png`, `src/assets/ui/corners.png`, `src/assets/ui/dart.png`, `src/assets/ui/departure.png`, `src/assets/ui/elder_face.png`, `src/assets/ui/embers.png`, `src/assets/ui/empty_armor.png`, `src/assets/ui/empty_helmet.png`, `src/assets/ui/empty_main_hand.png`, `src/assets/ui/empty_off_hand.png`, `src/assets/ui/energy.png`, `src/assets/ui/fang.png`, `src/assets/ui/guard_face.png`, `src/assets/ui/journal.png`, `src/assets/ui/life.png`, `src/assets/ui/omi_face.png`, `src/assets/ui/pack.png`, `src/assets/ui/pine.png`, `src/assets/ui/ruins.png`, `src/assets/ui/socket.png`, `src/assets/ui/smith_face.png`, `src/assets/ui/sprig.png`, `src/assets/ui/swipe.png`, `src/assets/ui/sword_face.png`, `src/assets/ui/vermilion.png`, `src/assets/ui/wash.png`, `src/systems/inventory_ui.lua`, `src/ui/character_modal.lua`, `src/ui/game_hud.lua`, `src/ui/layout_2k.lua`, `src/ui/skin.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `tests/test_hud_art.lua`, `tests/test_icon_registry.lua`
