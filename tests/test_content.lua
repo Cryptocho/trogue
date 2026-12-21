@@ -308,6 +308,22 @@ return function(register)
         assert(freshWorldEngine().buffs.shield.statModifiers.damageAbsorb == originalAbsorb)
     end)
 
+    register("Content reports both origins when a table replaces non-table hooks", function()
+        local catalog = Content.fromPlugins({
+            entry(plugin("legacy", {
+                install = function(current) current.abilityHooks.basic_attack = function() end end,
+            }), "legacy.lua"),
+            entry(plugin("replacement", {
+                install = function(current)
+                    current:registerAbilityHooks("basic_attack", {prepare = function() end})
+                end,
+            }), "replacement.lua"),
+        })
+        expectError(function() catalog.install(engine()) end, {
+            "duplicate engine.abilityHooks id 'basic_attack'", "legacy.lua", "replacement.lua",
+        })
+    end)
+
     register("Content rejects duplicate engine definitions and non-composable hooks", function()
         for _, field in ipairs({"abilities", "effects", "buffs"}) do
             local target = engine()

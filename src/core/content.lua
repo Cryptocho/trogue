@@ -77,7 +77,7 @@ local function snapshotMatches(value, previous)
 end
 
 local function hookExtension(previous, nextHooks)
-    if type(previous) ~= "table" or type(nextHooks) ~= "table" then return false end
+    if previous.entries == nil or type(nextHooks) ~= "table" then return false end
     if previous.reference == nextHooks then return false end
     local added = false
     for key, child in pairs(previous.entries) do

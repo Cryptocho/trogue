@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 技能钩子冲突诊断
+
+- 影响的文件: `CHANGELOG.md`, `src/core/content.lua`, `tests/test_content.lua`
+- 插件用表覆盖非表类型的旧 `abilityHooks` 时，报错保留技能 ID 和双方注册来源，不再抛出 `pairs(nil)`。
+
 ### 玩家移动朝向
 
 - 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/systems/render.lua`, `src/ui/story_art.lua`, `tests/test_player_facing.lua` (新建)
