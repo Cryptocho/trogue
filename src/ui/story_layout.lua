@@ -1,4 +1,5 @@
 local Layout = {}
+local Content = require("src.core.content")
 
 local function rect(x, y, w, h)
     return {x = x, y = y, w = w, h = h}
@@ -11,14 +12,64 @@ local hud = {
 }
 
 -- Four equal route segments. The passage is an inset, not another road cell.
-Layout.nodes = {
+local builtInNodes = {
     village = rect(282, 510, 216, 248),
     convoy = rect(1062, 510, 216, 248),
     forest = rect(1322, 510, 216, 248),
     church = rect(1160, 956, 392, 154),
-    bandit_camp = rect(404, 930, 392, 154),
-    oak_hollow = rect(812, 930, 336, 154),
 }
+builtInNodes.church.style = "landmark"
+builtInNodes.church.icon = "map_church"
+builtInNodes.church.subtitle = "林地通道"
+builtInNodes.church.labelWidth = 218
+
+local areaIds = {}
+local catalog = Content.get()
+for id in pairs(catalog.areas) do areaIds[#areaIds + 1] = id end
+table.sort(areaIds)
+local nodes = {}
+for id, node in pairs(builtInNodes) do nodes[id] = node end
+for _, id in ipairs(areaIds) do
+    if builtInNodes[id] then
+        local origin = catalog.origins and catalog.origins.areas and catalog.origins.areas[id]
+        error("content area ID conflicts with built-in story area: " .. id
+            .. (origin and " (from " .. origin .. ")" or ""))
+    end
+    local area = catalog.areas[id]
+    local node = area.mapNode
+    if node then
+        if type(node.x) ~= "number" or type(node.y) ~= "number"
+            or type(node.w) ~= "number" or type(node.h) ~= "number"
+            or node.w <= 0 or node.h <= 0 then
+            error("invalid map node for content area: " .. id)
+        end
+        nodes[id] = {
+            x = node.x, y = node.y, w = node.w, h = node.h,
+            style = node.style, icon = node.icon, subtitle = node.subtitle,
+            labelWidth = node.labelWidth,
+        }
+    end
+end
+
+local nodeIds = {}
+for id in pairs(nodes) do nodeIds[#nodeIds + 1] = id end
+table.sort(nodeIds)
+local function nodeOrigin(id)
+    return (catalog.origins and catalog.origins.areas and catalog.origins.areas[id])
+        or ("built-in story area " .. id)
+end
+for i = 1, #nodeIds do
+    local a = nodes[nodeIds[i]]
+    for j = i + 1, #nodeIds do
+        local b = nodes[nodeIds[j]]
+        if a.x < b.x + b.w and b.x < a.x + a.w
+            and a.y < b.y + b.h and b.y < a.y + a.h then
+            error("story map nodes overlap: " .. nodeIds[i] .. " (" .. nodeOrigin(nodeIds[i])
+                .. ") and " .. nodeIds[j] .. " (" .. nodeOrigin(nodeIds[j]) .. ")")
+        end
+    end
+end
+Layout.nodes = nodes
 
 local function choice(panel, index)
     if panel.kind == 'intro' then
@@ -54,6 +105,17 @@ local function blocked(game)
         or game.gameState == 'gameover' or game.gameState == 'victory'
 end
 
+function Layout.visibleChoiceRange(panel)
+    local count = #(panel and panel.choices or {})
+    if panel and panel.kind == 'map' and count > 6 then
+        local selected = math.floor(tonumber(panel.selected) or 1)
+        selected = math.max(1, math.min(count, selected))
+        local first = math.max(1, math.min(selected - 2, count - 5))
+        return first, first + 5
+    end
+    return 1, count
+end
+
 function Layout.aiming(game)
     return game.inputSystem and game.inputSystem.isInAimMode and game.inputSystem:isInAimMode()
 end
@@ -67,7 +129,10 @@ function Layout.controls(game)
         if game.storyFocus and not Layout.aiming(game) then controls.interact = hud.interact end
         return controls
     end
-    for i in ipairs(panel.choices) do controls[i] = choice(panel, i) end
+    local first, last = Layout.visibleChoiceRange(panel)
+    for i = first, last do
+        if panel.choices[i] then controls[i] = choice(panel, panel.kind == 'map' and i - first + 1 or i) end
+    end
     if panel.kind ~= 'intro' and panel.kind ~= 'ending' then
         controls.back = back[panel.kind] or rect(2080, 1320, 220, 72)
     end
@@ -92,7 +157,7 @@ function Layout.hitTest(game, x, y)
         end
     end
     local panel = game.story and game.story.panel
-    if panel and panel.kind == 'map' and controls[1] and not panel.destination then
+    if panel and panel.kind == 'map' and not panel.destination then
         for i, route in ipairs(panel.choices) do
             if Layout.contains(Layout.nodes[route.destination], x, y) then return 'choice', i end
         end

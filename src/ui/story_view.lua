@@ -4,6 +4,7 @@ local Layout = require('src.ui.story_layout')
 local Viewport = require('src.ui.viewport')
 local Names = require('src.ui.names')
 local CutsceneView = require('src.ui.story_cutscene')
+local Content = require('src.core.content')
 local P = Skin.PAL
 local View = {hitTest = Layout.hitTest, target = Layout.target}
 local floor = math.floor
@@ -74,7 +75,8 @@ end
 
 local function actionButtons(v, start)
     local p = v.panel
-    for i = start or 1, #p.choices do
+    local first, last = Layout.visibleChoiceRange(p)
+    for i = math.max(first, start or first), last do
         local option = p.choices[i]
         local detail, disabled = option.detail, option.enabled == false
         if option.id == 'travel_confirm' then detail = nil end
@@ -353,9 +355,9 @@ end
 
 local location = {
     village = '索尔比', convoy = '旧路', forest = '东侧林地',
-    church = '三圣一教堂', bandit_camp = '强盗的营地',
-    oak_hollow = '橡木洞地宫',
+    church = '三圣一教堂',
 }
+for id, area in pairs(Content.get().areas) do location[id] = area.name end
 
 local function atlas(v)
     local panel, story = v.panel, v.story
@@ -373,9 +375,8 @@ local function atlas(v)
     if story.wolfTrailKnown or story.noteRead then known.forest = true end
     if story.noteRead or story.area == 'church' then known.church = true end
     if known.church then known.forest = true end
-    if story.phase == 'camp' then
-        known.bandit_camp = true
-        known.oak_hollow = true
+    for id, area in pairs(Content.get().areas) do
+        if not area.isKnown or area.isKnown(story) then known[id] = true end
     end
     if not art('atlas', 196, 236) then image('atlas', 196, 236, 2) end
     local routeLength = known.forest and 4 or known.convoy and 3 or 0
@@ -395,23 +396,23 @@ local function atlas(v)
             local here, active = id == story.area, id == target
             local name = location[id]
             local ink = here and P.focus or active and P.brassHi or P.text
-            if id == 'church' or id == 'bandit_camp' or id == 'oak_hollow' then
+            if r.style == 'landmark' then
                 Skin.drawSoftPlate(r.x, r.y, r.w, r.h, 1)
-                local narrow = id == 'oak_hollow'
                 local iconScale = 2
                 local iconX = r.x + 82
                 local labelX = r.x + 160
-                local labelWidth = narrow and r.w - 160 or 218
-                centered('map_' .. id, iconX, r.y + 74, iconScale)
+                local labelWidth = r.labelWidth or r.w - 160
+                centered(r.icon or ('map_' .. id), iconX, r.y + 74, iconScale)
                 text(name, labelX, r.y + 38, labelWidth, 28, ink)
-                local sub = here and '当前位置'
-                    or (id == 'church' and '林地通道'
-                        or id == 'oak_hollow' and '巨橡树洞' or '林间营地')
-                text(sub, labelX, r.y + 88, labelWidth, 22, P.text)
+                if here then
+                    text('当前位置', labelX, r.y + 88, labelWidth, 22, P.text)
+                elseif r.subtitle then
+                    text(r.subtitle, labelX, r.y + 88, labelWidth, 22, P.text)
+                end
                 if active then art('dart', labelX - 38, r.y + 38, 1) end
             else
                 local cx = r.x + r.w / 2
-                centered('map_' .. id, cx, r.y + 70, 2)
+                centered(r.icon or ('map_' .. id), cx, r.y + 70, 2)
                 if id == 'convoy' then centered('pin', cx + 52, r.y + 60, 2) end
                 fill(cx - 12, r.y + 142, 24, 24, active and P.focus or P.brassHi)
                 if not here then fill(cx - 7, r.y + 147, 14, 14, P.voidHi) end

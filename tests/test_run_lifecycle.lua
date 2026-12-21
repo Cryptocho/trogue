@@ -1,5 +1,6 @@
 local Events = require("src.core.events")
 local RunLifecycle = require("src.core.run_lifecycle")
+local Terrain = require("src.core.terrain")
 
 local function equal(actual, expected, message)
     if actual ~= expected then
@@ -49,7 +50,7 @@ local function makeForest(rows)
     local map = assert(loadfile("src/systems/map_renderer.lua", "t", env))()
     local fog = assert(loadfile("src/systems/fog_of_war.lua", "t", env))()
     map.init = nil
-    map:loadMap(rows)
+    map:loadMap(rows, "forest")
     map.savedMapData = rows
     local world = require("src.core.ecs").createWorld()
     world.eventBus = Events.createEventBus()
@@ -69,10 +70,14 @@ end
 
 local function leaveChurch(game, callbacks, map)
     equal(game.currentMapType, "church")
+    equal(Terrain.get(game.world), map.terrain)
+    equal(Terrain.get(game.world).mapType, "church")
     game.world:setComponent(game.playerId, "Position", {x = map.exitPos.x, y = map.exitPos.y})
     callbacks.update(0)
     equal(game.currentMapType, "forest")
-    equal(game.forestState, nil)
+    if not game.story then equal(game.storyAreaStates.forest, nil) end
+    equal(Terrain.get(game.world), map.terrain)
+    equal(Terrain.get(game.world).mapType, "forest")
     local position = game.world:getComponent(game.playerId, "Position")
     equal(map:isSolid(position.x, position.y), false)
     callbacks.update(0)
@@ -229,7 +234,7 @@ return function(register)
             equal(game.currentMapType, "church")
             equal(game.visibleBoss, nil)
             equal(#world:query({"Position"}), 1, "forest entities leaked into the church")
-            local state = game.forestState
+            local state = game.storyAreaStates.forest
             equal(#state.entities, 3)
             for index, components in ipairs(state.entities) do
                 assert(components.Position and not components.id, "snapshot must remain plain components")
@@ -286,8 +291,8 @@ return function(register)
         for _ = 1, 3 do callbacks.update(0) end
         equal(attempts, 1)
         equal(game.currentMapType, "forest")
-        equal(game.forestState, nil)
-        equal(game.playerReturnPos, nil)
+        equal(game.storyAreaStates.forest, nil, "failed entry must not snapshot or reserve a return cell")
+        equal(Terrain.get(world), map.terrain, "failed entry must leave forest terrain active")
         equal(world.nextEntityId, nextId)
         equal(world:getComponent(rat, "Actor").prototypeId, "rat")
         equal(world:getSpatialHash():getAt(3, 2)[1], rat)
@@ -300,5 +305,30 @@ return function(register)
         local pos = leaveChurch(game, callbacks, map)
         equal(pos.x, 3)
         equal(pos.y, 2)
+    end)
+
+    register("story church exit uses the forest snapshot's reserved landing without re-entering", function()
+        local rows = {".....", "..E..", "....."}
+        local game, callbacks, map, fog = makeForest(rows)
+        game.story = require("src.story.prologue").create()
+        game.story.area, game.story.phase, game.story.panel = "forest", "camp", nil
+        game.storyScene = {mapData = rows, objects = {}, enemies = {}}
+        local world = game.world
+        local loot = world:spawn({Position = {x = 3, y = 1},
+            InventoryItem = {itemId = "consumable_bandage", quantity = 2}})
+        equal(Terrain.get(world), nil, "renderer init is disabled in this fixture")
+        callbacks.update(0)
+        equal(game.story.area, "church")
+        equal(world:getComponent(loot, "InventoryItem"), nil)
+        local saved = assert(game.storyAreaStates.forest)
+        equal(saved.entryPos.x, 3)
+        equal(saved.entryPos.y, 1)
+        local position = leaveChurch(game, callbacks, map)
+        equal(game.story.area, "forest")
+        equal(position.x, saved.entryPos.x)
+        equal(position.y, saved.entryPos.y)
+        equal(#world:query({"InventoryItem"}), 1)
+        equal(world:query({"InventoryItem"})[1].components.InventoryItem.quantity, 2)
+        equal(fog.viewRange, 2)
     end)
 end

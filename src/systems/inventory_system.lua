@@ -437,12 +437,17 @@ function InventorySystem:_handleUse(data)
         local allowed, reason, control = engine:checkActionControl(data.entity, "item_use", {isPlayerTurn = true})
         if not allowed then
             if control and control.consumesTurn then
-                self.events:emit("PlayerTurnEnd", {entity = data.entity, action = "skip", reason = reason})
+                if turn then
+                    turn:consumePlayerAction({
+                        entity = data.entity, action = "skip", reason = reason,
+                    })
+                end
             end
             return false
         end
     end
 
+    if turn then turn:startTurn() end
     local result = {}
     self.events:emit("ConsumableEffectRequest", {
         source = data.entity,
@@ -452,21 +457,29 @@ function InventorySystem:_handleUse(data)
         result = result,
     })
 
-    if result.success ~= true then return fail(result.reason) end
+    if result.success ~= true then
+        if turn then turn:cancelPlayerAction() end
+        return fail(result.reason)
+    end
 
     local itemId = self:removeItem(inv, data.itemKey)
-    if not itemId then return false end
+    if not itemId then
+        if turn then turn:cancelPlayerAction() end
+        return false
+    end
 
     self.events:emit("ItemUsed", {
         entity = data.entity,
         itemId = itemId,
         effectId = itemDef.effectId,
     })
-    self.events:emit("PlayerTurnEnd", {
-        entity = data.entity,
-        action = "item_use",
-        itemId = itemId,
-    })
+    if turn then
+        turn:endPlayerTurn({
+            entity = data.entity,
+            action = "item_use",
+            itemId = itemId,
+        })
+    end
     return true
 end
 

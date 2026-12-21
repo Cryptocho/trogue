@@ -1,5 +1,43 @@
 # Trogue 项目概览
 
+## 开工与分工
+
+本节对 cryptocho、Hoslow 及其 AI 助手同样适用；作者角色按任务变化，不永久分配目录。
+
+- 先看 `git status --short --branch`、`git branch --show-current` 和 `git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}'`；保留现有改动，不切换另一作者分支或工作区。检查本地分支重叠可用 `base=$(git merge-base HEAD origin/Hoslow)`，再对比 `git diff --name-only "$base" HEAD` 与 `git diff --name-only "$base" origin/Hoslow`（反向协作换成 `origin/cryptocho`）。remote refs 可能过期；需更新时仅在获授权后用仓库凭据助手 fetch。只协调本次确实重叠的工作，不把无关历史路径算作冲突。
+- 独立功能目录可并行；共享入口、公共 API、事件、布局或同一文件由本任务约定一位作者负责。依赖先说清消费者需要的字段、事件、时序和失败语义。共享资源、地图标记、UI 版式与快捷栏/背包槽位改动前搜索使用方；角色、树和物件按落脚锚点 Y 排序，视觉修改检查脚底、前后遮挡和尺度。
+
+## 插件接入
+
+新增区域在 `src/content/areas/<area>/plugin.lua`；`Content.discover()` 自动加载 `src/content/<group>/<name>/plugin.lua`（LÖVE source root 内为 `content/<group>/<name>/plugin.lua`），按路径排序。最小可用形状如下，场景 builder 返回 `mapData`、`spawn`、`objects`、`enemies`：
+
+```lua
+-- src/content/areas/oak_hollow/plugin.lua
+return {
+    id = "area.oak_hollow",
+    areas = {
+        oak_hollow = {
+            name = "橡木洞地宫",
+            travelCosts = {village = 120},
+            isKnown = function(story) return story.phase == "camp" end,
+            buildScene = buildScene,
+            mapNode = {
+                x = 812, y = 930, w = 336, h = 154,
+                style = "landmark", icon = "map_oak_hollow",
+            },
+        },
+    },
+}
+```
+
+`travelCosts` 决定真实可走路线，`mapRoute` 仅是路线文案，`isKnown(story)` 控制地点可见/可选；`mapNode` 只提供布局，`StoryLayout` 从插件收集节点，无需另改节点列表。插件与内容 ID 必须唯一，依赖写入 `requires`。`areas`、`prototypes`、`weapons`、`items` 是静态表；`install(engine)` 注册 abilities/effects/buffs/abilityHooks，`systems` 是由 `RunSystems` 按 World 复制的模板。注册依赖放在 `install` 中，避免插件顶层引入回到 Content/消费者的 require 环。`src/story/` 中剧情阶段和文案仍是固定内容，不是动态 mod API。
+
+## 合并与交接
+
+- 按可验证里程碑提交自己的完整改动，只推当前分支已核实的 upstream；不直推/合并到 main 或另一作者分支，不强推。沿用下方 `$GIT_PAT` 临时凭据助手规则；遗留或归属不明改动保留并说明。交接写明改动边界、依赖、检查结果和未完成项。
+- 整合 cryptocho 与 Hoslow 的工作后，运行双方新增的 `tests/test_*.lua`（`luajit tests/run_tests.lua` 自动按文件名发现），并沿正常路线离开/重进改动区域，检查地图、实体与迷雾快照；控制/UI 修改还要分别实测键盘和鼠标。启动游戏只用下方隔离 2K 烟测，视觉改动须原生全屏检查。
+- `CHANGELOG.md` 是共享热点：沿用 `## [Unreleased]` 现有模块条目格式，不重排或覆盖旧内容；同一条目先协调编辑者，整合时保留双方内容。
+
 ## 项目目标
 
 **Trogue** 是一个基于 LÖVE2D 引擎的传统 Roguelike 游戏。
@@ -36,7 +74,7 @@
 
 所有 Roguelike 玩法内容集中于此层：能力定义、效果定义、Buff 定义、实体原型、关卡生成。
 
-通过 `src/data/definitions/` 声明式定义游戏内容，通过 `src/data/prototypes/` 定义实体模板。
+当前插件内容位于 `src/content/`；遗留的 `src/data/definitions/` 与 `src/data/prototypes/` 仍含基础定义。按实际使用方选择扩展点，不要假设所有游戏内容都已迁入插件。
 
 ### Rule Pipeline Layer (规则层)
 
@@ -86,7 +124,10 @@ src/
 │   ├── ecs.lua           # World 类 (spawn/despawn/query)，SpatialHash 空间查询
 │   ├── events.lua        # EventBus (priority/dirty flag 优化)
 │   ├── rule_engine.lua   # 规则引擎 (能力/效果/Buff 处理)
-│   └── coordinates.lua   # 坐标系统 (tile↔world↔screen 转换，距离计算，A* 寻路)
+│   ├── coordinates.lua   # 坐标系统 (tile↔world↔screen 转换，距离计算，A* 寻路)
+│   ├── content.lua       # 插件内容发现、校验与目录构建
+│   ├── terrain.lua       # 活动地图的地形/通行资源
+│   └── run_systems.lua   # 系统模板实例化与依赖接线
 ├── components/
 │   ├── position.lua      # 位置 {x, y}
 │   ├── stats.lua         # 属性 {base, current, max, computed, modifiers} (hp/energy/strength/...)
@@ -125,6 +166,10 @@ src/
 │   ├── prototypes/
 │   │   └── entities.lua # 实体原型 (player/goblin/rat/orc/_item_placeholder)
 │   └── thorsby.lua      # 索尔比村庄固定地图: rows/ground、物件脚印、散点、篝火与村民站位
+├── content/
+│   ├── areas/           # 区域插件（如 oak_hollow、bandit_camp）
+│   ├── enemies/         # 敌人原型与能力安装
+│   └── weapons/         # 武器、物品与技能树内容
 ├── utils/
 │   ├── prototype.lua    # 原型管理器 (深拷贝/覆盖)
 │   ├── map_generator.lua # 地图生成器 (forest 程序化; church / thorsby 固定场景)
@@ -139,55 +184,23 @@ src/
 
 ---
 
-## 回合流程
+## 回合与地形的权威来源
 
-```
-玩家输入 (WASD/点击/技能键)
-  → InputSystem 检查 turnSystem:isInputAllowed()
-  → [移动] 发射 MoveAttempt(isPlayer=true)
-       → TurnSystem: inputAllowed=false
-       → MovementSystem: 检查碰撞
-           → 碰撞: 发射 CollisionDetected(isPlayer=true) → TurnSystem: inputAllowed=true (不消耗回合)
-           → 成功: setComponent Position → startTween → 发射 MoveSucceeded(isPlayer=true)
-                → TurnSystem: endPlayerTurn() → 发射 PlayerTurnEnd
-  → [技能] 进入瞄准模式 → 左键点击目标
-       → 发射 AbilityUse(entity, abilityId, targetX, targetY)
-       → RuleEngine: tryUseAbility → applyEffects → 发射 AbilityUsed
-       → InputSystem 监听器: 如果玩家使用了能力 → 发射 PlayerTurnEnd
-  → [空格] 跳过回合：直接调用 turnSystem:startTurn() + endPlayerTurn()
-
-PlayerTurnEnd
-  → TurnSystem: inputAllowed=false
-  → AISystem: 进入 AI 回合
-  → AISystem: 对每个 AI 实体:
-       → tryUseAbility (如果在玩家 2 格内，随机选择可用技能)
-       → 70% 概率随机 4 方向移动 (发射 MoveAttempt) -- 临时mock
-  → 所有敌人处理完毕后 → 发射 TurnEnd
-
-TurnEnd (priority=100)
-  → TurnSystem: inputAllowed=true, currentPhase="player", turnCount++
-  → RuleEngine: reduceCooldowns (所有实体冷却 -1) + processBuffTicks (DOT/HOT 触发)
-```
-
-详见 [回合流程](#14-回合流程完整) 和 [事件类型表](#15-事件类型与流动)。
+- `src/systems/turn.lua` 是玩家回合阶段、输入锁定和消耗的权威；Input 负责解释输入并请求动作，不另发第二份 `PlayerTurnEnd`。移动、能力与等待动作须沿用 TurnSystem 的现有动作/事件路径，避免多次消耗或重复推进回合。
+- 活动地图的边界与通行规则属于 `src/core/terrain.lua` 管理的 World 地形资源；`MapRenderer` 绘制并消费该资源，不是玩法规则的唯一来源。新增移动、寻路、技能或 AI 判断时复用同一资源，勿复制一套阻挡规则。
 
 ---
 
 ## 场景与地图
 
-当前有两种地图体系 (`game.currentMapType`)：
-
-- **M5 故事场景** (`village` / `convoy` / `church` / `forest` / `bandit_camp`)：由 `src/story/` 与 `src/ui/story_art.lua` 驱动，场景状态存 `game.storyAreaStates[area]`，经 `arriveStoryArea()` 切换；`village`/`convoy`/`bandit_camp` 由 `StoryScenes.build` 生成地图，`church`/`forest` 仍走 `MapGenerator` / `ForestPassage`。
-- **Thorsby 自由探索像素村** (`thorsby`)：`MapGenerator.generateMap("thorsby", 54, 42)` 返回 `src/data/thorsby.lua` 的固定 54×42 地图，`E` 在南侧小径尽头；从森林的 `V` 路牌（`placeVillageEntrance` 沿步行 BFS 放在出生点约 6 格处、离教堂 ≥4 格）踏入进入。
-
-- 森林 `V` 切换：`loadVillageMap()` 在故事模式下用 `_captureStoryArea()` 把冻结的森林存进 `storyAreaStates.forest`（无 `game.story` 的测试环境回退到 `_captureForestState()` 并存 `forestState`）；`returnFromVillage()` 恢复地图、树变体、实体、Buff 来源、Boss 引用与已探索格（故事模式经 `_restoreStoryAreaEntities()`）。入口无安全落点时置 `_blockedVillageEntry`，离开触发格后重试。教堂 `E` 仍走 `loadChurchMap()` / `returnFromChurch()`。
-- `MapRenderer:loadMap(mapData, mapType)`：`"thorsby"` 时 `isVillageMap=true`。村庄有两层：`Thorsby.rows`（物件锚点/树/出口）与 `Thorsby.ground`（地面 `.` 草 / `,` 泥）。Wang 拐角取「该角左上格」的地形（与教堂地板同规则，泥为 upper）。物件按底部中心锚定，`Thorsby.objects[ch].solid` 给出阻挡偏移，写入 `villageSolid`；`villageScenery` 由 `getTreePositions()` 返回与角色一起 y-sort，`drawSingleTree` 走村庄色调并支持前景半透明（教堂固定件走 `Church.drawFixture`）。
-- 村庄为安全据点：`loadVillageMap` 把 `FogOfWar.viewRange` 临时调为地图尺寸（全图可见），`returnFromVillage` 还原 `savedFogViewRange`；`love.draw` 在 `thorsby` 地图把相机夹在 32×18 画面内，避免露出地图外空虚。森林/教堂保持原 15×15 战争迷雾。
+- `game.currentMapType` 区分故事区域与 Thorsby 自由探索像素村。故事区域由 `src/story/` 与 `src/content/areas/*/plugin.lua` 中的区域内容共同驱动；Thorsby 固定地图数据在 `src/data/thorsby.lua`。
+- `game.storyAreaStates[area]` 是区域快照；`StoryAreas.attach` 安装 `_captureArea` / `_restoreAreaEntities`。快照保存地图、植被变体、已探索格、实体及 `fogViewRange`；回到区域时按 `state.fogViewRange` 恢复迷雾。Thorsby 进入时将视野设为地图尺寸、相机夹在 32×18 画面内；森林/教堂默认视野半径为 7 格（15×15）。
+- 森林 `V` 路牌用四方向步行距离选点，目标约离出生点 6 格，且离教堂入口至少 4 曼哈顿格；无合适点时会放宽距离窗口。Thorsby 地图 `E` 是出口。
+- Thorsby 有物件锚点层与地面层 (`Thorsby.rows` / `Thorsby.ground`)；改动时两层及 `objects[ch].solid` 脚印应相互一致。Wang 地面按每个角左上格取地形，泥地为 upper，角位 NW/NE/SW/SE 使用 1/2/4/8；物件按底部中心锚定，与人物按落脚纵坐标排序。
 - 故事模式下 Thorsby 内按 M 不打开故事地图（`openStoryMap` 直接返回 false，StoryView HUD 隐藏地图快捷键并显示「索尔比」标题）；`refreshStoryScene` 在 `thorsby` 时直接跳过，避免尝试把村庄当地图故事场景重建。
 - 篝火：`Thorsby.fires` 位置在 `MapRenderer:drawVillage` 地面层叠加 `fire_glow.png`（additive、闪烁），篝火物件用 `campfire_sheet.png` 9 帧 `villageFireQuads` 按 9fps 播放；`villageFireFrame` 在每帧 `drawVillage` 内更新。
 - 村民：`game:spawnVillageNpcs()` 按 `Thorsby.npcs` 生成 `Position + Solid + Renderable + Npc` 实体（**不是** `Actor`，不参与回合/AI/攻击/瞄准，`MovementSystem` 通过 Solid 阻挡）；`returnFromVillage` 离开前 despawn 村庄全部非玩家实体。`RenderSystem:getEntityPositions` 已纳入 `Npc`。
-- 强盗营地 (`bandit_camp`)：`story.phase == "camp"` 后出现在故事地图（索尔比 2 格 / 120 分钟往返，`Story:summary()` 仅给中性目标文案）；首次进入时 `Scenes.build` 随机生成阵容并存入 `storyAreaStates.bandit_camp`，往返沿用存活名单。地面用 Thorsby 16px Wang 瓦片烘焙 `camp_ground.png`，道具/旗帜/营火与 `map_bandit_camp.png` 在 `src/assets/story/`，绘制与 `bpot` 火光/烟在 `src/ui/story_art.lua`；营火/兵器架/赃物堆为 `inspect` 交互。
-- 强盗敌人：`src/data/prototypes/entities.lua` 的 `bandit_spear_a/b`、`bandit_blade_a/b`、`bandit_archer_a/b`、`bandit_barha`（40×40 大头目）、`bandit_babo`（32×32 兜帽双匕），贴图在 `src/assets/sprites/bandit_*.png`（PixelLab 生成筛选）。技能在 `src/core/bandit_abilities.lua` 注册（`bandit_strike` 1 格、`bandit_bow_shot` 2–5 格 + 视线 + 冷却 1），`main.lua` 初始化时随 `BanditAbilities.register(ruleEngine)` 写入。**Boss 不设 `isBoss`**，避免触发蓝狼胜利/绘制逻辑；专属技能、掉落与村长随机任务未接入。
+- 强盗营地插件在 `src/content/areas/bandit_camp/plugin.lua`，依赖 `bandits`，首访生成 3–4 名近战、1–2 名弓手及巴尔哈/巴伯之一；往返由区域快照保留。两名首领不设 `isBoss`，避免误触发狂怒蓝狼胜利/绘制专用逻辑。现有共用攻击是 `bandit_strike`；弓手另有 `bandit_bow_shot`（2–5 格、需视线、冷却 1）。巴尔哈的狠锤/强硕/节奏挥砍、巴伯的攻其不备/招架/灵敏等首领专属技能，以及首领掉落和村长随机任务尚未接入。
 
 ---
 
@@ -268,7 +281,7 @@ local function createWorld() return { nextEntityId = 1, entities = {}, component
 local World = {}; World.__index = World; function World:new() ... end
 ```
 
-### 系统：使用 `function SystemName:methodName(self, ...)` 语法
+### 系统：使用冒号方法语法（`self` 由 Lua 隐式传入）
 ```lua
 local MySystem = { priority = 1, name = "MySystem" }
 function MySystem:init(world) self.world = world end
@@ -288,6 +301,7 @@ local function tileToWorld(tx, ty) return (tx - 1) * TILE_SIZE, (ty - 1) * TILE_
 - `config.lua` 定义 `Config.TILE_SIZE = 16`，这是权威值
 - `coordinates.lua` 内部硬编码 `TILE_SIZE = 16`，两者需保持一致
 - 瓦片坐标是 1-based (与 Lua 表索引一致)
+- 源码与文本资源使用 UTF-8；保留中文内容，不要通过转码、BOM 或行尾批量改写制造无关差异。
 
 ### 回复风格
 回复用户时总是使用中文，禁止使用 mermaid。
@@ -305,7 +319,6 @@ local function tileToWorld(tx, ty) return (tx - 1) * TILE_SIZE, (ty - 1) * TILE_
 | `window.width` | 2560 | `src/conf.lua` | 唯一产品宽度 |
 | `window.height` | 1440 | `src/conf.lua` | 唯一产品高度 |
 | `window.fullscreen` | true | `src/conf.lua` | 原生 2K 全屏 |
-| `modules.audio` | false | `src/conf.lua` | 禁用音频 |
 
 ---
 
@@ -545,30 +558,18 @@ World 的 setComponent/addComponent/removeComponent 会自动同步 SpatialHash�
 | Priority | 系统 | 文件 | 职责 |
 |----------|------|------|------|
 | 0 | **TweenSystem** | `tween_system.lua` | 每帧更新 PositionTween，outQuad 缓动 |
-| 0 | **MapRenderer** | `map_renderer.lua` | 渲染地图 tile，isSolid() 查询 |
+| 0 | **MapRenderer** | `map_renderer.lua` | 渲染地图 tile，消费 Terrain 提供的活动地形 |
 | 0 | **TurnSystem** | `turn.lua` | 回合状态机 (inputAllowed + currentPhase) |
 | 0 | **InputSystem** | `input.lua` | 键盘/鼠标输入，A* 寻路，技能瞄准 |
+| 0 | **FogOfWar** | `fog_of_war.lua` | 探索记录与可见性 |
 | 1 | **MovementSystem** | `movement.lua` | 碰撞检测 + 位置更新 + tween 启动 |
-| 2 | **CombatSystem** | `combat.lua` | **空实现** (占位，业务逻辑在 RuleEngine) |
+| 2 | **CombatSystem** | `combat.lua` | 目前占位；能力效果由 RuleEngine 处理 |
 | 2 | **InventorySystem** | `inventory_system.lua` | 背包操作 (拾取/装备/使用/丢弃/掉落) |
-| 3 | **AISystem** | `ai.lua` | 敌方 AI (PlayerTurnEnd → 行动 → TurnEnd) |
+| 3 | **AISystem** | `ai.lua` | 敌方 AI；按当前行动/回合事件执行 |
 | 4 | **RenderSystem** | `render.lua` | 实体绘制 + 血条 + 瞄准预览 + 地面物品 |
 | 5 | **WeaponSystem** | `weapon_system.lua` | Weapon 组件查询 (getBaseDamage 等) |
 
-注册顺序 (main.lua): MapRenderer → TurnSystem → TweenSystem → InventorySystem → MovementSystem → CombatSystem → WeaponSystem → InputSystem → AISystem → RenderSystem
-
-### 系统间依赖注入
-
-系统通过 setter 方法建立依赖 (而非直接字段赋值)：
-```lua
-inputSystem:setTurnSystem(turnSystem)
-inputSystem:setRuleEngine(ruleEngine)
-aiSystem:setRuleEngine(ruleEngine)
-mapRenderer:setWorld(world)
-renderSystem:setInputSystem(inputSystem)
-renderSystem:setRuleEngine(ruleEngine)
-```
-InventoryUI 通过 main.lua 的 `love.update` 中 `love.keyboard.isDown` 轮询 Tab/I 键开关，`love.keypressed`/`love.mousepressed` 背包开启时转发给 InventoryUI。
+`main.lua` 调用 `RunSystems.installContent(ruleEngine, catalog)` 安装内容，再调用 `RunSystems.installSystems(world, ruleEngine, catalog, renderers, copyTable)`；后者按系统名返回实例表，每个 World 复制一份模板。它连接 InputSystem→TurnSystem/RuleEngine，以及 MovementSystem、InventorySystem、AISystem→RuleEngine。插件的 `systems` 模板也由此加入。
 
 ---
 

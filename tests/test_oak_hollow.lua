@@ -1,4 +1,4 @@
-local OakHollow = require("src.story.oak_hollow")
+local OakHollow = require("src.core.content").get().areas.oak_hollow
 local Prologue = require("src.story.prologue")
 local StoryAreas = require("src.core.story_areas")
 local Layout = require("src.ui.story_layout")
@@ -138,7 +138,7 @@ end
 
 return function(register)
     register("oak hollow scene is a reachable 40x24 floor with accessible woodcutter clues and souls", function()
-        local scene = OakHollow.build()
+        local scene = OakHollow.buildScene()
         assertEqual(#scene.mapData, 24, "oak hollow map height")
         for y, row in ipairs(scene.mapData) do
             assertEqual(#row, 40, "oak hollow row " .. y .. " width")

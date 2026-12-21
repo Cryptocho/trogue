@@ -4,6 +4,8 @@ local AIAbilities = require("src.core.ai_abilities")
 local ECS = require("src.core.ecs")
 local EventBus = require("src.core.events")
 local RuleEngine = require("src.core.rule_engine")
+local Terrain = require("src.core.terrain")
+local TurnSystem = require("src.systems.turn")
 local WolfAbilities = require("src.core.wolf_abilities")
 
 local function assertEqual(actual, expected, message)
@@ -67,21 +69,29 @@ local function abilityComponent(abilities)
     return component
 end
 
+local function testTerrain(world, width, height)
+    local rows = {}
+    for y = 1, height do rows[y] = string.rep(".", width) end
+    local terrain = Terrain.create(rows, "forest")
+    Terrain.set(world, terrain)
+    return terrain
+end
+
+local function setSolid(terrain, x, y, solid)
+    local row = terrain.mapData[y]
+    local char = solid and "#" or "."
+    terrain.mapData[y] = row:sub(1, x - 1) .. char .. row:sub(x + 1)
+end
+
 local function makeFixture(options)
     options = options or {}
     local world = ECS.createWorld()
     local events = EventBus.createEventBus()
     world.eventBus = events
-    local renderer = {
-        name = "MapRenderer",
-        width = options.width or 12,
-        height = options.height or 10,
-        solid = {},
-    }
-    function renderer:isSolid(x, y)
-        return self.solid[x .. "," .. y] == true
-    end
-    world:addSystem(renderer)
+    local terrain = testTerrain(world, options.width or 12, options.height or 10)
+    local turn = {}
+    for key, value in pairs(TurnSystem) do turn[key] = value end
+    world:addSystem(turn)
 
     local abilityIds = options.abilityIds or {
         wolf_claw = true,
@@ -109,7 +119,8 @@ local function makeFixture(options)
     return {
         world = world,
         events = events,
-        renderer = renderer,
+        turn = turn,
+        terrain = terrain,
         engine = engine,
         wolf = wolf,
         player = player,
@@ -122,6 +133,12 @@ local function cloneAISystem(world, engine)
     instance:init(world)
     instance:setRuleEngine(engine)
     return instance
+end
+
+local function startEnemyPhase(fixture)
+    assertTrue(fixture.turn:consumePlayerAction({
+        entity = fixture.player, action = "test",
+    }))
 end
 
 local function listen(events, eventName)
@@ -160,12 +177,11 @@ return function(register)
     end)
 
     register("AI vision uses per-entity field of view and falls back to five", function()
-        local renderer = {isSolid = function() return false end}
         local statsComponent
         local world = {
             getComponent = function() return statsComponent end,
-            getSystem = function() return renderer end,
         }
+        testTerrain(world, 12, 10)
         local ai = {world = world}
         assertTrue(AISystem._canSeePlayer(ai, 1, 1, 6, 1, 10),
             "missing entity vision must use the five-tile default")
@@ -175,6 +191,15 @@ return function(register)
         assertTrue(AISystem._canSeePlayer(ai, 1, 1, 8, 1, 10),
             "a boss-specific seven-tile vision must be honored")
         assertFalse(AISystem._canSeePlayer(ai, 1, 1, 9, 1, 10))
+
+        local replacement = Terrain.create({
+            "...#........", "............", "............", "............",
+            "............", "............", "............", "............",
+            "............", "............",
+        }, "forest")
+        Terrain.set(world, replacement)
+        assertFalse(AISystem._canSeePlayer(ai, 1, 1, 6, 1, 10),
+            "AI line of sight must read replacement terrain instead of caching the old map")
     end)
 
     register("Howl works at range five and applies its 70 percent confusion and already-confused stun rolls", function()
@@ -318,12 +343,12 @@ return function(register)
         local failed = listen(f.events, "AbilityUseFailed")
         local relocations = listen(f.events, "EntityRelocated")
 
-        f.renderer.solid["4,3"] = true
+        setSolid(f.terrain, 4, 3, true)
         local howlUsed = f.engine:tryUseAbility(f.wolf, "wolf_howl", 7, 3)
         assertFalse(howlUsed, "solid terrain between wolf and player must block howl LOS")
         assertEqual(f.world:getComponent(f.player, "Buffs").activeBuffs.confused, nil)
 
-        f.renderer.solid["4,3"] = nil
+        setSolid(f.terrain, 4, 3, false)
         f.world:setComponent(f.player, "Position", {x = 5, y = 3})
         -- The direct approach is clear, but every open landing tile that advances
         -- toward the player is occupied. Validation must reject before prepare.
@@ -351,6 +376,7 @@ return function(register)
         local turnEnds = listen(f.events, "TurnEnd")
         local moveAttempts = listen(f.events, "MoveAttempt")
 
+        startEnemyPhase(f)
         withRandom({0}, function()
             ai:update(f.world, 0)
         end)
@@ -363,7 +389,7 @@ return function(register)
         cooldowns.wolf_howl = 2
         cooldowns.wolf_pounce = 0
         cooldowns.wolf_claw = 0
-        ai.waitingForPlayerTurn = true
+        startEnemyPhase(f)
         withRandom({0}, function()
             ai:update(f.world, 0)
         end)
@@ -375,7 +401,7 @@ return function(register)
         cooldowns.wolf_howl = 2
         cooldowns.wolf_pounce = 2
         cooldowns.wolf_claw = 0
-        ai.waitingForPlayerTurn = true
+        startEnemyPhase(f)
         withRandom({0}, function()
             ai:update(f.world, 0)
         end)
@@ -394,7 +420,7 @@ return function(register)
         for _, pos in ipairs({{4, 2}, {4, 3}, {4, 4}}) do
             f.world:spawn({Actor = {}, Position = {x = pos[1], y = pos[2]}})
         end
-        ai.waitingForPlayerTurn = true
+        startEnemyPhase(f)
         withRandom({0}, function()
             ai:update(f.world, 0)
         end)
@@ -415,6 +441,7 @@ return function(register)
         local moveAttempts = listen(f.events, "MoveAttempt")
         local turnEnds = listen(f.events, "TurnEnd")
 
+        startEnemyPhase(f)
         ai:update(f.world, 0)
         assertEqual(#abilityUses, 0)
         assertEqual(#moveAttempts, 1, "non-adjacent default actor must continue its path chase")
@@ -422,7 +449,7 @@ return function(register)
 
         f.world:setComponent(f.wolf, "Position", {x = 6, y = 3})
         f.world:setComponent(f.player, "Position", {x = 7, y = 3})
-        ai.waitingForPlayerTurn = true
+        startEnemyPhase(f)
         withRandom({0}, function()
             ai:update(f.world, 0)
         end)

@@ -3,8 +3,10 @@ local EffectDef = require("src.data.definitions.effect")
 local AbilityComponent = require("src.components.ability")
 local Greatsword = require("src.core.greatsword")
 local ECS = require("src.core.ecs")
+local Terrain = require("src.core.terrain")
 local EventBus = require("src.core.events")
 local RuleEngineModule = require("src.core.rule_engine")
+local TurnSystem = require("src.systems.turn")
 
 local function assertEqual(actual, expected, message)
     if actual ~= expected then
@@ -27,19 +29,23 @@ local function containsTile(tiles, x, y)
     return false
 end
 
+local function testTerrain(world, width, height)
+    local rows = {}
+    for y = 1, height do rows[y] = string.rep(".", width) end
+    local terrain = Terrain.create(rows, "forest")
+    Terrain.set(world, terrain)
+    return terrain
+end
+
+local function setSolid(terrain, x, y, solid)
+    local row = terrain.mapData[y]
+    local char = solid and "#" or "."
+    terrain.mapData[y] = row:sub(1, x - 1) .. char .. row:sub(x + 1)
+end
 
 local function makeEngine(width, height)
     local world = ECS.createWorld()
-    local renderer = {
-        name = "MapRenderer",
-        width = width or 10,
-        height = height or 10,
-        solid = {},
-    }
-    function renderer:isSolid(x, y)
-        return self.solid[x .. "," .. y] == true
-    end
-    world:addSystem(renderer)
+    local terrain = testTerrain(world, width or 10, height or 10)
 
     local events = EventBus.createEventBus()
     local engine = {
@@ -55,7 +61,7 @@ local function makeEngine(width, height)
     end
     function engine:relocateEntity(entityId, x, y, options)
         local targetPos = self.world:getComponent(entityId, "Position")
-        if not targetPos or renderer:isSolid(x, y) then return false, "blocked" end
+        if not targetPos or terrain:isSolid(x, y) then return false, "blocked" end
         for _, otherId in ipairs(self.world:getSpatialHash():getAt(x, y) or {}) do
             if otherId ~= entityId and (
                 self.world:getComponent(otherId, "Actor")
@@ -85,7 +91,7 @@ local function makeEngine(width, height)
     end
 
     Greatsword.register(engine)
-    return engine, renderer, events
+    return engine, terrain, events
 end
 
 local function spawnPlayer(engine, x, y, options)
@@ -461,7 +467,7 @@ return function(register)
     end)
 
     register("Wolf Leap enforces range, passability, occupancy, line of sight, and skips opportunity attacks", function()
-        local engine, renderer = makeEngine(10, 10)
+        local engine, terrain = makeEngine(10, 10)
         local player = spawnPlayer(engine, 2, 2, {agility = 5})
         local leap = engine.hooks.gs_wolf_leap
         local withinTwo = {source = player, targetX = 4, targetY = 4}
@@ -475,9 +481,9 @@ return function(register)
         })
         assertTrue(leap.validate(engine, {source = player, targetX = 5, targetY = 2}), "Agility 20 unlocks range three")
 
-        renderer.solid["3,2"] = true
+        setSolid(terrain, 3, 2, true)
         assertFalse(leap.validate(engine, {source = player, targetX = 4, targetY = 2}), "solid terrain blocks landing and line of sight")
-        renderer.solid["3,2"] = nil
+        setSolid(terrain, 3, 2, false)
         local blocker = spawnEnemy(engine, 4, 3)
         assertFalse(leap.validate(engine, {source = player, targetX = 4, targetY = 3}), "occupied landing is invalid")
 
@@ -497,12 +503,7 @@ return function(register)
     register("Wolf Leap rejects occupied tiles before control and commits onto loose loot", function()
         local world = ECS.createWorld()
         local events = EventBus.createEventBus()
-        world:addSystem({
-            name = "MapRenderer",
-            width = 10,
-            height = 10,
-            isSolid = function() return false end,
-        })
+        testTerrain(world, 10, 10)
         local player = world:spawn({
             Player = {},
             Position = {x = 2, y = 2},
@@ -548,12 +549,7 @@ return function(register)
     register("Legacy rat punch uses the generic fangs bleed proc exactly once on a hit", function()
         local world = ECS.createWorld()
         local events = EventBus.createEventBus()
-        world:addSystem({
-            name = "MapRenderer",
-            width = 10,
-            height = 10,
-            isSolid = function() return false end,
-        })
+        testTerrain(world, 10, 10)
 
         local function stats(hp)
             return {
@@ -601,5 +597,58 @@ return function(register)
         assertEqual(#procs, 1, "the generic weapon-proc hook must roll/apply bleed once")
         assertEqual(procs[1].weaponId, "fangs")
         assertEqual(procs[1].proc, "bleed")
+    end)
+
+    register("Greatsword edge granted after TurnEnd buff processing starts ticking immediately", function()
+        local world = ECS.createWorld()
+        local events = EventBus.createEventBus()
+        world.eventBus = events
+        local turn = {}
+        for key, value in pairs(TurnSystem) do turn[key] = value end
+        world:addSystem(turn)
+
+        local player = world:spawn({
+            Player = {},
+            Stats = {
+                base = {strength = 10, agility = 5, sensing = 5, spirit = 5, magic = 5, tenacity = 0},
+                current = {hp = 100, energy = 50},
+                max = {hp = 100, energy = 50},
+                computed = {},
+                modifiers = {},
+            },
+            Buffs = {activeBuffs = {}},
+        })
+        RuleEngineModule.createRuleEngine(world, events)
+
+        local lateGrant = true
+        events:on("TurnEnd", function()
+            if not lateGrant then return end
+            lateGrant = false
+            events:emit("BuffApplyRequest", {
+                source = player, target = player, buffId = "gs_edge_buff", duration = 6,
+            })
+        end, 200)
+
+        assertTrue(turn:endPlayerTurn())
+        assertTrue(turn:endEnemyTurn())
+        local edge = world:getComponent(player, "Buffs").activeBuffs.gs_edge_buff
+        assertEqual(edge.duration, 6)
+        assertFalse(edge.freshTick, "a grant after the tick must not skip the next tick")
+
+        assertTrue(turn:endPlayerTurn())
+        events:emit("BuffApplyRequest", {
+            source = player, target = player, buffId = "gs_edge_buff", duration = 6,
+        })
+        assertTrue(world:getComponent(player, "Buffs").activeBuffs.gs_edge_buff.freshTick,
+            "an enemy-phase grant must defer the current tick")
+        assertTrue(turn:endEnemyTurn())
+        edge = world:getComponent(player, "Buffs").activeBuffs.gs_edge_buff
+        assertEqual(edge.duration, 6)
+        assertFalse(edge.freshTick)
+
+        assertTrue(turn:endPlayerTurn())
+        assertTrue(turn:endEnemyTurn())
+        assertEqual(world:getComponent(player, "Buffs").activeBuffs.gs_edge_buff.duration, 5,
+            "the next tick decrements a post-tick grant normally")
     end)
 end

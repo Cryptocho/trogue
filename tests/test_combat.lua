@@ -2,6 +2,8 @@ local ECS = require("src.core.ecs")
 local Events = require("src.core.events")
 local RuleEngine = require("src.core.rule_engine")
 local WeaponSystem = require("src.systems.weapon_system")
+local TurnSystem = require("src.systems.turn")
+local Terrain = require("src.core.terrain")
 local AbilityDef = require("src.data.definitions.ability")
 local EffectDef = require("src.data.definitions.effect")
 
@@ -18,6 +20,14 @@ end
 local function assertFalse(value, message)
     if value then error(message or "expected false", 2) end
 end
+
+local function addTurnSystem(world)
+    local system = {}
+    for key, value in pairs(TurnSystem) do system[key] = value end
+    world:addSystem(system)
+    return system
+end
+
 local function assertNear(actual, expected, message)
     if math.abs(actual - expected) > 0.000001 then
         error((message or "values differ") .. ": expected approximately "
@@ -44,21 +54,20 @@ local function withRandom(values, run)
     return index, result
 end
 
+local function setSolid(terrain, x, y, solid)
+    local row = terrain.mapData[y]
+    local char = solid and "#" or "."
+    terrain.mapData[y] = row:sub(1, x - 1) .. char .. row:sub(x + 1)
+end
+
 local function makeFixture()
     local world = ECS.createWorld()
     local events = Events.createEventBus()
     world.eventBus = events
-    local map = {
-        name = "MapRenderer",
-        priority = 1,
-        width = 10,
-        height = 10,
-        solids = {},
-        isSolid = function(self, x, y)
-            return self.solids[x .. "," .. y] == true
-        end,
-    }
-    world:addSystem(map)
+    local rows = {}
+    for y = 1, 10 do rows[y] = string.rep(".", 10) end
+    local map = Terrain.create(rows, "forest")
+    Terrain.set(world, map)
     local weaponSystem = {}
     for key, value in pairs(WeaponSystem) do weaponSystem[key] = value end
     world:addSystem(weaponSystem)
@@ -287,17 +296,18 @@ return function(register)
 
     register("Player stun applied during enemy phase survives through the next action", function()
         local world, events, _, addActor, installEngine = makeFixture()
-        world:addSystem({name = "TurnSystem", priority = 0, currentPhase = "enemy"})
+        local turnSystem = addTurnSystem(world)
         local ability = {abilities = {test_attack = true}, cooldowns = {}}
         local player = addActor({x = 2, y = 2, player = true, ability = ability})
         local enemy = addActor({x = 3, y = 2, strength = 0})
+        turnSystem:consumePlayerAction({entity = player, action = "test"})
         local engine = installEngine()
         addTestAttack(engine)
         local failures = track(events, "AbilityUseFailed")
         withRandom({0.5}, function()
             events:emit("BuffApplyRequest", {source = enemy, target = player, buffId = "stunned", duration = 1})
         end)
-        engine:onTurnEnd()
+        assertTrue(turnSystem:endEnemyTurn())
         assertTrue(world:getComponent(player, "Buffs").activeBuffs.stunned ~= nil)
         local allowed, reason, result = engine:checkActionControl(player, "wait", {isPlayerTurn = true})
         assertFalse(allowed)
@@ -309,7 +319,7 @@ return function(register)
         end)
         assertFalse(used)
         assertTrue(failures[#failures].consumesTurn)
-        engine:onTurnEnd()
+        assertTrue(turnSystem:endEnemyTurn())
         assertEqual(world:getComponent(player, "Buffs").activeBuffs.stunned, nil)
     end)
 
@@ -401,7 +411,10 @@ return function(register)
             addActor({x = 3, y = 2})
             local landing = world:spawn({Position = {x = 1, y = 1}, InventoryItem = {itemId = "bandage"}})
             world:spawn({Position = {x = 1, y = 2}, InventoryItem = {}, Solid = blocked and {} or nil})
-            for _, key in ipairs({"2,1", "3,1", "1,3", "2,3", "3,3"}) do map.solids[key] = true end
+            for _, key in ipairs({"2,1", "3,1", "1,3", "2,3", "3,3"}) do
+                local x, y = key:match("^(%d+),(%d+)$")
+                setSolid(map, tonumber(x), tonumber(y), true)
+            end
             local engine = installEngine()
             addTestAttack(engine)
             world:getComponent(actor, "Buffs").activeBuffs.confused = {duration = 3}
@@ -476,7 +489,7 @@ return function(register)
 
     register("Wall knockback collision deals seven damage and can stun", function()
         local world, events, map, addActor, installEngine = makeFixture()
-        map.solids["4,2"] = true
+        setSolid(map, 4, 2, true)
         local source = addActor({x = 2, y = 2, strength = 10, agility = 10})
         local target = addActor({x = 3, y = 2, strength = 0})
         local engine = installEngine()

@@ -54,11 +54,18 @@ local function createFixture()
     local events = EventBus.createEventBus()
     local world = ECS.createWorld()
     world.eventBus = events
+    local turnSystem = copyMethods(require("src.systems.turn"))
+    world:addSystem(turnSystem)
     local ruleEngine = RuleEngineModule.createRuleEngine(world, events)
     local inventorySystem = copyMethods(InventorySystem)
     inventorySystem:init(world)
     inventorySystem:setRuleEngine(ruleEngine)
     return world, events, ruleEngine, inventorySystem
+end
+
+local function endEnemyTurn(world)
+    local turnSystem = world:getSystem("TurnSystem")
+    assert(turnSystem and turnSystem:endEnemyTurn(), "an enemy phase should be active")
 end
 
 local function spawnPlayer(world, components)
@@ -354,7 +361,7 @@ return function(register)
         assertEqual(inv.slots[1][1], key)
         assertEqual(inv.items[key], item)
 
-        events:emit("TurnEnd", {})
+        endEnemyTurn(world)
         assertEqual(world:getComponent(id, "Buffs").activeBuffs.stunned, nil)
         events:emit("InventoryUseItem", request)
         assertEqual(#controls, 2)
@@ -398,7 +405,7 @@ return function(register)
         assertEqual(turns, 1)
         assertEqual(inv.slots[1][3], bandage)
         assert(buffs.bleeding, "a blocked bandage must not remove bleeding")
-        events:emit("TurnEnd", {})
+        endEnemyTurn(world)
         events:emit("InventoryUseItem", {entity = id, itemKey = bandage})
         assertEqual(checks, 2)
         assertEqual(turns, 2)
@@ -411,14 +418,18 @@ return function(register)
         local playerId = spawnPlayer(world, {
             Stats = createStats(50, 10),
             Buffs = {
-                activeBuffs = {bleeding = {remainingTurns = 3}},
+                activeBuffs = {bleeding = {duration = 3, remainingTurns = 3}},
             },
         })
         local inv = world:getComponent(playerId, "Inventory")
         local stats = world:getComponent(playerId, "Stats")
         local buffs = world:getComponent(playerId, "Buffs")
-        local turns = 0
+        local starts, turns = 0, 0
+        events:on("PlayerTurnStart", function() starts = starts + 1 end)
         events:on("PlayerTurnEnd", function() turns = turns + 1 end)
+        events:on("ConsumableEffectRequest", function()
+            assertEqual(starts, turns + 1, "item action starts before its effect resolves")
+        end)
 
         local potion = addItem(inventorySystem, inv, "consumable_health_potion", 1, 1)
         local energyPotion = addItem(inventorySystem, inv, "consumable_energy_potion", 1, 2)
@@ -429,11 +440,13 @@ return function(register)
         assertEqual(inv.items[potion], nil)
         assertEqual(turns, 1)
 
+        endEnemyTurn(world)
         events:emit("InventoryUseItem", {entity = playerId, itemKey = energyPotion})
         assertEqual(stats.current.energy, 35, "energy potion restores 25 Energy")
         assertEqual(inv.items[energyPotion], nil)
         assertEqual(turns, 2)
 
+        endEnemyTurn(world)
         events:emit("InventoryUseItem", {entity = playerId, itemKey = bandage})
         assertEqual(stats.current.hp, 95, "bandage restores 10 HP")
         assertEqual(buffs.activeBuffs.bleeding, nil, "bandage cures bleeding")

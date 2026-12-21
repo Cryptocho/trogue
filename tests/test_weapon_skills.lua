@@ -3,6 +3,7 @@ local Events = require("src.core.events")
 local RuleEngine = require("src.core.rule_engine")
 local WeaponSystem = require("src.systems.weapon_system")
 local MovementSystem = require("src.systems.movement")
+local Terrain = require("src.core.terrain")
 local Greatsword = require("src.core.greatsword")
 local Dagger = require("src.core.dagger")
 local TurnSystem = require("src.systems.turn")
@@ -27,14 +28,17 @@ local function addSystem(world, definition)
     return system
 end
 
+local function setTestTerrain(world, width, height)
+    local rows = {}
+    for y = 1, height do rows[y] = string.rep(".", width) end
+    Terrain.set(world, Terrain.create(rows, "forest"))
+end
+
 local function fixture()
     local world = ECS.createWorld()
     local events = Events.createEventBus()
     world.eventBus = events
-    world:addSystem({
-        name = "MapRenderer", width = 12, height = 12,
-        isSolid = function() return false end,
-    })
+    setTestTerrain(world, 12, 12)
     local weaponSystem = {}
     for key, value in pairs(WeaponSystem) do weaponSystem[key] = value end
     world:addSystem(weaponSystem)

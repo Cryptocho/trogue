@@ -5,6 +5,7 @@ local AbilityDef = require("src.data.definitions.ability")
 local ItemDef = require("src.data.definitions.item")
 local WeaponDef = require("src.data.definitions.weapon")
 local Coordinates = require("src.core.coordinates")
+local Terrain = require("src.core.terrain")
 local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
 
 local Greatsword = {}
@@ -23,29 +24,28 @@ local function sourceId(ctx)
     return ctx.source or ctx.sourceId or ctx.entity
 end
 
-local function mapRenderer(world)
-    if world and world.getSystem then return world:getSystem("MapRenderer") end
-    return world and world.systems and world.systems.MapRenderer or nil
+local function terrainFor(world, context)
+    return context and context.terrain or Terrain.get(world)
 end
 
-local function mapSize(renderer)
-    return renderer and renderer.width or 0, renderer and renderer.height or 0
+local function mapSize(terrain)
+    return terrain and terrain.width or 0, terrain and terrain.height or 0
 end
 
-local function inBounds(renderer, x, y)
-    local width, height = mapSize(renderer)
+local function inBounds(terrain, x, y)
+    local width, height = mapSize(terrain)
     return type(x) == "number" and type(y) == "number"
         and x % 1 == 0 and y % 1 == 0
         and x >= 1 and x <= width and y >= 1 and y <= height
 end
 
-local function isSolid(renderer, x, y)
-    return renderer ~= nil and renderer.isSolid ~= nil and renderer:isSolid(x, y) or false
+local function isSolid(terrain, x, y)
+    return terrain ~= nil and terrain.isSolid ~= nil and terrain:isSolid(x, y) or false
 end
 
-local function lineOfSight(renderer, x1, y1, x2, y2)
+local function lineOfSight(terrain, x1, y1, x2, y2)
     return Coordinates.hasLineOfSight(x1, y1, x2, y2, function(x, y)
-        return isSolid(renderer, x, y)
+        return isSolid(terrain, x, y)
     end)
 end
 
@@ -89,8 +89,8 @@ local function hostileTargetsAt(world, source, x, y)
     return sortEntityIds(targets)
 end
 
-local function tileIsOpen(world, renderer, source, x, y)
-    return inBounds(renderer, x, y) and not isSolid(renderer, x, y)
+local function tileIsOpen(world, terrain, source, x, y)
+    return inBounds(terrain, x, y) and not isSolid(terrain, x, y)
         and not tileHasBlocker(world, source, x, y)
 end
 
@@ -104,22 +104,22 @@ local function directionFrom(x1, y1, x2, y2)
     return dx, dy
 end
 
-local function frontArc(centerX, centerY, dx, dy, renderer)
+local function frontArc(centerX, centerY, dx, dy, terrain)
     local flankX, flankY = -dy, dx
     local tiles = {}
     for _, offset in ipairs({-1, 0, 1}) do
         local x = centerX + flankX * offset
         local y = centerY + flankY * offset
-        if inBounds(renderer, x, y) then
+        if inBounds(terrain, x, y) then
             tiles[#tiles + 1] = {x = x, y = y}
         end
     end
     return tiles
 end
 
-local function hasHostileInTiles(world, renderer, source, fromX, fromY, tiles)
+local function hasHostileInTiles(world, terrain, source, fromX, fromY, tiles)
     for _, tile in ipairs(tiles) do
-        if lineOfSight(renderer, fromX, fromY, tile.x, tile.y)
+        if lineOfSight(terrain, fromX, fromY, tile.x, tile.y)
             and #hostileTargetsAt(world, source, tile.x, tile.y) > 0 then
             return true
         end
@@ -144,14 +144,14 @@ local function validateBasicAttack(engine, ctx)
     local source = sourceId(ctx)
     local srcPos = position(world, source)
     local tx, ty = targetCoordinates(ctx, srcPos)
-    local renderer = mapRenderer(world)
-    if not srcPos or not inBounds(renderer, tx, ty) then
+    local terrain = terrainFor(world, ctx)
+    if not srcPos or not inBounds(terrain, tx, ty) then
         return false, "Target is outside the map"
     end
     if chebyshevDistance(srcPos.x, srcPos.y, tx, ty) ~= 1 then
         return false, "Target must be adjacent"
     end
-    if isSolid(renderer, tx, ty) then return false, "Target is blocked" end
+    if isSolid(terrain, tx, ty) then return false, "Target is blocked" end
     if #hostileTargetsAt(world, source, tx, ty) == 0 then
         return false, "No hostile target there"
     end
@@ -173,14 +173,14 @@ local function validateStepSlash(engine, ctx)
     local source = sourceId(ctx)
     local srcPos = position(world, source)
     local tx, ty = targetCoordinates(ctx, srcPos)
-    local renderer = mapRenderer(world)
-    if not srcPos or not inBounds(renderer, tx, ty) then
+    local terrain = terrainFor(world, ctx)
+    if not srcPos or not inBounds(terrain, tx, ty) then
         return false, "Target is outside the map"
     end
     if chebyshevDistance(srcPos.x, srcPos.y, tx, ty) ~= 1 then
         return false, "Target tile must be adjacent"
     end
-    if isSolid(renderer, tx, ty) then return false, "Target tile is blocked" end
+    if isSolid(terrain, tx, ty) then return false, "Target tile is blocked" end
 
     local hostiles = hostileTargetsAt(world, source, tx, ty)
     if #hostiles > 0 then return true end
@@ -191,8 +191,8 @@ local function validateStepSlash(engine, ctx)
     local dx, dy = directionFrom(srcPos.x, srcPos.y, tx, ty)
     local newSourceX, newSourceY = tx, ty
     local strikeCenterX, strikeCenterY = newSourceX + dx, newSourceY + dy
-    local tiles = frontArc(strikeCenterX, strikeCenterY, dx, dy, renderer)
-    if not hasHostileInTiles(world, renderer, source, newSourceX, newSourceY, tiles) then
+    local tiles = frontArc(strikeCenterX, strikeCenterY, dx, dy, terrain)
+    if not hasHostileInTiles(world, terrain, source, newSourceX, newSourceY, tiles) then
         return false, "No hostile target in the slash arc"
     end
     return true
@@ -210,8 +210,8 @@ local function validateWolfLeap(engine, ctx)
     local source = sourceId(ctx)
     local srcPos = position(world, source)
     local tx, ty = targetCoordinates(ctx, srcPos)
-    local renderer = mapRenderer(world)
-    if not srcPos or not inBounds(renderer, tx, ty) then
+    local terrain = terrainFor(world, ctx)
+    if not srcPos or not inBounds(terrain, tx, ty) then
         return false, "Landing tile is outside the map"
     end
     local distance = chebyshevDistance(srcPos.x, srcPos.y, tx, ty)
@@ -219,10 +219,10 @@ local function validateWolfLeap(engine, ctx)
     if distance < 1 or distance > maxRange then
         return false, "Landing tile is out of range"
     end
-    if not tileIsOpen(world, renderer, source, tx, ty) then
+    if not tileIsOpen(world, terrain, source, tx, ty) then
         return false, "Landing tile is blocked"
     end
-    if not lineOfSight(renderer, srcPos.x, srcPos.y, tx, ty) then
+    if not lineOfSight(terrain, srcPos.x, srcPos.y, tx, ty) then
         return false, "Landing tile is not in line of sight"
     end
     return true
@@ -241,8 +241,8 @@ local function prepareStepSlash(engine, ctx)
     local source = sourceId(ctx)
     local srcPos = position(world, source)
     local tx, ty = targetCoordinates(ctx, srcPos)
-    local renderer = mapRenderer(world)
-    if not srcPos or not inBounds(renderer, tx, ty)
+    local terrain = terrainFor(world, ctx)
+    if not srcPos or not inBounds(terrain, tx, ty)
         or chebyshevDistance(srcPos.x, srcPos.y, tx, ty) ~= 1 then
         return false, "Step tile is no longer valid"
     end
@@ -251,12 +251,12 @@ local function prepareStepSlash(engine, ctx)
         return true
     end
 
-    if not tileIsOpen(world, renderer, source, tx, ty) then
+    if not tileIsOpen(world, terrain, source, tx, ty) then
         return false, "Step tile is no longer open"
     end
     local dx, dy = directionFrom(srcPos.x, srcPos.y, tx, ty)
-    local strikeTiles = frontArc(tx + dx, ty + dy, dx, dy, renderer)
-    if not hasHostileInTiles(world, renderer, source, tx, ty, strikeTiles) then
+    local strikeTiles = frontArc(tx + dx, ty + dy, dx, dy, terrain)
+    if not hasHostileInTiles(world, terrain, source, tx, ty, strikeTiles) then
         return false, "No hostile target remains in the slash arc"
     end
     if not engine.relocateEntity then return false, "RuleEngine relocation is unavailable" end
@@ -271,13 +271,13 @@ local function prepareWolfLeap(engine, ctx)
     local source = sourceId(ctx)
     local srcPos = position(world, source)
     local tx, ty = targetCoordinates(ctx, srcPos)
-    local renderer = mapRenderer(world)
+    local terrain = terrainFor(world, ctx)
     local maxRange = agility(engine, source) >= 20 and 3 or 2
-    if not srcPos or not inBounds(renderer, tx, ty)
+    if not srcPos or not inBounds(terrain, tx, ty)
         or chebyshevDistance(srcPos.x, srcPos.y, tx, ty) < 1
         or chebyshevDistance(srcPos.x, srcPos.y, tx, ty) > maxRange
-        or not tileIsOpen(world, renderer, source, tx, ty)
-        or not lineOfSight(renderer, srcPos.x, srcPos.y, tx, ty) then
+        or not tileIsOpen(world, terrain, source, tx, ty)
+        or not lineOfSight(terrain, srcPos.x, srcPos.y, tx, ty) then
         return false, "Landing tile is no longer valid"
     end
     if not engine.relocateEntity then return false, "RuleEngine relocation is unavailable" end
@@ -303,14 +303,14 @@ local function resolveAreaTargets(engine, ctx, abilityId)
         areaOriginX, areaOriginY = tx, ty
         tx, ty = tx + dx, ty + dy
     end
-    local renderer = mapRenderer(world)
-    local width, height = mapSize(renderer)
+    local terrain = terrainFor(world, ctx)
+    local width, height = mapSize(terrain)
     local tiles = ability.effectAreaFunc(areaOriginX, areaOriginY, tx, ty, width, height)
     local targetIds = {}
     local seen = {}
 
     for _, tile in ipairs(tiles) do
-        if lineOfSight(renderer, areaOriginX, areaOriginY, tile.x, tile.y) then
+        if lineOfSight(terrain, areaOriginX, areaOriginY, tile.x, tile.y) then
             local ids = hostileTargetsAt(world, source, tile.x, tile.y)
             for _, entityId in ipairs(ids) do
                 if not seen[entityId] then
@@ -430,7 +430,7 @@ local function resolveCleaveTargets(engine, ctx, outcomes)
         facingX, facingY = directionFrom(srcPos.x, srcPos.y, tx, ty)
     end
 
-    local renderer = mapRenderer(world)
+    local terrain = terrainFor(world, ctx)
     local candidates = {}
     local seen = {}
     local tiles = {}
@@ -446,8 +446,8 @@ local function resolveCleaveTargets(engine, ctx, outcomes)
         end
     end
     for _, tile in ipairs(tiles) do
-        if inBounds(renderer, tile.x, tile.y)
-            and lineOfSight(renderer, srcPos.x, srcPos.y, tile.x, tile.y) then
+        if inBounds(terrain, tile.x, tile.y)
+            and lineOfSight(terrain, srcPos.x, srcPos.y, tile.x, tile.y) then
             for _, entityId in ipairs(hostileTargetsAt(world, source, tile.x, tile.y)) do
                 if not excluded[entityId] and not seen[entityId] then
                     seen[entityId] = true
@@ -545,10 +545,25 @@ local function applyEdgeStack(engine, source)
     })
 end
 
-local function canAdvance(world, renderer, source, x, y, dx, dy)
-    return tileIsOpen(world, renderer, source, x + dx, y + dy)
+local function getGreatswordEnergyCost(engine, entityId, abilityId, baseCost)
+    local ability = engine.abilities[abilityId]
+    if not ability or not ability.greatswordAttack
+        or not learned(engine.world, entityId, "gs_edge")
+        or not currentWeaponHasTags(engine.world, entityId, {"two-handed", "sword"}) then
+        return baseCost
+    end
+
+    local buffs = component(engine.world, entityId, "Buffs")
+    local edge = buffs and buffs.activeBuffs and buffs.activeBuffs.gs_edge_buff
+    if not edge then return baseCost end
+    local reduction = math.min(0.15, (edge.stacks or 1) * 0.05)
+    return math.max(1, math.floor(baseCost * (1 - reduction)))
+end
+
+local function canAdvance(world, terrain, source, x, y, dx, dy)
+    return tileIsOpen(world, terrain, source, x + dx, y + dy)
         and Coordinates.canDiagonalMove(x, y, dx, dy, function(px, py)
-            return not tileIsOpen(world, renderer, source, px, py)
+            return not tileIsOpen(world, terrain, source, px, py)
         end)
 end
 
@@ -557,19 +572,19 @@ local function validateAdvance(engine, ctx)
     local source = sourceId(ctx)
     local srcPos = position(world, source)
     local tx, ty = targetCoordinates(ctx, srcPos)
-    local renderer = mapRenderer(world)
+    local terrain = terrainFor(world, ctx)
     local steps = ctx.ability.attackMetadata.advanceTiles
-    if not srcPos or not inBounds(renderer, tx, ty) then return false, "目标位置无效" end
+    if not srcPos or not inBounds(terrain, tx, ty) then return false, "目标位置无效" end
     local offsetX, offsetY = tx - srcPos.x, ty - srcPos.y
     local dx, dy = directionFrom(srcPos.x, srcPos.y, tx, ty)
     if offsetX ~= dx * (steps + 1) or offsetY ~= dy * (steps + 1) or (dx == 0 and dy == 0) then
         return false, "需沿直线留出足够的冲锋距离"
     end
-    if isSolid(renderer, tx, ty) or #hostileTargetsAt(world, source, tx, ty) == 0 then
+    if isSolid(terrain, tx, ty) or #hostileTargetsAt(world, source, tx, ty) == 0 then
         return false, "请选择冲锋方向上的敌人"
     end
     for step = 0, steps - 1 do
-        if not canAdvance(world, renderer, source, srcPos.x + step * dx, srcPos.y + step * dy, dx, dy) then
+        if not canAdvance(world, terrain, source, srcPos.x + step * dx, srcPos.y + step * dy, dx, dy) then
             return false, "冲锋路径被阻挡"
         end
     end
@@ -627,13 +642,13 @@ local function retreatAfterWolfSlash(engine, ctx)
     local pos = position(engine.world, source)
     if not pos then return end
     local dx, dy = -ctx.wolfSlashDirection.x, -ctx.wolfSlashDirection.y
-    local renderer = mapRenderer(engine.world)
+    local terrain = terrainFor(engine.world, ctx)
     local twoX, twoY = pos.x + dx * 2, pos.y + dy * 2
     local oneX, oneY = pos.x + dx, pos.y + dy
-    if tileIsOpen(engine.world, renderer, source, oneX, oneY)
-        and tileIsOpen(engine.world, renderer, source, twoX, twoY) then
+    if tileIsOpen(engine.world, terrain, source, oneX, oneY)
+        and tileIsOpen(engine.world, terrain, source, twoX, twoY) then
         engine:relocateEntity(source, twoX, twoY, {skipOpportunityAttack = true})
-    elseif tileIsOpen(engine.world, renderer, source, oneX, oneY) then
+    elseif tileIsOpen(engine.world, terrain, source, oneX, oneY) then
         engine:relocateEntity(source, oneX, oneY, {skipOpportunityAttack = true})
     end
 end
@@ -716,7 +731,7 @@ local function processChargeTurnEnd(engine)
                     charge.turnsRemaining = (charge.turnsRemaining or 1) - 1
                     if charge.turnsRemaining > 0 then
                         local x, y = sourcePos.x + charge.dx, sourcePos.y + charge.dy
-                        if canAdvance(engine.world, mapRenderer(engine.world), source,
+                        if canAdvance(engine.world, Terrain.get(engine.world), source,
                             sourcePos.x, sourcePos.y, charge.dx, charge.dy) then
                             engine:relocateEntity(source, x, y, {skipOpportunityAttack = true})
                         else
@@ -727,7 +742,10 @@ local function processChargeTurnEnd(engine)
                         end
                     else
                         local x, y = sourcePos.x + charge.dx, sourcePos.y + charge.dy
-                        local targets = resolveAreaTargets(engine, {source = source, targetX = x, targetY = y},
+                        local targets = resolveAreaTargets(engine, {
+                            source = source, targetX = x, targetY = y,
+                            terrain = Terrain.get(engine.world),
+                        },
                             charge.abilityId)
                         engine:removeBuff(source, buffId, "charge_resolved")
                         local outcomes = {}
@@ -738,6 +756,7 @@ local function processChargeTurnEnd(engine)
                             delayed.effects = {charge.effectId}
                             local context = {
                                 source = source, sourceId = source, targets = targets,
+                                terrain = Terrain.get(engine.world),
                                 ability = delayed, abilityId = charge.abilityId,
                                 targetX = x, targetY = y,
                                 castId = charge.castId,
@@ -764,13 +783,14 @@ local function findLeapLanding(engine, source, trapX, trapY)
     local pos = position(engine.world, source)
     if not pos then return nil end
     local maxRange = agility(engine, source) >= 20 and 3 or 2
-    local renderer = mapRenderer(engine.world)
+    local terrain = Terrain.get(engine.world)
+    if not terrain then return nil end
     local candidates = {}
-    for y = math.max(1, pos.y - maxRange), math.min(renderer.height, pos.y + maxRange) do
-        for x = math.max(1, pos.x - maxRange), math.min(renderer.width, pos.x + maxRange) do
+    for y = math.max(1, pos.y - maxRange), math.min(terrain.height, pos.y + maxRange) do
+        for x = math.max(1, pos.x - maxRange), math.min(terrain.width, pos.x + maxRange) do
             local distance = chebyshevDistance(pos.x, pos.y, x, y)
-            if distance > 0 and distance <= maxRange and tileIsOpen(engine.world, renderer, source, x, y)
-                and lineOfSight(renderer, pos.x, pos.y, x, y) then
+            if distance > 0 and distance <= maxRange and tileIsOpen(engine.world, terrain, source, x, y)
+                and lineOfSight(terrain, pos.x, pos.y, x, y) then
                 candidates[#candidates + 1] = {
                     x = x, y = y, distance = chebyshevDistance(trapX, trapY, x, y),
                 }
@@ -920,6 +940,7 @@ function Greatsword.register(engine)
     }
 
     for abilityId, hooks in pairs(hooksByAbility) do
+        if abilityId ~= "basic_attack" then hooks.getEnergyCost = getGreatswordEnergyCost end
         engine:registerAbilityHooks(abilityId, hooks)
     end
     if engine.events then

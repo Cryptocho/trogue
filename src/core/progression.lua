@@ -7,14 +7,9 @@ local ATTRIBUTE_STATS = {"strength", "agility", "sensing", "spirit", "magic"}
 local ATTRIBUTE_SET = {}
 for _, stat in ipairs(ATTRIBUTE_STATS) do ATTRIBUTE_SET[stat] = true end
 -- The normal four-soul + wolf route grants about 182 XP: 30/60/90 thresholds
--- award the six skill points needed to reach Greatsword node 12 without farming.
+-- award six skill points without requiring combat farming.
 local XP_PER_LEVEL = 30
 local SKILL_POINTS_PER_LEVEL = 2
-local SKILL_TREE_BY_ID = {}
-for treeId, skillIds in pairs({greatsword = SkillTrees.greatsword, dagger = SkillTrees.dagger}) do
-    for _, skillId in ipairs(skillIds) do SKILL_TREE_BY_ID[skillId] = treeId end
-end
-local SKILL_TREE_NAMES = {greatsword = "大剑", dagger = "匕首"}
 
 local FALLBACK_XP_BY_KIND = {
     rat = 10,
@@ -205,7 +200,7 @@ local function createProgression(world, eventBus, ruleEngine)
         if type(abilityId) ~= "string" or abilityId == "" then
             return false, "无效技能"
         end
-        local treeId = SKILL_TREE_BY_ID[abilityId]
+        local treeId = SkillTrees.treeBySkill[abilityId]
         if not treeId then return false, "该技能不属于武器技能树" end
         local player = getComponent(world, entityId, "Player")
         local ability = getComponent(world, entityId, "Ability")
@@ -217,14 +212,14 @@ local function createProgression(world, eventBus, ruleEngine)
         local weapon = getComponent(world, entityId, "Weapon")
         local equippedTree = weapon and SkillTrees.weaponTrees[weapon.weaponId]
         if equippedTree ~= treeId then
-            return false, "需要装备" .. SKILL_TREE_NAMES[treeId]
+            return false, "需要装备" .. SkillTrees.titles[treeId]
         end
 
         local definition = ruleEngine and ruleEngine.getAbilityDef
             and ruleEngine:getAbilityDef(abilityId) or AbilityDef.builtin[abilityId]
         if not definition then return false, "技能尚未实现" end
 
-        for _, prerequisiteId in ipairs(SkillTrees.requires[abilityId] or {}) do
+        for _, prerequisiteId in ipairs(SkillTrees.requires[abilityId]) do
             if not ability.abilities[prerequisiteId] then
                 return false, "需要先学习" .. (SkillTrees.names[prerequisiteId] or prerequisiteId)
             end
@@ -250,18 +245,20 @@ local function createProgression(world, eventBus, ruleEngine)
         local ability = getComponent(world, entityId, "Ability")
         local cost = SkillTrees.costs[abilityId] or 1
         local weapon = getComponent(world, entityId, "Weapon")
+        local treeId = SkillTrees.treeBySkill[abilityId]
+        local replacementSlot = SkillTrees.replacementSlots[treeId][abilityId]
         local oldHotbar = ability.hotbar or SkillTrees.hotbar(weapon and weapon.weaponId, ability.abilities) or {}
-        local oldSlotSix = oldHotbar[6]
+        local replacedAbility = replacementSlot and oldHotbar[replacementSlot]
 
         ability.abilities[abilityId] = true
         player.skillPoints = (player.skillPoints or 0) - cost
         ability.skillPoints = player.skillPoints
         local newHotbar = SkillTrees.hotbar(weapon and weapon.weaponId, ability.abilities)
         if newHotbar then
-            local newSlotSix = newHotbar[6]
-            if oldSlotSix and newSlotSix and oldSlotSix ~= newSlotSix
-                and ability.cooldowns and ability.cooldowns[oldSlotSix] ~= nil then
-                ability.cooldowns[newSlotSix] = ability.cooldowns[oldSlotSix]
+            local replacement = replacementSlot and newHotbar[replacementSlot]
+            if replacedAbility and replacement and replacedAbility ~= replacement
+                and ability.cooldowns and ability.cooldowns[replacedAbility] ~= nil then
+                ability.cooldowns[replacement] = ability.cooldowns[replacedAbility]
             end
             ability.hotbar = newHotbar
         end
@@ -297,7 +294,7 @@ local function createProgression(world, eventBus, ruleEngine)
     function instance:getSkillOptions(entityId)
         local ability = getComponent(world, entityId, "Ability")
         local options = {}
-        for _, treeId in ipairs({"greatsword", "dagger"}) do
+        for _, treeId in ipairs(SkillTrees.order) do
             for _, abilityId in ipairs(SkillTrees[treeId]) do
                 local definition = ruleEngine and ruleEngine.getAbilityDef
                     and ruleEngine:getAbilityDef(abilityId) or AbilityDef.builtin[abilityId]
@@ -307,11 +304,11 @@ local function createProgression(world, eventBus, ruleEngine)
                 for index, slotAbilityId in ipairs(SkillTrees.hotbars[treeId]) do
                     if slotAbilityId == abilityId then slot = index end
                 end
-                if SkillTrees.exclusiveGroups[abilityId] then slot = 6 end
-                if abilityId == "gs_lunge" then slot = 6 end
+                slot = SkillTrees.replacementSlots[treeId][abilityId] or slot
                 options[#options + 1] = {
                     id = abilityId,
                     name = SkillTrees.names[abilityId] or (definition and definition.name) or abilityId,
+                    hint = SkillTrees.hints[abilityId],
                     description = definition and definition.description or "",
                     cost = cost,
                     unlocked = ability ~= nil and ability.abilities ~= nil and ability.abilities[abilityId] == true,

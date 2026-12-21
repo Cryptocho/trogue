@@ -11,8 +11,13 @@ local CharacterModal = {}
 local ATTRIBUTES = {"strength", "agility", "sensing", "spirit", "magic"}
 local DERIVED = {"hp", "energy", "damage", "defense", "hitRate", "dodge", "critChance", "blockChance"}
 local SLOTS = {"main_hand", "off_hand", "armor", "helmet"}
-local PAGES = {"greatsword", "dagger", "attributes"}
-local TITLES = {greatsword = "大剑", dagger = "匕首", attributes = "属性与装备"}
+local PAGES = {}
+for _, treeId in ipairs(Trees.order) do PAGES[#PAGES + 1] = treeId end
+PAGES[#PAGES + 1] = "attributes"
+
+local function pageTitle(id)
+    return id == "attributes" and "属性与装备" or Trees.titles[id]
+end
 
 local function playerId(game)
     if game.getPlayerId then return game:getPlayerId() end
@@ -31,7 +36,7 @@ local function drawTabs(g, page, equipped, hover)
         else
             Skin.icon("item_weapon_" .. id .. ".png", tab.x + 28, tab.y + 18, 1)
         end
-        text(g, TITLES[id], tab.x + 74, tab.y + 20, 156, 26, color)
+        text(g, pageTitle(id), tab.x + 74, tab.y + 20, 156, 26, color)
         if id == equipped then text(g, "已装备", tab.x + 142, tab.y + 24, 80, 20, P.brassHi) end
         if active then Skin.drawArt("dart", tab.x - 8, tab.y + 18, 1) end
     end
@@ -137,30 +142,41 @@ local function reasonText(reason)
     return "暂不可学习"
 end
 
-local function useHint(def)
-    if def.mode == Ability.Mode.PASSIVE then return "装备对应武器后自动生效，无需施放。" end
-    if def.id == "gs_grip" then return "再次按下快捷键可恢复原本的握持方式。" end
+local function abilityDefinition(game, id)
+    local engine = game and game.ruleEngine
+    local runtime = engine and engine.getAbilityDef and engine:getAbilityDef(id)
+    return runtime or Ability.builtin[id]
+end
+
+local function useHint(def, option)
+    if option.hint then return option.hint end
+    if (def.mode or option.mode) == Ability.Mode.PASSIVE then
+        return "装备对应武器后自动生效，无需施放。"
+    end
     if def.targetType == "self" then return "按下快捷键立即施放，无需选择目标。" end
     if def.requiresPassableTarget then return "选择金色标记的空地落脚，右键取消。" end
-    if def.id == "gs_step_slash" then return "选择相邻敌人直接斩击，或选择空地先踏进一步。" end
     if def.targetType == "area" then return "点选敌人所在格，红色轮廓标出斩击范围。" end
     return "点选相邻敌人发动攻击，右键取消。"
 end
 
 local function drawDetails(g, game, entity, options, id, hovered, message)
     local x, w = 1750, 736
-    local option, def = options[id], Ability.builtin[id]
+    local option = options[id]
+    local def = abilityDefinition(game, id) or {id = id}
+    local skillName = Names.SKILL[id] or id
     Skin.drawArt("blade", 1908, 838, 1, 0.82)
-    text(g, Names.SKILL[id], x, 896, 240, 31, P.text)
+    text(g, skillName, x, 896, 240, 31, P.text)
     local meta = "被动"
-    if def.hotbarSlot then
-        meta = string.format("快捷键 %d　精力 %d　冷却 %d 回合", def.hotbarSlot,
-            Names.skillCost(game.ruleEngine, entity, def), def.cooldown)
+    local slot = option.slot or def.hotbarSlot
+    if slot then
+        local costDefinition = def.id and def or {id = id, cost = def.cost}
+        meta = string.format("快捷键 %d　精力 %d　冷却 %d 回合", slot,
+            Names.skillCost(game.ruleEngine, entity, costDefinition), def.cooldown or 0)
     end
     text(g, meta, x, 902, w, 22, P.info, "right")
-    local lines = Skin.wrap(def.description, w, 23)
+    local lines = Skin.wrap(def.description or option.description or "", w, 23)
     for i, line in ipairs(lines) do text(g, line, x, 948 + (i - 1) * 32, w, 23, P.text) end
-    text(g, useHint(def), x, 1058, w, 21, P.textDim)
+    text(g, useHint(def, option), x, 1058, w, 21, P.textDim)
     local parents = Trees.requires[id]
     if #parents == 0 then
         text(g, "起始战技 · 无前置", x, 1114, w, 22, P.textDim)
@@ -172,15 +188,25 @@ local function drawDetails(g, game, entity, options, id, hovered, message)
                 x + 150 + (i - 1) * 222, 1114, 220, 22, known and P.good or P.brassHi)
         end
     end
-    local alternate = Trees.exclusiveWith[id] and Trees.exclusiveWith[id][1]
+    local treeId = Trees.treeBySkill[id]
+    local replacementBase = Trees.hotbarReplacements[treeId][id]
+    local alternate = Trees.exclusiveWith[id][1]
     local blocked = alternate and options[alternate].unlocked
     local warning, color
-    if alternate then
-        warning = "替换箭步斩，与「" .. Names.SKILL[alternate] .. "」二选一"
+    if alternate and replacementBase then
+        warning = "替换" .. Names.SKILL[replacementBase] .. "，与「"
+            .. Names.SKILL[alternate] .. "」二选一"
         color = P.brassHi
-    elseif id == "gs_lunge" and option.unlocked and not option.hotbar then
-        local upgrade = options.gs_wolf_slash.unlocked and "gs_wolf_slash" or "gs_heavy_lunge"
-        if options[upgrade].unlocked then warning = "已被「" .. Names.SKILL[upgrade] .. "」替换" end
+    elseif alternate then
+        warning = "与「" .. Names.SKILL[alternate] .. "」二选一"
+        color = P.brassHi
+    elseif option.unlocked and not option.hotbar then
+        for _, replacementId in ipairs(Trees.replacementOptions[treeId][id] or {}) do
+            if options[replacementId].unlocked then
+                warning = "已被「" .. Names.SKILL[replacementId] .. "」替换"
+                break
+            end
+        end
     end
     if warning then text(g, warning, x, 1174, 456, 21, color or P.textDim) end
     local action = K.skillAction
@@ -204,7 +230,7 @@ local function drawModal(self, game, progression)
     local weapon = world:getComponent(id, "Weapon")
     local equipped = weapon and Trees.weaponTrees[weapon.weaponId]
     local points = player.attributePoints or 0
-    if not self.activeTab then self:setTab(equipped or "greatsword") end
+    if not self.activeTab then self:setTab(equipped or PAGES[1]) end
     local page = self.activeTab
     local hover, index
     if love.mouse and love.mouse.getPosition then
@@ -258,7 +284,7 @@ local function createModal(callbacks)
     function modal:isOpen() return self.visible end
     function modal:setTab(page)
         self.activeTab = page
-        self.selection = page == "dagger" and 2 or 1
+        self.selection = Trees.initialSelection[page] or 1
         self.learnable, self.message = nil, nil
     end
     function modal:spendAttribute(id, progression, stat)

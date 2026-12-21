@@ -3,6 +3,7 @@
 -- Architecture: main.lua love.keypressed delegates to this system
 
 local Coordinates = require("src.core.coordinates")
+local Terrain = require("src.core.terrain")
 local Viewport = require("src.ui.viewport")
 
 local InputSystem = {
@@ -42,7 +43,6 @@ local InputSystem = {
     keyBufferTimer = 0,
     aimMode = false,
     pendingAbilityId = nil,
-    _playerTurnEndRequested = false,
     showInventoryUI = false,
 
     -- 自动移动状态
@@ -61,42 +61,15 @@ function InputSystem:init(world, config)
     self.recovery = nil
     self.pendingAbilityId = nil
     self.aimMode = false
-    self._playerTurnEndRequested = false
+    self.keyBuffer = {}
+    self.keyBufferTimer = 0
     self.renderedCamera = nil
 
     -- Enable system
     self.enabled = true
 
-    -- Successful abilities and control-blocked actions each consume one player turn.
     if self.events then
-        -- Aiming and failed validation are not turns. A bump attack has
-        -- already started a turn and locked input in MoveAttempt.
-        self.events:on("ActionControlResolved", function(data)
-            if data.isPlayerTurn and data.abilityId and self.turnSystem and self.turnSystem:isInputAllowed() then
-                self.turnSystem:startTurn()
-            end
-        end)
-
-        self.events:on("AbilityUsed", function(data)
-            if data and data.entity and not data.isReaction and self.world:hasComponent(data.entity, "Player") then
-                self:_requestPlayerTurnEnd()
-            end
-        end)
-
-        self.events:on("AbilityUseFailed", function(data)
-            if data and data.entity and data.consumesTurn
-                and self.world:hasComponent(data.entity, "Player") then
-                self:_requestPlayerTurnEnd()
-            end
-        end)
-
-        self.events:on("PlayerTurnEnd", function()
-            self._playerTurnEndRequested = true
-        end)
-
-        -- Reset turn-end dedupe and continue auto-move after enemy turn.
         self.events:on("TurnEnd", function()
-            self._playerTurnEndRequested = false
             if self.autoMoveActive then
                 self._pendingAutoMove = true
             end
@@ -105,6 +78,11 @@ function InputSystem:init(world, config)
 end
 
 function InputSystem:update(world, dt)
+    if self.turnSystem and not self.turnSystem:isInputAllowed() then
+        self:flushKeyBuffer()
+        return
+    end
+
     if self.keyBufferTimer > 0 then
         self.keyBufferTimer = self.keyBufferTimer - dt
         if self.keyBufferTimer <= 0 then
@@ -157,19 +135,6 @@ function InputSystem:isEnabled()
 end
 
 -- Request one player-turn end per completed action.
-function InputSystem:_requestPlayerTurnEnd()
-    if self._playerTurnEndRequested then
-        return false
-    end
-    self._playerTurnEndRequested = true
-    if self.events then
-        self.events:emit("PlayerTurnEnd", {})
-    elseif self.turnSystem then
-        self.turnSystem:endPlayerTurn()
-    end
-    return true
-end
-
 function InputSystem:_getPlayerAbilityComponent(playerId)
     if not playerId then
         local players = self.world:query({"Player"})
@@ -288,6 +253,10 @@ function InputSystem:processKeyBuffer()
     if #self.keyBuffer == 0 then
         return
     end
+    if self.turnSystem and not self.turnSystem:isInputAllowed() then
+        self:flushKeyBuffer()
+        return
+    end
 
     local first = self.keyBuffer[1]
     local second = self.keyBuffer[2]
@@ -312,17 +281,17 @@ end
 -- Handle movement input
 -- @param movement table: {dx, dy}
 function InputSystem:handleMove(movement)
+    if self.turnSystem and not self.turnSystem:isInputAllowed() then
+        self:flushKeyBuffer()
+        return false
+    end
+
     local players = self.world:query({"Player", "Position"})
     if #players == 0 then
-        return
+        return false
     end
 
     local playerId = players[1].id
-
-    -- Notify turn system to start turn
-    if self.turnSystem then
-        self.turnSystem:startTurn()
-    end
 
     -- Emit move attempt event
     if self.events then
@@ -333,6 +302,7 @@ function InputSystem:handleMove(movement)
             isPlayer = true
         })
     end
+    return true
 end
 
 -- Handle ability usage: self-casts resolve now; targeted abilities enter aim mode.
@@ -369,13 +339,14 @@ end
 -- Waiting and picking up both attempt a non-movement action.
 function InputSystem:_checkWaitControl(playerId, actionType)
     if self.ruleEngine and playerId and self.ruleEngine.checkActionControl then
-        local allowed, _, result = self.ruleEngine:checkActionControl(
+        local allowed, reason, result = self.ruleEngine:checkActionControl(
             playerId, actionType or "wait", {isPlayerTurn = true}
         )
         if not allowed then
             if result and result.consumesTurn then
-                if self.turnSystem then self.turnSystem:startTurn() end
-                self:_requestPlayerTurnEnd()
+                if self.turnSystem then
+                    self.turnSystem:consumePlayerAction({entity = playerId, action = "skip", reason = reason})
+                end
             end
             return false
         end
@@ -385,6 +356,7 @@ end
 
 -- Handle wait (skip turn)
 function InputSystem:handleWait()
+    self:flushKeyBuffer()
     local players = self.world:query({"Player"})
     local playerId = #players > 0 and players[1].id or nil
     if not self:_checkWaitControl(playerId) then return end
@@ -392,10 +364,7 @@ function InputSystem:handleWait()
         self.recovery:tryRest(playerId, self:hasEnemyInSight())
     end
     if self.turnSystem then
-        self.turnSystem:startTurn()
-        self.turnSystem:endPlayerTurn()
-    elseif self.events then
-        self:_requestPlayerTurnEnd()
+        self.turnSystem:consumePlayerAction({entity = playerId, action = "wait"})
     end
 end
 
@@ -430,8 +399,8 @@ function InputSystem:handleClick(x, y)
     local playerId = players[1].id
     local playerPos = players[1].components.Position
 
-    local mapRenderer = self:_getMapRenderer()
-    if not mapRenderer or mapRenderer:isSolid(worldX, worldY) then return end
+    local terrain = Terrain.get(self.world)
+    if not terrain or terrain:isSolid(worldX, worldY) then return end
     local dx = worldX - playerPos.x
     local dy = worldY - playerPos.y
     local distance = math.max(math.abs(dx), math.abs(dy))
@@ -453,11 +422,10 @@ function InputSystem:handleClick(x, y)
         end
 
         local path = self:findPathToAdjacent(
-            playerPos.x, playerPos.y, worldX, worldY, playerId, mapRenderer
+            playerPos.x, playerPos.y, worldX, worldY, playerId
         )
         if path and #path > 1 then
             local firstStep = path[2]
-            if self.turnSystem then self.turnSystem:startTurn() end
             if self.events then
                 self.events:emit("MoveAttempt", {
                     entity = playerId,
@@ -475,7 +443,7 @@ function InputSystem:handleClick(x, y)
     local moveDx, moveDy
     local isDiagonalMove = (dx ~= 0 and dy ~= 0)
     if distance > 1 then
-        local path = self:findPath(playerPos.x, playerPos.y, worldX, worldY, playerId, mapRenderer)
+        local path = self:findPath(playerPos.x, playerPos.y, worldX, worldY, playerId)
         if not path or #path <= 1 then return end
         if self:hasEnemyInSight() then
             local firstStep = path[2]
@@ -498,7 +466,6 @@ function InputSystem:handleClick(x, y)
         moveDx, moveDy = dx, dy
     end
 
-    if self.turnSystem then self.turnSystem:startTurn() end
     if self.events then
         self.events:emit("MoveAttempt", {
             entity = playerId,
@@ -567,12 +534,14 @@ function InputSystem:getHoveredTarget(screenX, screenY, fogOfWar)
 end
 
 -- A* pathfinding. Actors and solid entities block the route.
-function InputSystem:findPath(startX, startY, goalX, goalY, excludeEntity, mapRenderer)
+function InputSystem:findPath(startX, startY, goalX, goalY, excludeEntity)
+    local terrain = Terrain.get(self.world)
+    if not terrain then return nil end
     local function isPassable(tx, ty)
-        if not Coordinates.isInBounds(tx, ty, mapRenderer.width, mapRenderer.height) then
+        if not Coordinates.isInBounds(tx, ty, terrain.width, terrain.height) then
             return false
         end
-        return not mapRenderer:isSolid(tx, ty)
+        return not terrain:isSolid(tx, ty)
     end
 
     local function getBlockingEntity(tx, ty)
@@ -592,7 +561,7 @@ function InputSystem:findPath(startX, startY, goalX, goalY, excludeEntity, mapRe
     return Coordinates.findPath(startX, startY, goalX, goalY, isPassable, getBlockingEntity)
 end
 
-function InputSystem:findPathToAdjacent(startX, startY, targetX, targetY, excludeEntity, mapRenderer)
+function InputSystem:findPathToAdjacent(startX, startY, targetX, targetY, excludeEntity)
     local offsets = {
         {x = 0, y = -1}, {x = 0, y = 1}, {x = -1, y = 0}, {x = 1, y = 0},
         {x = -1, y = -1}, {x = 1, y = -1}, {x = -1, y = 1}, {x = 1, y = 1},
@@ -601,7 +570,7 @@ function InputSystem:findPathToAdjacent(startX, startY, targetX, targetY, exclud
     for _, offset in ipairs(offsets) do
         local path = self:findPath(
             startX, startY, targetX + offset.x, targetY + offset.y,
-            excludeEntity, mapRenderer
+            excludeEntity
         )
         if path and #path > 1 and (not bestPath or #path < #bestPath) then
             bestPath = path
@@ -629,8 +598,8 @@ function InputSystem:handleAimClick(x, y)
     local fog = self.world:getSystem("FogOfWar")
     if fog and not fog:isVisible(tileX, tileY) then return end
 
-    local mapRenderer = self:_getMapRenderer()
-    if mapRenderer and mapRenderer:isSolid(tileX, tileY) then
+    local terrain = Terrain.get(self.world)
+    if terrain and terrain:isSolid(tileX, tileY) then
         return
     end
 
@@ -660,12 +629,12 @@ function InputSystem:handleAimClick(x, y)
         end
     else
         -- Ordinary abilities without a custom targeting rule.
-        if not mapRenderer or not Coordinates.hasLineOfSight(playerPos.x, playerPos.y,
-            tileX, tileY, function(tx, ty) return mapRenderer:isSolid(tx, ty) end) then
+        if not terrain or not Coordinates.hasLineOfSight(playerPos.x, playerPos.y,
+            tileX, tileY, function(tx, ty) return terrain:isSolid(tx, ty) end) then
             return
         end
         local function tiles(fn)
-            return fn(playerPos.x, playerPos.y, tileX, tileY, mapRenderer.width, mapRenderer.height)
+            return fn(playerPos.x, playerPos.y, tileX, tileY, terrain.width, terrain.height)
         end
         if ability.rangeFunc then
             local inRange = false
@@ -751,8 +720,8 @@ function InputSystem:_screenToWorldTile(screenX, screenY)
         or screenX >= transform.screenWidth or screenY >= transform.screenHeight then
         return nil, nil
     end
-    local mapRenderer = self:_getMapRenderer()
-    if not mapRenderer then return nil, nil end
+    local terrain = Terrain.get(self.world)
+    if not terrain then return nil, nil end
 
     local tileX, tileY = Coordinates.screenToTile(
         screenX, screenY, transform.x, transform.y,
@@ -760,24 +729,16 @@ function InputSystem:_screenToWorldTile(screenX, screenY)
         transform.offsetX, transform.offsetY
     )
 
-    if not Coordinates.isInBounds(tileX, tileY, mapRenderer.width, mapRenderer.height) then
+    if not Coordinates.isInBounds(tileX, tileY, terrain.width, terrain.height) then
         return nil, nil
     end
 
     return tileX, tileY
 end
 
--- Get MapRenderer system (lazy cached)
-function InputSystem:_getMapRenderer()
-    if not self._mapRenderer then
-        self._mapRenderer = self.world:getSystem("MapRenderer")
-    end
-    return self._mapRenderer
-end
-
 function InputSystem:handlePickup()
     -- Both keypress and polling arrive here; neither may act during an enemy turn.
-    if not self.enabled or self.showInventoryUI or self._playerTurnEndRequested then return end
+    if not self.enabled or self.showInventoryUI then return end
     if self.turnSystem and not self.turnSystem:isInputAllowed() then return end
 
     local players = self.world:query({"Player", "Position"})
@@ -825,6 +786,9 @@ function InputSystem:autoMoveStep()
     if not self.autoMoveActive or not self.autoMovePath then
         return
     end
+    if self.turnSystem and not self.turnSystem:isInputAllowed() then
+        return
+    end
 
     -- 检查是否已到达目标
     local players = self.world:query({"Player", "Position"})
@@ -853,11 +817,6 @@ function InputSystem:autoMoveStep()
     local dx = nextNode.x - current.x
     local dy = nextNode.y - current.y
 
-    -- 通知回合系统开始回合
-    if self.turnSystem then
-        self.turnSystem:startTurn()
-    end
-
     -- 发射移动事件
     if self.events then
         self.events:emit("MoveAttempt", {
@@ -877,8 +836,8 @@ function InputSystem:hasEnemyInSight()
     if #players == 0 then return false end
 
     local playerPos = players[1].components.Position
-    local mapRenderer = self:_getMapRenderer()
-    if not mapRenderer then return false end
+    local terrain = Terrain.get(self.world)
+    if not terrain then return false end
 
     local viewRange = 6  -- 视野范围：13x13 区域，以人物为中心左右上下各 6 格
 
@@ -896,7 +855,7 @@ function InputSystem:hasEnemyInSight()
                 local hasLOS = Coordinates.hasLineOfSight(
                     playerPos.x, playerPos.y,
                     actorPos.x, actorPos.y,
-                    function(x, y) return mapRenderer:isSolid(x, y) end
+                    function(x, y) return terrain:isSolid(x, y) end
                 )
 
                 if hasLOS then

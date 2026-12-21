@@ -2,6 +2,7 @@
 -- by AISystem, so failed candidates cannot consume another actor turn.
 
 local Coordinates = require("src.core.coordinates")
+local Terrain = require("src.core.terrain")
 
 local AIAbilities = {}
 
@@ -28,10 +29,10 @@ end
 
 local function hasLineOfSight(engine, sourcePos, targetX, targetY)
     local world = engine.world
-    local renderer = world and world.getSystem and world:getSystem("MapRenderer")
-    if not renderer then return false end
+    local terrain = Terrain.get(world)
+    if not terrain then return false end
     return Coordinates.hasLineOfSight(sourcePos.x, sourcePos.y, targetX, targetY, function(x, y)
-        return renderer:isSolid(x, y)
+        return terrain:isSolid(x, y)
     end)
 end
 
@@ -43,7 +44,7 @@ local function candidateValid(engine, entityId, abilityId, definition, targetX, 
     if hooks and hooks.validate then
         local pos = component(engine.world, entityId, "Position")
         if not pos then return false end
-        local renderer = engine.world.getSystem and engine.world:getSystem("MapRenderer")
+        local terrain = Terrain.get(engine.world)
         local context = {
             source = entityId,
             sourceId = entityId,
@@ -53,9 +54,9 @@ local function candidateValid(engine, entityId, abilityId, definition, targetX, 
             targetY = targetY,
             originX = pos.x,
             originY = pos.y,
-            mapRenderer = renderer,
-            mapWidth = renderer and renderer.width or 0,
-            mapHeight = renderer and renderer.height or 0,
+            terrain = terrain,
+            mapWidth = terrain and terrain.width or 0,
+            mapHeight = terrain and terrain.height or 0,
         }
         local valid = hooks.validate(engine, context)
         return valid ~= false

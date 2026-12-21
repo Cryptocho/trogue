@@ -130,22 +130,6 @@ local builtin = {
     }),
 
     -- ── Melee — Swords ──
-    greatsword = createWeaponDef({
-        id          = "greatsword",
-        name        = "Greatsword",
-        description = "A heavy two-handed sword that deals massive damage",
-        weaponType  = WeaponCategory.MELEE,
-        damageType  = DamageType.PHYSICAL,
-        baseDamage  = 18,
-        armorPenetration  = 10,
-        physicalDamageBonus = 5,
-        staggerRate       = 0.15,
-        critChance        = 0.05,
-        critDamageBonus   = 0.30,
-        limbDamage        = 3,
-        tags        = {"melee", "sword", "two-handed", "greatsword"},
-    }),
-
     longsword = createWeaponDef({
         id          = "longsword",
         name        = "Longsword",
@@ -255,23 +239,6 @@ local builtin = {
     }),
 
     -- ── Melee — Daggers ──
-    dagger = createWeaponDef({
-        id          = "dagger",
-        name        = "Dagger",
-        description = "A fast, lightweight stabbing weapon",
-        weaponType  = WeaponCategory.MELEE,
-        damageType  = DamageType.PHYSICAL,
-        baseDamage  = 6,
-        armorPenetration  = 6,
-        physicalDamageBonus = 1,
-        critChance        = 0.12,
-        critDamageBonus   = 0.40,
-        hitRate           = 5,
-        limbDamage        = 4,
-        poisonChance      = 0.10,
-        tags        = {"melee", "dagger", "one-handed", "fast"},
-    }),
-
     poison_dagger = createWeaponDef({
         id          = "poison_dagger",
         name        = "Poison Dagger",
@@ -534,6 +501,21 @@ local builtin = {
         tags        = {"magic", "wand", "ice"},
     }),
 }
+
+local catalog = require("src.core.content").get()
+local origins = catalog.origins and catalog.origins.weapons or {}
+for key, definition in pairs(catalog.weapons or {}) do
+    local origin = origins[key] or "unknown plugin source"
+    assert(type(definition) == "table",
+        origin .. ": weapon catalog entry must be a table: " .. tostring(key))
+    assert(type(definition.id) == "string" and definition.id ~= "",
+        origin .. ": weapon catalog entry requires an id: " .. tostring(key))
+    assert(key == definition.id,
+        origin .. ": weapon catalog key/id mismatch: " .. tostring(key) .. " ~= " .. definition.id)
+    assert(not builtin[key],
+        origin .. ": weapon id '" .. key .. "' collides with built-in definition")
+    builtin[key] = createWeaponDef(definition)
+end
 
 -- Default export
 return {

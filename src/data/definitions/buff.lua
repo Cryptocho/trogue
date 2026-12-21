@@ -41,6 +41,8 @@ local function createBuffDefinition(def)
         tickEffect = def.tickEffect or nil,  -- effectId, applied once per turn
         defaultDuration = def.defaultDuration or 0,
         resourceOnApply = def.resourceOnApply or {},
+        actionLockReason = def.actionLockReason or nil,
+        accumulatesIncomingDamage = def.accumulatesIncomingDamage == true,
 
         
         -- Immunity tag (used to determine which buffs cannot coexist)
@@ -182,11 +184,13 @@ return {
         gs_lunge_charge = createBuffDefinition({
             id = "gs_lunge_charge", name = "箭步蓄势", type = BuffType.BUFF,
             stackType = BuffStackType.REPLACE,
+            actionLockReason = "charging", accumulatesIncomingDamage = true,
             statModifiers = {damageReduction = 0.33, dodge = -200, counterChance = -2},
         }),
         gs_heavy_lunge_charge = createBuffDefinition({
             id = "gs_heavy_lunge_charge", name = "重斩蓄势", type = BuffType.BUFF,
             stackType = BuffStackType.REPLACE,
+            actionLockReason = "charging", accumulatesIncomingDamage = true,
             statModifiers = {damageReduction = 0.50, dodge = -200, counterChance = -2},
         }),
         gs_oath_buff = createBuffDefinition({

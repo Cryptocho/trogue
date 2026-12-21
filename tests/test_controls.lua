@@ -26,6 +26,31 @@ local function countRandomDraws(run)
     return draws
 end
 
+local Terrain = require("src.core.terrain")
+
+local function makeTerrain(width, height)
+    local rows = {}
+    for y = 1, height do rows[y] = string.rep(".", width) end
+    return Terrain.create(rows, "forest")
+end
+
+local function setTerrainSolid(terrain, x, y, solid)
+    local row = terrain.mapData[y]
+    local char = solid and "#" or "."
+    terrain.mapData[y] = row:sub(1, x - 1) .. char .. row:sub(x + 1)
+end
+
+local function setFixtureTerrainSize(fixture, width, height)
+    fixture.terrain = makeTerrain(width, height)
+    Terrain.set(fixture.world, fixture.terrain)
+end
+
+local function endEnemyTurn(world)
+    local turnSystem = world:getSystem("TurnSystem")
+    assertTrue(turnSystem, "turn system should own the enemy-turn boundary")
+    assertTrue(turnSystem:endEnemyTurn(), "an enemy phase should be active")
+end
+
 local function createFixture(options)
     options = options or {}
     local EventBus = require("src.core.events")
@@ -38,20 +63,8 @@ local function createFixture(options)
     local world = ECS.createWorld()
     world.eventBus = events
 
-    local mapRenderer = {
-        name = "MapRenderer",
-        priority = -10,
-        width = 12,
-        height = 12,
-        solidTiles = {},
-    }
-    function mapRenderer:isSolid(x, y)
-        if x < 1 or x > self.width or y < 1 or y > self.height then
-            return true
-        end
-        return self.solidTiles[x .. "," .. y] == true
-    end
-    world:addSystem(mapRenderer)
+    local terrain = makeTerrain(12, 12)
+    Terrain.set(world, terrain)
 
     if options.withTweenSystem then
         world:addSystem(copyMethods(require("src.systems.tween_system")))
@@ -122,6 +135,15 @@ local function createFixture(options)
 
     events:on("AbilityUse", function(data)
         engine.abilityUses[#engine.abilityUses + 1] = data
+        if options.abilityFailure then
+            events:emit("AbilityUseFailed", {
+                entity = data.entity,
+                abilityId = data.abilityId,
+                reason = "invalid_target",
+                consumesTurn = false,
+            })
+            return
+        end
         local abilityDef = definitions[data.abilityId]
         local allowed, reason, result = engine:checkActionControl(
             data.entity, abilityDef and abilityDef.actionType or "ability",
@@ -166,7 +188,8 @@ local function createFixture(options)
         return self.clickedTile.x, self.clickedTile.y
     end
 
-    local counts = {playerTurnEnds = 0, collisions = 0, moves = 0}
+    local counts = {playerTurnStarts = 0, playerTurnEnds = 0, collisions = 0, moves = 0}
+    events:on("PlayerTurnStart", function() counts.playerTurnStarts = counts.playerTurnStarts + 1 end)
     events:on("PlayerTurnEnd", function() counts.playerTurnEnds = counts.playerTurnEnds + 1 end)
     events:on("CollisionDetected", function() counts.collisions = counts.collisions + 1 end)
     events:on("MoveAttempt", function() counts.moves = counts.moves + 1 end)
@@ -176,7 +199,7 @@ local function createFixture(options)
         world = world,
         playerId = playerId,
         enemyId = enemyId,
-        mapRenderer = mapRenderer,
+        terrain = terrain,
         engine = engine,
         turnSystem = turnSystem,
         movementSystem = movementSystem,
@@ -239,6 +262,7 @@ local function createChurchGame()
     map.init = nil -- Skip GPU resources; load the real collision grid.
     map:loadMap(require("src.utils.map_generator").generateMap("church", 30, 32))
     world:addSystem(map)
+    Terrain.set(world, map.terrain)
     for _, name in ipairs({"turn", "movement", "input", "fog_of_war"}) do
         world:addSystem(copyMethods(require("src.systems." .. name)))
     end
@@ -449,7 +473,7 @@ return function(register)
         assertEqual(stats.current.energy, 10)
         assertEqual(ability.cooldowns.gs_stance, 0)
         assertEqual(active.gs_stance_buff, nil)
-        world.eventBus:emit("TurnEnd", {})
+        endEnemyTurn(world)
         callbacks.keypressed("4")
         assertEqual(trace.rolls, 2)
         assertEqual(trace.starts, 2)
@@ -490,7 +514,7 @@ return function(register)
             assertEqual(inventory:getTotalUsed(bag), before)
             game.inputSystem:handlePickup() -- no second attempt in the enemy phase
             assertEqual(trace.rolls, 1)
-            world.eventBus:emit("TurnEnd", {})
+            endEnemyTurn(world)
             pressAndHold() -- still held, even though stun has expired
             assertEqual(trace.rolls, 1)
             assertEqual(pickups, 0)
@@ -535,9 +559,25 @@ return function(register)
         assertEqual(f.counts.collisions, 0)
         assertEqual(f.counts.moves, 1)
         assertEqual(f.world:getComponent(f.playerId, "Position").x, 2)
+        assertEqual(f.counts.playerTurnStarts, 1, "bump control must not start a second player action")
         assertEqual(#f.engine.calls, 1, "bump must not resolve movement control and melee control twice")
         assertEqual(f.engine.calls[1].actionType, "melee")
         assertEqual(f.counts.playerTurnEnds, 1)
+        f.events:emit("CollisionDetected", {isPlayer = true})
+        assertEqual(f.turnSystem:isInputAllowed(), false,
+            "enemy-phase collisions cannot reopen player input")
+    end)
+
+    register("failed bump releases input without consuming the turn", function()
+        local f = createFixture({
+            enemyPosition = {x = 3, y = 2},
+            abilityFailure = true,
+        })
+        f.inputSystem:handleMove({dx = 1, dy = 0})
+        assertEqual(f.counts.playerTurnStarts, 1)
+        assertEqual(f.counts.playerTurnEnds, 0)
+        assertEqual(f.turnSystem:getPhase(), "player")
+        assertTrue(f.turnSystem:isInputAllowed(), "non-consuming failure must not leave movement locked")
     end)
 
     register("adjacent enemy click attacks and consumes exactly one turn", function()
@@ -562,14 +602,14 @@ return function(register)
         assertEqual(f.counts.moves, 1)
 
         while chebyshev(pos, {x = 8, y = 2}) > 1 do
-            f.events:emit("TurnEnd", {})
+            endEnemyTurn(f.world)
             f.inputSystem:handleClick(0, 0)
             local nextPos = f.world:getComponent(f.playerId, "Position")
             assertTrue(chebyshev(nextPos, {x = 8, y = 2}) < chebyshev(pos, {x = 8, y = 2}), "path step should approach the enemy")
             pos = nextPos
         end
         assertEqual(pos.x, 7)
-        f.events:emit("TurnEnd", {})
+        endEnemyTurn(f.world)
         f.inputSystem:handleClick(0, 0)
         assertEqual(#f.engine.abilityUses, 1, "the next click at adjacency should attack")
         assertEqual(f.world:getComponent(f.playerId, "Position").x, 7, "player must stop adjacent")
@@ -577,7 +617,7 @@ return function(register)
 
     register("invalid clicks and locked fixed hotbar slots do not act", function()
         local f = createFixture({enemyPosition = {x = 3, y = 2}})
-        f.mapRenderer.solidTiles["3,2"] = true
+        setTerrainSolid(f.terrain, 3, 2, true)
         f.inputSystem.clickedTile = {x = 3, y = 2}
         f.inputSystem:handleClick(0, 0)
         f.inputSystem.clickedTile = nil
@@ -647,10 +687,10 @@ return function(register)
         assertEqual(#f.engine.calls, 1)
         assertEqual(f.counts.playerTurnEnds, 1)
 
-        f.events:emit("TurnEnd", {})
+        endEnemyTurn(f.world)
         f.inputSystem:handleKey("space")
         assertEqual(f.counts.playerTurnEnds, 2)
-        f.events:emit("TurnEnd", {})
+        endEnemyTurn(f.world)
         f.inputSystem:handleMove({dx = 0, dy = 1})
         assertEqual(f.counts.playerTurnEnds, 3)
         assertEqual(f.world:getComponent(f.playerId, "Position").y, 2)
@@ -670,6 +710,7 @@ return function(register)
         local aiSystem = copyMethods(AISystem)
         f.world:addSystem(aiSystem)
         aiSystem:setRuleEngine(f.engine)
+        f.turnSystem:consumePlayerAction({entity = f.playerId, action = "test"})
         aiSystem:update(f.world, 0)
         assertEqual(#f.engine.abilityUses, 0)
         assertEqual(f.counts.moves, 0)
@@ -697,11 +738,46 @@ return function(register)
         assertEqual(restCalls[1].enemyInSight, false)
         assertEqual(f.counts.playerTurnEnds, 1)
 
-        f.events:emit("TurnEnd", {})
+        endEnemyTurn(f.world)
         blocked = true
         f.inputSystem:handleWait()
         assertEqual(#restCalls, 1, "blocked wait must not restore resources")
         assertEqual(f.counts.playerTurnEnds, 2)
+    end)
+
+    register("waiting discards an uncommitted movement buffer before enemy phase", function()
+        local f = createFixture()
+        f.inputSystem:handleKey("right")
+        assertEqual(#f.inputSystem.keyBuffer, 1, "direction waits for the short input buffer")
+
+        f.inputSystem:handleKey("space")
+        assertEqual(f.turnSystem:getPhase(), "enemy")
+        assertEqual(f.counts.playerTurnEnds, 1, "wait consumes the player action")
+        assertEqual(#f.inputSystem.keyBuffer, 0, "the wait supersedes buffered movement")
+
+        f.inputSystem:update(f.world, f.inputSystem.keyBufferWindow)
+        assertEqual(f.counts.moves, 0, "the superseded move must not be emitted in enemy phase")
+        assertEqual(f.inputSystem:handleMove({dx = 1, dy = 0}), false,
+            "direct input is rejected during enemy phase")
+        f.events:emit("MoveAttempt", {
+            entity = f.playerId, dx = 1, dy = 0, isPlayer = true,
+        })
+        assertEqual(f.world:getComponent(f.playerId, "Position").x, 2,
+            "MovementSystem rejects direct out-of-phase attempts too")
+    end)
+
+    register("auto-move cannot spend a free step during enemy phase", function()
+        local f = createFixture()
+        f.inputSystem:startAutoMove({
+            {x = 2, y = 2}, {x = 3, y = 2}, {x = 4, y = 2},
+        }, f.playerId)
+        assertEqual(f.world:getComponent(f.playerId, "Position").x, 3)
+        assertEqual(f.turnSystem:getPhase(), "enemy")
+        assertEqual(f.counts.moves, 1)
+
+        f.inputSystem:autoMoveStep()
+        assertEqual(f.counts.moves, 1, "auto-move waits for the next player phase")
+        assertEqual(f.world:getComponent(f.playerId, "Position").x, 3)
     end)
 
     register("bump forwards a pre-resolved action token without a second control roll", function()
@@ -871,7 +947,10 @@ return function(register)
         }
         local game = assert(loadfile("src/main.lua", "t", env))()
         game.world, game.inputSystem = f.world, f.inputSystem
-        f.mapRenderer.draw = function() assertEqual(scale, 5) end
+        f.world:addSystem({
+            name = "MapRenderer",
+            draw = function() assertEqual(scale, 5) end,
+        })
         game.combatFeedback = {drawScreen = function(_, project)
             assertEqual(scale, 1, "screen feedback must run after the world pop")
             local x, y = project(24, 24)
@@ -902,40 +981,46 @@ return function(register)
 
     register("map edges block player and control-resolved actor movement", function()
         local f = createFixture({enemyPosition = {x = 2, y = 11}})
-        local renderer = require("src.systems.map_renderer")
-        f.mapRenderer.width, f.mapRenderer.height = 60, 60
-        f.mapRenderer.tiles = {}
-        for y = 1, f.mapRenderer.height do
-            f.mapRenderer.tiles[y] = {}
-            for x = 1, f.mapRenderer.width do f.mapRenderer.tiles[y][x] = 0 end
-        end
-        f.mapRenderer.isChurchMap = false
-        f.mapRenderer.isSolid = renderer.isSolid
+        setFixtureTerrainSize(f, 60, 63)
+        local terrain = f.terrain
 
         for _, edge in ipairs({
-            {0, 1}, {f.mapRenderer.width + 1, 1},
-            {1, 0}, {1, f.mapRenderer.height + 1},
+            {0, 1}, {terrain.width + 1, 1},
+            {1, 0}, {1, terrain.height + 1},
         }) do
-            assertTrue(f.mapRenderer:isSolid(edge[1], edge[2]),
+            assertTrue(terrain:isSolid(edge[1], edge[2]),
                 "out-of-bounds tiles must be solid")
         end
-        assertEqual(f.mapRenderer:isSolid(1, 1), false)
-        assertTrue(f.mapRenderer:isSolid(56, 64), "the reported forest tile must be outside the solid map")
+        assertEqual(terrain:isSolid(1, 1), false)
+        assertTrue(terrain:isSolid(56, 64), "the reported forest tile must be outside the solid map")
 
-        f.world:setComponent(f.playerId, "Position", {x = f.mapRenderer.width, y = 49})
+        f.world:setComponent(f.playerId, "Position", {x = terrain.width, y = 49})
         f.events:emit("MoveAttempt", {
             entity = f.playerId, dx = 1, dy = 0, isPlayer = true, controlResolved = true,
         })
         local playerPos = f.world:getComponent(f.playerId, "Position")
-        assertEqual(playerPos.x, f.mapRenderer.width, "player must not cross the eastern edge")
+        assertEqual(playerPos.x, terrain.width, "player must not cross the eastern edge")
 
-        f.world:setComponent(f.enemyId, "Position", {x = 56, y = 63})
+        f.world:setComponent(f.enemyId, "Position", {x = 56, y = terrain.height})
         f.events:emit("MoveAttempt", {
             entity = f.enemyId, dx = 0, dy = 1, isPlayer = false, controlResolved = true,
         })
         local enemyPos = f.world:getComponent(f.enemyId, "Position")
         assertEqual(enemyPos.x, 56)
-        assertEqual(enemyPos.y, 63, "a live actor must not cross into the reported y=64 tile")
+        assertEqual(enemyPos.y, terrain.height, "a live actor must not cross into the reported y=64 tile")
+    end)
+
+    register("input pathing reads the current Terrain after an active-map replacement", function()
+        local f = createFixture()
+        setFixtureTerrainSize(f, 5, 3)
+        assertTrue(f.inputSystem:findPath(2, 2, 4, 2, f.playerId),
+            "the first active map has a clear route")
+
+        local replacement = makeTerrain(5, 3)
+        for y = 1, replacement.height do setTerrainSolid(replacement, 3, y, true) end
+        Terrain.set(f.world, replacement)
+        assertEqual(f.inputSystem:findPath(2, 2, 4, 2, f.playerId), nil,
+            "pathing must not retain a terrain snapshot from the previous map")
     end)
 
     register("passive HUD bounds do not split explored church tiles or intercept pathing", function()
@@ -1055,7 +1140,7 @@ return function(register)
             "diagonal tween advances on both axes")
         assertPlayerCameraLock(f, "diagonal midpoint")
 
-        f.events:emit("TurnEnd", {})
+        endEnemyTurn(f.world)
         f.inputSystem:handleKey("d")
         f.inputSystem:processKeyBuffer()
         position = f.world:getComponent(f.playerId, "Position")
@@ -1073,7 +1158,7 @@ return function(register)
         assertEqual(tween.active, false)
         assertPlayerCameraLock(f, "completed interrupted movement")
 
-        f.events:emit("TurnEnd", {})
+        endEnemyTurn(f.world)
         f.inputSystem:handleKey("c")
         position = f.world:getComponent(f.playerId, "Position")
         assertEqual(position.x, 3, "next turn starts a continuous diagonal move")
@@ -1097,7 +1182,7 @@ return function(register)
             assertPlayerCameraLock(f, "path step " .. step .. " midpoint")
             f.tweenSystem:update(f.world, Config.MOVE_DURATION)
             assertPlayerCameraLock(f, "path step " .. step .. " end")
-            f.events:emit("TurnEnd", {})
+            endEnemyTurn(f.world)
             f.inputSystem:update(f.world, 0)
         end
         assertEqual(f.inputSystem.autoMoveActive, false, "path stops at the clicked tile")
@@ -1129,7 +1214,7 @@ return function(register)
         local Layout = require("src.ui.layout_2k")
         local Coordinates = require("src.core.coordinates")
         local f = createFixture({enemyPosition = {x = 21, y = 20}})
-        f.mapRenderer.width, f.mapRenderer.height = 60, 60
+        setFixtureTerrainSize(f, 60, 60)
         f.inputSystem._screenToWorldTile = require("src.systems.input")._screenToWorldTile
         f.world:setComponent(f.playerId, "Position", {x = 20, y = 20})
         f.world:addComponent(f.playerId, "Renderable", {tileIndex = 1})
@@ -1148,7 +1233,7 @@ return function(register)
         game.combatFeedback = {drawScreen = function(_, project)
             projectedX, projectedY = project(20 * 16 + 8, 19 * 16 + 8)
         end}
-        f.mapRenderer.draw = noop
+        f.world:addSystem({name = "MapRenderer", draw = noop})
         for _, case in ipairs({
             {0, 0}, {0, -1}, {0, 1}, {-1, 0}, {1, 0}, {-0.625, 0.5},
         }) do
@@ -1197,8 +1282,7 @@ return function(register)
         local Config = require("src.config")
         local Viewport = require("src.ui.viewport")
         local width, height, scale = 2560, 1440, Viewport.worldScale()
-        f.mapRenderer.width = 60
-        f.mapRenderer.height = 60
+        setFixtureTerrainSize(f, 60, 60)
         f.world:setComponent(f.playerId, "Position", {x = 21, y = 19})
         f.world:addComponent(f.playerId, "PositionTween", {
             active = true,
@@ -1272,7 +1356,7 @@ return function(register)
             assertEqual(f.engine.abilityUses[1].targetY, 19)
             assertEqual(f.counts.playerTurnEnds, 1)
 
-            f.events:emit("TurnEnd", {})
+            endEnemyTurn(f.world)
             f.engine.definitions.basic_attack.effectAreaFunc = function(_, _, x, y)
                 return {{x = x, y = y}}
             end

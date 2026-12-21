@@ -3,6 +3,7 @@ local AbilityDef = require("src.data.definitions.ability")
 local ItemDef = require("src.data.definitions.item")
 local WeaponDef = require("src.data.definitions.weapon")
 local Coordinates = require("src.core.coordinates")
+local Terrain = require("src.core.terrain")
 local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
 
 local Dagger = {}
@@ -21,22 +22,21 @@ local function sourceId(ctx)
     return ctx.source or ctx.sourceId or ctx.entity
 end
 
-local function renderer(world)
-    if world and world.getSystem then return world:getSystem("MapRenderer") end
-    return nil
+local function terrainFor(world, context)
+    return context and context.terrain or Terrain.get(world)
 end
 
-local function inBounds(map, x, y)
-    return map and x and y and x >= 1 and y >= 1
-        and x <= map.width and y <= map.height
+local function inBounds(terrain, x, y)
+    return terrain and x and y and x >= 1 and y >= 1
+        and x <= terrain.width and y <= terrain.height
 end
 
-local function isSolid(map, x, y)
-    return map and map.isSolid and map:isSolid(x, y) or false
+local function isSolid(terrain, x, y)
+    return terrain and terrain.isSolid and terrain:isSolid(x, y) or false
 end
 
-local function openTile(world, map, entityId, x, y)
-    return inBounds(map, x, y) and not isSolid(map, x, y)
+local function openTile(world, terrain, entityId, x, y)
+    return inBounds(terrain, x, y) and not isSolid(terrain, x, y)
         and not tileHasBlocker(world, entityId, x, y)
 end
 
@@ -162,16 +162,17 @@ end
 local function validateDaggerDash(engine, ctx)
     local source = sourceId(ctx)
     local pos = position(engine.world, source)
-    local map = renderer(engine.world)
+    local terrain = terrainFor(engine.world, ctx)
     local tx, ty = ctx.targetX, ctx.targetY
-    if not pos or not inBounds(map, tx, ty) then return false, "目标位置无效" end
+    if not pos or not inBounds(terrain, tx, ty) then return false, "目标位置无效" end
     local range = distance(pos.x, pos.y, tx, ty)
     if range < 1 or range > 3 then return false, "碎步最多移动三格" end
     local deltaX, deltaY = math.abs(tx - pos.x), math.abs(ty - pos.y)
     if deltaX > 0 and deltaY > 0 and deltaX ~= deltaY then
         return false, "碎步只能沿八个方向直线突进"
     end
-    if not Coordinates.hasLineOfSight(pos.x, pos.y, tx, ty, function(x, y) return isSolid(map, x, y) end) then
+    if not Coordinates.hasLineOfSight(pos.x, pos.y, tx, ty,
+        function(x, y) return isSolid(terrain, x, y) end) then
         return false, "突进路径被遮挡"
     end
     local dx = tx > pos.x and 1 or (tx < pos.x and -1 or 0)
@@ -179,9 +180,9 @@ local function validateDaggerDash(engine, ctx)
     local x, y = pos.x, pos.y
     for _ = 1, range do
         local nx, ny = x + dx, y + dy
-        if not openTile(engine.world, map, source, nx, ny) then return false, "突进路径被阻挡" end
+        if not openTile(engine.world, terrain, source, nx, ny) then return false, "突进路径被阻挡" end
         if dx ~= 0 and dy ~= 0 and not Coordinates.canDiagonalMove(x, y, dx, dy, function(px, py)
-            return isSolid(map, px, py) or tileHasBlocker(engine.world, source, px, py)
+            return isSolid(terrain, px, py) or tileHasBlocker(engine.world, source, px, py)
         end) then return false, "无法斜穿阻挡" end
         x, y = nx, ny
     end
@@ -198,9 +199,9 @@ end
 local function validateDaggerEscape(engine, ctx)
     local source = sourceId(ctx)
     local pos = position(engine.world, source)
-    local map = renderer(engine.world)
+    local terrain = terrainFor(engine.world, ctx)
     local tx, ty = ctx.targetX, ctx.targetY
-    if not pos or not inBounds(map, tx, ty) then return false, "落点无效" end
+    if not pos or not inBounds(terrain, tx, ty) then return false, "落点无效" end
     local closeEnemies = 0
     for dy = -1, 1 do
         for dx = -1, 1 do
@@ -212,8 +213,9 @@ local function validateDaggerEscape(engine, ctx)
     local maxRange = 4 - closeEnemies
     local actualRange = distance(pos.x, pos.y, tx, ty)
     if actualRange < 1 or actualRange > maxRange then return false, "附近敌人限制了跃迁距离" end
-    if not openTile(engine.world, map, source, tx, ty) then return false, "落点被阻挡" end
-    if not Coordinates.hasLineOfSight(pos.x, pos.y, tx, ty, function(x, y) return isSolid(map, x, y) end) then
+    if not openTile(engine.world, terrain, source, tx, ty) then return false, "落点被阻挡" end
+    if not Coordinates.hasLineOfSight(pos.x, pos.y, tx, ty,
+        function(x, y) return isSolid(terrain, x, y) end) then
         return false, "落点不在视线内"
     end
     return true

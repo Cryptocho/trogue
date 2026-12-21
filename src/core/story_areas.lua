@@ -1,15 +1,10 @@
 -- Pure collision helpers shared by story-map transitions and focused tests.
+local Terrain = require("src.core.terrain")
+
 local Areas = {}
 
 function Areas.mapIsSolid(area, mapData, x, y)
-    if type(x) ~= "number" or type(y) ~= "number" or x % 1 ~= 0 or y % 1 ~= 0
-        or not mapData or y < 1 or y > #mapData or x < 1 or x > #mapData[y] then
-        return true
-    end
-    local char = mapData[y]:sub(x, x)
-    if area == "forest" then return char == "#" or char == "^" or char == "+" end
-    if area == "church" then return char ~= "." and char ~= "E" end
-    return char == "#"
+    return Terrain.isSolidAt(mapData, area, x, y)
 end
 
 local function objectAt(scene, x, y)
@@ -22,10 +17,13 @@ end
 -- Prefer the authored entrance/return cell; if it has become blocked, choose
 -- the nearest deterministic passable cell without landing on an actor or prop.
 function Areas.findSafePosition(area, mapData, scene, state, preferred)
+    local terrain = Terrain.create(mapData, area)
+    if not terrain then return nil end
+
     local function blocked(x, y)
-        if Areas.mapIsSolid(area, mapData, x, y) then return true end
+        if terrain:isSolid(x, y) then return true end
         -- The forest entrance/exit is a transition trigger, never a landing.
-        if area == "forest" and mapData[y]:sub(x, x) == "E" then return true end
+        if area == "forest" and terrain:isEntranceTile(x, y) then return true end
         local object = objectAt(scene, x, y)
         if object and object.solid then return true end
         if state then
@@ -81,36 +79,15 @@ function Areas.remapBuffSources(buffStorage, remapped, liveEntities)
 end
 
 function Areas.attach(game, copyTable, copyMapData)
-    function game:_captureStoryArea(entryPosition)
-        if not self.story or not self.world then return nil end
-        local area = self.currentMapType
-        local renderer = self:getSystem("MapRenderer")
-        local fog = self:getSystem("FogOfWar")
-        local player = self:getPlayerId()
-        local position = player and self.world:getComponent(player, "Position")
-        local state = {
-            mapData = copyMapData(renderer and renderer.savedMapData),
-            treeVariantMap = copyTable(renderer and renderer.treeVariantMap or {}),
-            grassVariantMap = copyTable(renderer and renderer.grassVariantMap or {}),
-            bushVariantMap = copyTable(renderer and renderer.bushVariantMap or {}),
-            explored = fog and copyTable(fog.explored) or nil,
-            entities = {},
-            entityIds = {},
-            entryPos = copyTable(entryPosition or position),
-            scene = copyTable(self.storyScene),
-            bossId = self.bossSpawn and (self.bossSpawn.entity or self.bossSpawn.entityId),
-        }
-        if not state.mapData then return nil end
-
+    function game:_removeAreaEntities(player, state)
         local storage = self.world:getEntities()
         for _, result in ipairs(self.world:query({"Position"})) do
             if result.id ~= player then
                 local components = storage[result.id]
                 if components and not components.ShouldDespawn then
-                    if not components.StoryObject then
+                    if state and not (self.story and components.StoryObject) then
                         local snapshot = copyTable(components)
                         snapshot.PositionTween = nil
-                        snapshot.ShouldDespawn = nil
                         state.entities[#state.entities + 1] = snapshot
                         state.entityIds[#state.entities] = result.id
                     end
@@ -119,29 +96,47 @@ function Areas.attach(game, copyTable, copyMapData)
             end
         end
         self.world:processDespawns()
-        self.storyAreaStates[area] = state
-        if area == "forest" then
-            self.forestState = state
-            self.bossSpawn = self.bossSpawn and copyTable(self.bossSpawn) or nil
-        end
+    end
+
+    function game:_captureArea(entryPosition)
+        local terrain = self:_getAreaTerrain()
+        local player = self:getPlayerId()
+        if not terrain or not player then return nil end
+        local renderer = self:getSystem("MapRenderer")
+        local fog = self:getSystem("FogOfWar")
+        local state = {
+            mapData = copyMapData(terrain.mapData),
+            treeVariantMap = copyTable(renderer and renderer.treeVariantMap),
+            grassVariantMap = copyTable(renderer and renderer.grassVariantMap),
+            bushVariantMap = copyTable(renderer and renderer.bushVariantMap),
+            explored = fog and copyTable(fog.explored),
+            fogViewRange = fog and fog.viewRange,
+            entities = {},
+            entityIds = {},
+            entryPos = copyTable(entryPosition or self.world:getComponent(player, "Position")),
+            scene = copyTable(self.storyScene),
+            bossSpawn = copyTable(self.bossSpawn),
+        }
+        self:_removeAreaEntities(player, state)
+        self.storyAreaStates[self.currentMapType] = state
         return state
     end
 
-    function game:_restoreStoryAreaEntities(state)
+    function game:_restoreAreaEntities(state)
         local remapped = {}
         for index, components in ipairs(state.entities or {}) do
             local spawned = self.world:spawn(copyTable(components))
             remapped[state.entityIds[index]] = spawned
         end
-        self:_sanitizeStoryBuffSources(remapped)
-        if state.bossId and remapped[state.bossId] and self.bossSpawn then
-            self.bossSpawn.entity = remapped[state.bossId]
-            self.bossSpawn.entityId = remapped[state.bossId]
+        self:_remapAreaBuffSources(remapped)
+        self.bossSpawn = copyTable(state.bossSpawn)
+        if self.bossSpawn then
+            local bossId = remapped[self.bossSpawn.entity or self.bossSpawn.entityId]
+            self.bossSpawn.entity, self.bossSpawn.entityId = bossId, bossId
         end
-        return remapped
     end
 
-    function game:_sanitizeStoryBuffSources(remapped)
+    function game:_remapAreaBuffSources(remapped)
         Areas.remapBuffSources(
             self.world:getComponentStorage("Buffs"), remapped, self.world:getEntities())
     end

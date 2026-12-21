@@ -3,6 +3,7 @@
 local Layout = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
 local Names = require("src.ui.names")
+local Content = require("src.core.content")
 local Viewport = require("src.ui.viewport")
 local Ability = require("src.data.definitions.ability")
 local Items = require("src.data.definitions.item")
@@ -10,6 +11,11 @@ local LimbDamage = require("src.components.limb_damage")
 local P, text = Skin.PAL, Skin.text
 
 local GameHUD = {BUFF_ICONS = Names.BUFF_ICONS}
+
+local function abilityDefinition(engine, id)
+    local runtime = engine and engine.getAbilityDef and engine:getAbilityDef(id)
+    return runtime or Ability.builtin[id]
+end
 
 local function fill(g, x, y, w, h, color, alpha)
     if w <= 0 or h <= 0 then return end
@@ -67,7 +73,8 @@ local function drawObjective(g, game)
     local box = Layout.OBJECTIVE
     local church = game.currentMapType == "church"
     local village = game.currentMapType == "village"
-    local location = church and "教堂" or (village and "索尔比" or "森林")
+    local area = Content.get().areas[game.currentMapType]
+    local location = (area and area.name) or (church and "教堂" or (village and "索尔比" or "森林"))
     local goal = church and "走向出口，返回森林" or (village and "在篝火旁稍作休整" or
         (game.bossDefeated and "蓝狼已伏，继续探索" or
         (game.visibleBoss and "击败狂怒蓝狼" or "追踪林中的狂怒蓝狼")))
@@ -242,7 +249,7 @@ end
 
 local function drawSkillHint(g, engine, playerId, id, index, unlocked, cooldown, charges, reason)
     local b = Layout.SKILL_HINT
-    local def = Ability.builtin[id]
+    local def = abilityDefinition(engine, id)
     if not def then return end
     local cost = Names.skillCost(engine, playerId, def)
     local note = "快捷键 " .. index
@@ -252,11 +259,11 @@ local function drawSkillHint(g, engine, playerId, id, index, unlocked, cooldown,
             (cooldown > 0 and (" · " .. cooldown .. " 回合后恢复") or "")
     elseif cooldown > 0 then note = "还需 " .. cooldown .. " 回合"
     elseif reason == "Not enough energy" then note = "精力不足" end
-    local lines = Skin.wrap(def.description, b.w - 52, 21)
+    local lines = Skin.wrap(def.description or "", b.w - 52, 21)
     local height = math.max(b.h, 136 + #lines * 32)
     local y = b.y + b.h - height
     marginalia(b.x, y, b.w, height)
-    text(g, Names.SKILL[id], b.x + 26, y + 22, 230, 26, P.text)
+    text(g, Names.SKILL[id] or id, b.x + 26, y + 22, 230, 26, P.text)
     text(g, note, b.x + 236, y + 26, b.w - 262, 20, P.brassHi, "right")
     text(g, string.format("精力 %d　冷却 %d 回合", cost, def.cooldown or 0),
         b.x + 26, y + 69, b.w - 52, 21, P.info)
@@ -275,8 +282,9 @@ local function drawHotbar(g, game, ability, playerId, mx, my)
         local unlocked = ability.abilities and ability.abilities[id] == true
         local info = unlocked and game.ruleEngine and game.ruleEngine:getAbilityInfo(playerId, id) or nil
         local cd = (info and info.currentCooldown) or (ability.cooldowns and ability.cooldowns[id]) or 0
-        local def = Ability.builtin[id]
+        local def = abilityDefinition(game.ruleEngine, id)
         local maxCharges = def and def.maxCharges
+        local cooldownDuration = def and def.cooldown or 0
         local charges = maxCharges and maxCharges > 0 and ((ability.charges and ability.charges[id]) or maxCharges)
         local hovered = mx >= slot.x and mx < slot.x + slot.w and my >= Layout.HOTBAR_LABEL.y and my < slot.y + slot.h
         local active = selected == id
@@ -289,7 +297,8 @@ local function drawHotbar(g, game, ability, playerId, mx, my)
             elseif cd > 0 and (not charges or charges == 0) then
                 fill(g, slot.x + 4, slot.y + 4, 64, 64, P.outline, 0.56)
                 if not charges then
-                    fill(g, slot.x + 6, slot.y + 62, math.floor(60 * fraction(cd, def.cooldown)), 4, P.brassHi)
+                    fill(g, slot.x + 6, slot.y + 62,
+                        math.floor(60 * fraction(cd, cooldownDuration)), 4, P.brassHi)
                 end
                 text(g, tostring(cd), slot.x, slot.y + 21, slot.w, 28, P.text, "center", true)
             elseif info and not info.canUse then

@@ -137,6 +137,9 @@ local ITEMS = {
 local function realBag()
     local world = require("src.core.ecs").createWorld()
     world.eventBus = require("src.core.events").createEventBus()
+    local turnSystem = {}
+    for k, v in pairs(require("src.systems.turn")) do turnSystem[k] = v end
+    world:addSystem(turnSystem)
     world.ruleEngine = require("src.core.rule_engine").createRuleEngine(world, world.eventBus)
     local inventorySystem = {}
     for k, v in pairs(require("src.systems.inventory_system")) do inventorySystem[k] = v end
@@ -149,6 +152,11 @@ local function realBag()
     assert(key)
     InventoryUI:resetCursor()
     return world, id, inv, key, inventorySystem
+end
+
+local function endEnemyTurn(world)
+    local turnSystem = world:getSystem("TurnSystem")
+    assertTrue(turnSystem and turnSystem:endEnemyTurn(), "an enemy phase should be active")
 end
 
 local function assertFootprint(inv, key, row, col)
@@ -359,7 +367,7 @@ return function(register)
             assertEqual(uses, 0)
             assertEqual(hp.hp, 30)
             assertEqual(inv.slots[1][2], 2)
-            world.eventBus:emit("TurnEnd", {})
+            endEnemyTurn(world)
         end
         clickBag(world, 1, 2, 2)
         clickBag(world, 1, 2, 2)

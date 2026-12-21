@@ -75,13 +75,6 @@ end
 
 local builtin = {
     -- Weapons
-    weapon_greatsword = createItemDef({
-        id = "weapon_greatsword", name = "Greatsword",
-        type = ItemType.WEAPON, gridWidth = 2, gridHeight = 1,
-        weaponId = "greatsword", equipSlot = EquipSlot.MAIN_HAND,
-        tags = {"weapon", "greatsword", "two-handed"},
-        rarity = Rarity.UNCOMMON, description = "A heavy two-handed sword",
-    }),
     weapon_shortsword = createItemDef({
         id = "weapon_shortsword", name = "Shortsword",
         type = ItemType.WEAPON, gridWidth = 1, gridHeight = 2,
@@ -93,13 +86,6 @@ local builtin = {
         type = ItemType.WEAPON, gridWidth = 2, gridHeight = 1,
         weaponId = "battle_axe", equipSlot = EquipSlot.MAIN_HAND,
         rarity = Rarity.UNCOMMON, description = "A heavy axe that cleaves through armor",
-    }),
-    weapon_dagger = createItemDef({
-        id = "weapon_dagger", name = "Dagger",
-        type = ItemType.WEAPON, gridWidth = 1, gridHeight = 1,
-        weaponId = "dagger", equipSlot = EquipSlot.MAIN_HAND,
-        tags = {"weapon", "dagger", "one-handed"},
-        rarity = Rarity.COMMON, description = "A fast, lightweight stabbing weapon",
     }),
     weapon_spear = createItemDef({
         id = "weapon_spear", name = "Spear",
@@ -188,6 +174,31 @@ local builtin = {
         rarity = Rarity.COMMON, description = "Heavy interlocking chain armor",
     }),
 }
+
+local content = require("src.core.content").get()
+local origins = content.origins and content.origins.items or {}
+for key, definition in pairs(content.items or {}) do
+    local origin = origins[key] or "unknown plugin source"
+    assert(type(definition) == "table",
+        origin .. ": item catalog entry must be a table: " .. tostring(key))
+    assert(type(definition.id) == "string" and definition.id ~= "",
+        origin .. ": item catalog entry requires an id: " .. tostring(key))
+    assert(key == definition.id,
+        origin .. ": item catalog key/id mismatch: " .. tostring(key) .. " ~= " .. definition.id)
+    assert(not builtin[key],
+        origin .. ": item id '" .. key .. "' collides with built-in definition")
+    builtin[key] = createItemDef(definition)
+end
+
+local WeaponDef = require("src.data.definitions.weapon")
+for itemId, definition in pairs(builtin) do
+    if definition.weaponId then
+        local origin = origins[itemId] or "built-in definitions"
+        assert(WeaponDef.builtin[definition.weaponId],
+            origin .. ": item '" .. itemId .. "' references unknown weapon: "
+                .. tostring(definition.weaponId))
+    end
+end
 
 -- Weighted loot tables for death drops
 local LootTable = {

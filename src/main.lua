@@ -3,26 +3,16 @@ local ECS = require("src.core.ecs")
 local EventBusModule = require("src.core.events")
 local PrototypeManagerModule = require("src.utils.prototype")
 local RuleEngineModule = require("src.core.rule_engine")
-local TurnSystem = require("src.systems.turn")
-local MovementSystem = require("src.systems.movement")
-local CombatSystem = require("src.systems.combat")
-local AISystem = require("src.systems.ai")
-local InputSystem = require("src.systems.input")
 local MapRenderer = require("src.systems.map_renderer")
 local RenderSystem = require("src.systems.render")
-local WeaponSystem = require("src.systems.weapon_system")
-local InventorySystemModule = require("src.systems.inventory_system")
 local MapGenerator = require("src.utils.map_generator")
-local TweenSystem = require("src.systems.tween_system")
 local InventoryUI = require("src.systems.inventory_ui")
-local FogOfWar = require("src.systems.fog_of_war")
-local Greatsword = require("src.core.greatsword")
-local Dagger = require("src.core.dagger")
-local WolfAbilities = require("src.core.wolf_abilities")
-local BanditAbilities = require("src.core.bandit_abilities")
 local BossPlacement = require("src.core.boss_placement")
 local ForestPassage = require("src.core.forest_passage")
 local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
+local Terrain = require("src.core.terrain")
+local Content = require("src.core.content")
+local RunSystems = require("src.core.run_systems")
 local Progression = require("src.core.progression")
 local Recovery = require("src.systems.recovery")
 local CombatFeedback = require("src.systems.combat_feedback")
@@ -124,20 +114,17 @@ local function isWorldPointerBlocked(x, y)
     return Layout2K.inside(Layout2K.CONSOLE, x, y)
 end
 
-local function createSystemInstance(systemDefinition)
-    return copyTable(systemDefinition)
-end
-
 local RUN_STATE_FIELDS = {
     "world", "events", "prototypes", "turnSystem", "inputSystem", "ruleEngine",
     "progression", "recovery", "combatFeedback", "weaponSystem", "selectedAbility",
     "inventoryVisible", "gameState", "runId", "enemiesKilled", "bossDefeated",
     "levelReached", "turnCount", "runSummary", "bossSpawn", "visibleBoss",
-    "bossSighted", "currentMapType", "churchEntrancePos", "playerReturnPos",
-    "lastMapData", "lastEnemySpawns", "forestState", "initialItemSpawnCount",
+    "bossSighted", "currentMapType", "churchEntrancePos",
+    "lastEnemySpawns", "initialItemSpawnCount",
     "lastCameraX", "lastCameraY", "lastWorldScale", "lastWorldWidth", "lastWorldHeight", "playerId",
     "hoveredTile", "hoveredEntity", "_blockedChurchEntry", "_blockedVillageEntry",
-    "savedFogViewRange", "villageEntrancePos", "story", "storyScene",
+    "_storyAbilityStarts",
+    "villageEntrancePos", "story", "storyScene",
     "storyAreaStates", "storyClock", "storyIntro", "storyAction", "storyFocus",
     "pendingStoryInteraction", "storyVictoryUntil", "storyRunStarted", "_storySceneSignature",
 }
@@ -173,11 +160,7 @@ local game = {
     currentMapType = "forest",
     churchEntrancePos = {x = 25, y = 25},
     villageEntrancePos = nil,
-    savedFogViewRange = nil,
-    playerReturnPos = nil,
-    lastMapData = nil,
     lastEnemySpawns = nil,
-    forestState = nil,
     forestItemTypes = FOREST_ITEM_TYPES,
     initialItemSpawnCount = 0,
     smokeMode = false,
@@ -260,7 +243,6 @@ function game:_clearTransitionTransients()
     if self.inputSystem then
         local input = self.inputSystem
         input.pendingClickTarget = nil
-        input._playerTurnEndRequested = false
         input.showInventoryUI = false
         input:clearRenderedCamera()
     end
@@ -268,54 +250,64 @@ function game:_clearTransitionTransients()
     InventoryUI:resetCursor()
 end
 
-function game:_captureForestState(mapRenderer, fogOfWar, playerId)
-    local state = {
-        mapData = copyMapData(mapRenderer.savedMapData),
-        treeVariantMap = copyTable(mapRenderer.treeVariantMap),
-        grassVariantMap = copyTable(mapRenderer.grassVariantMap),
-        bushVariantMap = copyTable(mapRenderer.bushVariantMap),
-        explored = fogOfWar and copyTable(fogOfWar.explored) or nil,
-        entities = {},
-        entityIds = {}, -- Parallel array: entities stays a list of plain component tables.
-        bossId = self.bossSpawn and (self.bossSpawn.entity or self.bossSpawn.entityId),
-    }
-    if not state.mapData then return nil end
-
-    local entityStorage = self.world:getEntities()
-    for _, result in ipairs(self.world:query({"Position"})) do
-        if result.id ~= playerId then
-            local components = entityStorage[result.id]
-            if components and not components.ShouldDespawn then
-                local snapshot = copyTable(components)
-                snapshot.PositionTween = nil
-                snapshot.ShouldDespawn = nil
-                state.entities[#state.entities + 1] = snapshot
-                state.entityIds[#state.entities] = result.id
-                self.world:despawn(result.id, "map_switch")
-            end
-        end
-    end
-    self.world:processDespawns()
-    return state
+function game:_getAreaTerrain()
+    local terrain = Terrain.get(self.world)
+    if terrain then return terrain end
+    local renderer = self:getSystem("MapRenderer")
+    if renderer then return Terrain.set(self.world, renderer.terrain) end
 end
 
-function game:_restoreForestEntities(state)
-    local restored = {}
-    for index, components in ipairs(state.entities) do
-        restored[state.entityIds[index]] = self.world:spawn(copyTable(components))
+function game:_loadAreaMap(renderer, area, mapData, state)
+    local rows = copyMapData(mapData)
+    renderer:loadMap(rows, area)
+    renderer.savedMapData = rows
+    if state then
+        renderer.treeVariantMap = copyTable(state.treeVariantMap or renderer.treeVariantMap)
+        renderer.grassVariantMap = copyTable(state.grassVariantMap or renderer.grassVariantMap)
+        renderer.bushVariantMap = copyTable(state.bushVariantMap or renderer.bushVariantMap)
     end
-    if self.bossSpawn then
-        self.bossSpawn.entity = restored[state.bossId]
-        self.bossSpawn.entityId = restored[state.bossId]
-    end
+    local terrain = Terrain.set(self.world, renderer.terrain)
+    self.churchEntrancePos = terrain.entrancePos
+    self.villageEntrancePos = terrain.villageEntrancePos
+    return terrain
+end
 
-    -- Resolve references only once every source exists, including self-buffs,
-    -- cross-actor buffs and effects still ticking on the persistent player.
-    for _, buffs in pairs(self.world:getComponentStorage("Buffs") or {}) do
-        for _, buff in pairs(buffs.activeBuffs or {}) do
-            if restored[buff.source] then buff.source = restored[buff.source] end
-        end
+function game:_restoreAreaFog(explored, viewRange)
+    local fog = self:getSystem("FogOfWar")
+    if fog then
+        local terrain = Terrain.get(self.world)
+        fog:loadMap(terrain.width, terrain.height)
+        if explored then fog.explored = copyTable(explored) end
+        fog.viewRange = viewRange or fog.viewRange
+        fog:update(self.world, 0)
     end
+end
+
+function game:_finishAreaTransition(playerId, position, state)
+    self.world:setComponent(playerId, "Position", copyTable(position))
+    self:_clearTransitionTransients()
+    self:_resetPositionTween(playerId, position)
+    local viewRange = state and state.fogViewRange
+    if self.currentMapType == "thorsby" then
+        local terrain = Terrain.get(self.world)
+        viewRange = math.max(terrain.width, terrain.height)
+    end
+    self:_restoreAreaFog(state and state.explored, viewRange)
+    self:updateVisibleBoss()
+end
+
+function game:_findForestReturn(terrain, entrance, playerId)
+    -- Reserve a landing while the live spatial index can still check blockers.
+    return ForestPassage.findReturnTile(terrain.mapData, entrance,
+        function(x, y) return tileHasBlocker(self.world, playerId, x, y) end)
+end
+
+local function passageSpawn(area, mapData)
+    local terrain = Terrain.create(mapData, area)
+    if not terrain then return nil end
+    local exit = terrain.exitPos
+    if exit then return {x = exit.x, y = exit.y - 1} end
+    if area == "church" then return {x = 15, y = 28} end
 end
 
 function game:failRuntimeSmoke(message)
@@ -471,11 +463,7 @@ function game:initializeFreshRun()
     self.currentMapType = story.area or "village"
     self.churchEntrancePos = nil
     self.villageEntrancePos = nil
-    self.savedFogViewRange = nil
-    self.playerReturnPos = nil
-    self.lastMapData = nil
     self.lastEnemySpawns = nil
-    self.forestState = nil
     self.initialItemSpawnCount = 0
     self.lastCameraX = nil
     self.lastCameraY = nil
@@ -505,13 +493,8 @@ function game:initializeFreshRun()
     self.events = EventBusModule.createEventBus()
     self.world.eventBus = self.events
     self.prototypes = PrototypeManagerModule.createPrototypeManager(self.world)
-    self.prototypes:load("src.data.prototypes.entities")
     self.ruleEngine = RuleEngineModule.createRuleEngine(self.world, self.events)
     self.world.ruleEngine = self.ruleEngine
-    Greatsword.register(self.ruleEngine)
-    Dagger.register(self.ruleEngine)
-    WolfAbilities.register(self.ruleEngine)
-    BanditAbilities.register(self.ruleEngine)
 
     local candidate = {
         storyArea = self.currentMapType,
@@ -522,7 +505,12 @@ function game:initializeFreshRun()
         playerX = initialScene.spawn and initialScene.spawn.x or 20,
         playerY = initialScene.spawn and initialScene.spawn.y or 13,
     }
-    local ok, initError = pcall(initGameWorld, nextRunId, candidate)
+    local ok, initError = pcall(function()
+        local content = Content.get()
+        self.prototypes:load("src.data.prototypes.entities")
+        RunSystems.installContent(self.ruleEngine, content)
+        initGameWorld(nextRunId, candidate)
+    end)
     if not ok then
         for _, field in ipairs(RUN_STATE_FIELDS) do self[field] = previous[field] end
         error(initError, 0)
@@ -712,31 +700,27 @@ function love.update(dt)
         game.world:processDespawns()
 
         if isGameplayAllowed() then
-            local mapRenderer = game:getSystem("MapRenderer")
+            local terrain = game:_getAreaTerrain()
             local players = game.world:query({"Player", "Position"})
-            if #players > 0 and mapRenderer then
+            if #players > 0 and terrain then
                 local pos = players[1].components.Position
                 if game.currentMapType == "forest" then
-                    if mapRenderer.entrancePos and pos.x == mapRenderer.entrancePos.x and
-                       pos.y == mapRenderer.entrancePos.y then
+                    if terrain.entrancePos and pos.x == terrain.entrancePos.x and
+                       pos.y == terrain.entrancePos.y then
                         if not game._blockedChurchEntry then game:loadChurchMap() end
                     else
                         game._blockedChurchEntry = false
                     end
-                    if mapRenderer.villageEntrancePos and pos.x == mapRenderer.villageEntrancePos.x and
-                       pos.y == mapRenderer.villageEntrancePos.y then
+                    if terrain.villageEntrancePos and pos.x == terrain.villageEntrancePos.x and
+                       pos.y == terrain.villageEntrancePos.y then
                         if not game._blockedVillageEntry then game:loadVillageMap() end
                     else
                         game._blockedVillageEntry = false
                     end
-                elseif game.currentMapType == "church" then
-                    local exitPos = mapRenderer.exitPos
-                    if exitPos and pos.x == exitPos.x and pos.y == exitPos.y then
+                elseif terrain:isExitTile(pos.x, pos.y) then
+                    if game.currentMapType == "church" then
                         game:returnFromChurch()
-                    end
-                elseif game.currentMapType == "thorsby" then
-                    local exitPos = mapRenderer.exitPos
-                    if exitPos and pos.x == exitPos.x and pos.y == exitPos.y then
+                    elseif game.currentMapType == "thorsby" then
                         game:returnFromVillage()
                     end
                 end
@@ -789,120 +773,6 @@ function love.update(dt)
     end
 end
 
-function game:loadChurchMap()
-    if self.currentMapType ~= "forest" then return end
-    if self.story then
-        local arrived = self:arriveStoryArea("church")
-        self._blockedChurchEntry = not arrived
-        return arrived
-    end
-    local players = self.world:query({"Player", "Position"})
-    if #players == 0 then return end
-
-    local mapRenderer = self:getSystem("MapRenderer")
-    if not mapRenderer then return end
-    -- The forest is frozen inside the church. Reserve a landing before
-    -- despawning anything, while the live spatial index can check blockers.
-    local safeReturnPos = ForestPassage.findReturnTile(
-        mapRenderer.savedMapData, mapRenderer.entrancePos or self.churchEntrancePos,
-        function(x, y) return tileHasBlocker(self.world, players[1].id, x, y) end)
-    if not safeReturnPos then
-        -- Stay in the intact forest; retry only after stepping off and back on.
-        self._blockedChurchEntry = true
-        return false
-    end
-
-    local fogOfWar = self:getSystem("FogOfWar")
-    local forestState = self:_captureForestState(mapRenderer, fogOfWar, players[1].id)
-    if not forestState then return end
-
-    self.playerReturnPos = safeReturnPos
-    self.forestState = forestState
-    self.lastMapData = copyMapData(forestState.mapData)
-    self.visibleBoss = nil
-    if self.bossSpawn then
-        self.bossSpawn.entity, self.bossSpawn.entityId = nil, nil
-    end
-
-    local mapData = MapGenerator.generateMap("church", 30, 32)
-    local spawnX, spawnY = 15, 28
-    for y, row in ipairs(mapData) do
-        for x = 1, #row do
-            if row:sub(x, x) == "E" then
-                spawnX = x
-                spawnY = y - 1
-                break
-            end
-        end
-    end
-
-    mapRenderer:loadMap(mapData, "church")
-    local churchPosition = {x = spawnX, y = spawnY}
-    self.world:setComponent(players[1].id, "Position", churchPosition)
-    self:_clearTransitionTransients()
-    self:_resetPositionTween(players[1].id, churchPosition)
-
-    if fogOfWar then
-        fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
-        fogOfWar:update(self.world, 0)
-    end
-    self.currentMapType = "church"
-    self.lastCameraX = nil
-    self.lastCameraY = nil
-    print("Entered church")
-end
-
-function game:returnFromChurch()
-    if self.story then
-        if self.currentMapType ~= "church" then return false end
-        local forestState = self.storyAreaStates and self.storyAreaStates.forest
-        local returnPosition = self.playerReturnPos
-            or (forestState and forestState.entryPos)
-        local arrived = self:arriveStoryArea("forest", {spawn = returnPosition})
-        self._blockedChurchEntry = false
-        return arrived
-    end
-    if self.currentMapType ~= "church" or not self.playerReturnPos or not self.forestState then return end
-
-    local players = self.world:query({"Player", "Position"})
-    if #players == 0 then return end
-    local mapRenderer = self:getSystem("MapRenderer")
-    if not mapRenderer then return end
-
-    local state = self.forestState
-    local mapData = copyMapData(state.mapData)
-    local returnPos = copyTable(self.playerReturnPos)
-
-    mapRenderer:loadMap(mapData, "forest")
-    mapRenderer.savedMapData = copyMapData(mapData)
-    mapRenderer.treeVariantMap = copyTable(state.treeVariantMap)
-    mapRenderer.grassVariantMap = copyTable(state.grassVariantMap)
-    mapRenderer.bushVariantMap = copyTable(state.bushVariantMap)
-
-    self:_restoreForestEntities(state)
-
-    self.world:setComponent(players[1].id, "Position", returnPos)
-    self:_clearTransitionTransients()
-    self:_resetPositionTween(players[1].id, returnPos)
-    self.currentMapType = "forest"
-    self.lastMapData = copyMapData(mapData)
-
-    local fogOfWar = self:getSystem("FogOfWar")
-    if fogOfWar then
-        fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
-        fogOfWar.explored = copyTable(state.explored or fogOfWar.explored)
-        fogOfWar:update(self.world, 0)
-    end
-    self:updateVisibleBoss()
-
-    self.forestState = nil
-    self.playerReturnPos = nil
-    self.lastCameraX = nil
-    self.lastCameraY = nil
-    print("Returned to forest")
-end
-
-
 -- Thorsby villagers are harmless static townsfolk: Solid + Npc keep them
 -- blocking and drawn with zero turn/AI involvement.
 function game:spawnVillageNpcs()
@@ -923,127 +793,78 @@ function game:spawnVillageNpcs()
     end
 end
 
-function game:loadVillageMap()
-    if self.currentMapType ~= "forest" then return end
-    local players = self.world:query({"Player", "Position"})
-    if #players == 0 then return end
-
-    local mapRenderer = self:getSystem("MapRenderer")
-    if not mapRenderer then return end
-    local entrance = mapRenderer.villageEntrancePos or self.villageEntrancePos
-    if not entrance then return end
-    local safeReturnPos = ForestPassage.findReturnTile(
-        mapRenderer.savedMapData, entrance,
-        function(x, y) return tileHasBlocker(self.world, players[1].id, x, y) end)
-    if not safeReturnPos then
-        self._blockedVillageEntry = true
+function game:_enterForestPassage(area)
+    local playerId = self:getPlayerId()
+    local renderer = self:getSystem("MapRenderer")
+    local terrain = self:_getAreaTerrain()
+    if not playerId or not renderer or not terrain then return false end
+    local village = area == "thorsby"
+    local entrance = terrain.entrancePos or self.churchEntrancePos
+    if village then entrance = terrain.villageEntrancePos or self.villageEntrancePos end
+    if not entrance then return false end
+    local returnPosition = self:_findForestReturn(terrain, entrance, playerId)
+    if not returnPosition then
+        -- Leave the forest intact and retry only after stepping off the entrance.
+        if village then self._blockedVillageEntry = true else self._blockedChurchEntry = true end
         return false
     end
 
-    local fogOfWar = self:getSystem("FogOfWar")
-    local forestState
-    if self.story and self._captureStoryArea then
-        forestState = self:_captureStoryArea(safeReturnPos)
-    else
-        forestState = self:_captureForestState(mapRenderer, fogOfWar, players[1].id)
-    end
-    if not forestState then return end
+    local mapData = MapGenerator.generateMap(area, village and Thorsby.width or 30, village and Thorsby.height or 32)
+    local position = passageSpawn(area, mapData)
+    if not position or not self:_captureArea(returnPosition) then return false end
 
-    self.playerReturnPos = safeReturnPos
-    self.forestState = forestState
-    self.lastMapData = copyMapData(forestState.mapData)
-    self.visibleBoss = nil
-    if self.bossSpawn then
-        self.bossSpawn.entity, self.bossSpawn.entityId = nil, nil
-    end
+    self:_loadAreaMap(renderer, area, mapData)
+    self.currentMapType = area
+    self.bossSpawn = nil
+    if village then self:spawnVillageNpcs() end
+    self:_finishAreaTransition(playerId, position)
+    return true
+end
 
-    local mapData = MapGenerator.generateMap("thorsby", Thorsby.width, Thorsby.height)
-    local spawnX, spawnY = nil, nil
-    for y, row in ipairs(mapData) do
-        for x = 1, #row do
-            if row:sub(x, x) == "E" then
-                spawnX, spawnY = x, y - 1
-                break
-            end
-        end
-        if spawnX then break end
-    end
-    if not spawnX then return end
+function game:_returnFromForestPassage()
+    local state = self.storyAreaStates.forest
+    local playerId = self:getPlayerId()
+    local renderer = self:getSystem("MapRenderer")
+    if not state or not state.entryPos or not playerId or not renderer then return false end
 
-    mapRenderer:loadMap(mapData, "thorsby")
-    local villagePosition = {x = spawnX, y = spawnY}
-    self.world:setComponent(players[1].id, "Position", villagePosition)
-    self:_clearTransitionTransients()
-    self:_resetPositionTween(players[1].id, villagePosition)
-    self:spawnVillageNpcs()
+    if self.currentMapType == "thorsby" then self:_removeAreaEntities(playerId) end
+    self:_loadAreaMap(renderer, "forest", state.mapData, state)
+    self.currentMapType = "forest"
+    self:_restoreAreaEntities(state)
+    if state.scene then spawnStoryObjects(self.world, state.scene.objects) end
+    self:_finishAreaTransition(playerId, state.entryPos, state)
+    if not self.story then self.storyAreaStates.forest = nil end
+    return true
+end
 
-    if fogOfWar then
-        self.savedFogViewRange = fogOfWar.viewRange
-        fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
-        fogOfWar.viewRange = math.max(mapRenderer.width, mapRenderer.height)
-        fogOfWar:update(self.world, 0)
+function game:loadChurchMap()
+    if self.currentMapType ~= "forest" then return false end
+    if self.story then
+        local arrived = self:arriveStoryArea("church")
+        self._blockedChurchEntry = not arrived
+        return arrived
     end
-    self.currentMapType = "thorsby"
-    self.lastCameraX = nil
-    self.lastCameraY = nil
-    print("Entered Thorsby")
+    return self:_enterForestPassage("church")
+end
+
+function game:returnFromChurch()
+    if self.currentMapType ~= "church" then return false end
+    if self.story then
+        local arrived = self:arriveStoryArea("forest")
+        self._blockedChurchEntry = false
+        return arrived
+    end
+    return self:_returnFromForestPassage()
+end
+
+function game:loadVillageMap()
+    if self.currentMapType ~= "forest" then return false end
+    return self:_enterForestPassage("thorsby")
 end
 
 function game:returnFromVillage()
-    if self.currentMapType ~= "thorsby" or not self.playerReturnPos then return end
-
-    local players = self.world:query({"Player", "Position"})
-    if #players == 0 then return end
-    local mapRenderer = self:getSystem("MapRenderer")
-    if not mapRenderer then return end
-
-    local state = (self.storyAreaStates and self.storyAreaStates.forest) or self.forestState
-    if not state then return end
-    local mapData = copyMapData(state.mapData)
-    local returnPos = copyTable(self.playerReturnPos)
-
-    local playerId = players[1].id
-    for _, result in ipairs(self.world:query({"Position"})) do
-        if result.id ~= playerId then
-            self.world:despawn(result.id, "map_switch")
-        end
-    end
-    self.world:processDespawns()
-
-    mapRenderer:loadMap(mapData)
-    mapRenderer.savedMapData = copyMapData(mapData)
-    mapRenderer.treeVariantMap = copyTable(state.treeVariantMap)
-    mapRenderer.grassVariantMap = copyTable(state.grassVariantMap)
-    mapRenderer.bushVariantMap = copyTable(state.bushVariantMap)
-
-    if self.story and self._restoreStoryAreaEntities then
-        self:_restoreStoryAreaEntities(state)
-    else
-        self:_restoreForestEntities(state)
-    end
-
-    self.world:setComponent(playerId, "Position", returnPos)
-    self:_clearTransitionTransients()
-    self:_resetPositionTween(playerId, returnPos)
-    self.currentMapType = "forest"
-    self.lastMapData = copyMapData(mapData)
-    self.villageEntrancePos = mapRenderer.villageEntrancePos
-
-    local fogOfWar = self:getSystem("FogOfWar")
-    if fogOfWar then
-        fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
-        fogOfWar.explored = copyTable(state.explored or fogOfWar.explored)
-        fogOfWar.viewRange = self.savedFogViewRange or fogOfWar.viewRange
-        self.savedFogViewRange = nil
-        fogOfWar:update(self.world, 0)
-    end
-    self.forestState = state
-    self:updateVisibleBoss()
-
-    self.playerReturnPos = nil
-    self.lastCameraX = nil
-    self.lastCameraY = nil
-    print("Returned to forest from Thorsby")
+    if self.currentMapType ~= "thorsby" then return false end
+    return self:_returnFromForestPassage()
 end
 
 function love.draw()
@@ -1116,9 +937,15 @@ function love.draw()
         local function visible(tileX, tileY)
             return not fogOfWar or fogOfWar:isVisible(tileX, tileY)
         end
+        local areaDefinition = Content.get().areas[game.currentMapType]
+        -- A plugin scene without authored ground keeps the standard tile and
+        -- scenery renderer; only the village, convoy, and custom-ground areas
+        -- replace that pass with StoryArt.
+        local customGround = areaDefinition and StoryArt and StoryArt.hasCustomGround
+            and StoryArt.hasCustomGround(areaDefinition)
         local sceneArea = game.story and (game.currentMapType == "village"
-            or game.currentMapType == "convoy" or game.currentMapType == "bandit_camp"
-            or game.currentMapType == "oak_hollow")
+            or game.currentMapType == "convoy"
+            or customGround)
         local safeVillage = game.story and game.currentMapType == "village"
         local function storyVisible(tileX, tileY)
             if safeVillage then return true end
@@ -1416,14 +1243,11 @@ function game:_buildStoryArea(area)
         local scene = StoryScenes.build(view)
         return scene, nil, state
     end
-    if area == "bandit_camp" and not (state and state.scene) then
+    local areaDefinition = Content.get().areas[area]
+    if areaDefinition and areaDefinition.buildScene and not (state and state.scene) then
         local view = copyTable(self.story)
         view.area = area
         local scene = StoryScenes.build(view)
-        return scene, nil, state
-    end
-    if area == "oak_hollow" and not (state and state.scene) then
-        local scene = require("src.story.oak_hollow").build()
         return scene, nil, state
     end
 
@@ -1451,13 +1275,7 @@ function game:_buildStoryArea(area)
     if area == "church" then
         local mapData = state and copyMapData(state.mapData)
             or MapGenerator.generateMap("church", 30, 32)
-        local exit = nil
-        for y, row in ipairs(mapData) do
-            for x = 1, #row do
-                if row:sub(x, x) == "E" then exit = {x = x, y = y} end
-            end
-        end
-        local spawn = exit and {x = exit.x, y = exit.y - 1} or {x = 15, y = 28}
+        local spawn = passageSpawn(area, mapData)
         local scene = {mapData = mapData, spawn = spawn, objects = {}, enemies = {}}
         updateChurchStoryObject(scene, mapData, self.story, spawn)
         return scene, nil, state
@@ -1485,7 +1303,7 @@ function game:refreshStoryScene(force)
     if not force and self._storySceneSignature == signature then return false end
     local area = self.currentMapType
     if area ~= "village" and area ~= "convoy" and area ~= "forest" and area ~= "church"
-        and area ~= "bandit_camp" and area ~= "oak_hollow" then
+        and not Content.get().areas[area] then
         return false
     end
     local scene, reason = self:_buildStoryArea(area)
@@ -1507,16 +1325,9 @@ function game:refreshStoryScene(force)
             end
         end
         if changed then
-            renderer:loadMap(mapData, area)
-            renderer.savedMapData = copyMapData(mapData)
-            self.lastMapData = copyMapData(mapData)
             local fog = self:getSystem("FogOfWar")
-            if fog then
-                local explored = fog.explored
-                fog:loadMap(renderer.width, renderer.height)
-                fog.explored = explored or fog.explored
-                fog:update(self.world, 0)
-            end
+            self:_loadAreaMap(renderer, area, mapData)
+            self:_restoreAreaFog(fog and fog.explored)
         end
     end
 
@@ -1537,8 +1348,11 @@ function game:refreshStoryScene(force)
 end
 
 function game:arriveStoryArea(area, options)
-    if not self.story or not self.world or not self:getPlayerId() then return false, "玩家尚未出发" end
+    local playerId = self:getPlayerId()
+    if not self.story or not playerId then return false, "玩家尚未出发" end
     if type(area) ~= "string" or area == self.currentMapType then return false, "目标地点无效" end
+    local renderer = self:getSystem("MapRenderer")
+    if not renderer then return false, "地图系统不可用" end
     options = options or {}
     local scene, generated, state = self:_buildStoryArea(area)
     if not scene then return false, generated end
@@ -1553,11 +1367,9 @@ function game:arriveStoryArea(area, options)
     local priorStory = copyTable(self.story)
     local returnPosition
     if area == "church" and self.currentMapType == "forest" then
-        local renderer = self:getSystem("MapRenderer")
-        local players = self.world:query({"Player", "Position"})
-        returnPosition = renderer and players[1] and ForestPassage.findReturnTile(
-            renderer.savedMapData, renderer.entrancePos or self.churchEntrancePos,
-            function(x, y) return tileHasBlocker(self.world, players[1].id, x, y) end)
+        local terrain = self:_getAreaTerrain()
+        returnPosition = terrain and self:_findForestReturn(
+            terrain, terrain.entrancePos or self.churchEntrancePos, playerId)
         if not returnPosition then return false, "森林教堂入口旁没有安全返回格" end
     end
 
@@ -1580,37 +1392,19 @@ function game:arriveStoryArea(area, options)
         return false, "故事状态更新后没有安全落脚处"
     end
 
-    self:_captureStoryArea(returnPosition)
-
-    local renderer = self:getSystem("MapRenderer")
-    local fog = self:getSystem("FogOfWar")
-    if not renderer then return false, "地图系统不可用" end
-    renderer:loadMap(mapData, area)
-    renderer.savedMapData = copyMapData(mapData)
-    if state then
-        renderer.treeVariantMap = copyTable(state.treeVariantMap or renderer.treeVariantMap)
-        renderer.grassVariantMap = copyTable(state.grassVariantMap or renderer.grassVariantMap)
-        renderer.bushVariantMap = copyTable(state.bushVariantMap or renderer.bushVariantMap)
+    if not self:_captureArea(returnPosition) then
+        self.story = priorStory
+        return false, "当前地点地图不可用"
     end
 
+    self:_loadAreaMap(renderer, area, mapData, state)
     self.currentMapType = area
     self.storyScene = scene
-    self.lastMapData = copyMapData(mapData)
-    self.churchEntrancePos = renderer.entrancePos
-    self.villageEntrancePos = renderer.villageEntrancePos
-    if area == "forest" and generated then
-        self.bossSpawn = copyTable(generated.bossSpawn)
-        self.lastEnemySpawns = copyTable(generated.enemySpawns or {})
-    elseif state then
-        self.bossSpawn = state.scene and state.scene.bossSpawn and copyTable(state.scene.bossSpawn) or nil
-        self.lastEnemySpawns = state.scene and copyTable(state.scene.enemies or {}) or {}
-    else
-        self.bossSpawn = nil
-        self.lastEnemySpawns = copyTable(scene.enemies or {})
-    end
-
+    self.bossSpawn = nil
+    self.lastEnemySpawns = copyTable(scene.enemies or {})
     if state then
-        self:_restoreStoryAreaEntities(state)
+        self:_restoreAreaEntities(state)
+        spawnStoryObjects(self.world, scene.objects)
     else
         spawnStoryObjects(self.world, scene.objects)
         spawnStoryActors(self.prototypes, scene.enemies)
@@ -1624,38 +1418,21 @@ function game:arriveStoryArea(area, options)
             self.bossSpawn.entity, self.bossSpawn.entityId = bossId, bossId
         end
         self.initialItemSpawnCount = self:spawnGroundItems(scene.items)
-        self:_sanitizeStoryBuffSources(nil)
+        self:_remapAreaBuffSources(nil)
     end
-    if state then spawnStoryObjects(self.world, scene.objects) end
-
-    self.storyAreaStates[area] = self.storyAreaStates[area] or {
-        scene = copyTable(scene), mapData = copyMapData(mapData), entryPos = copyTable(safe),
-        entities = {}, entityIds = {},
+    local areaState = state or {
+        entryPos = copyTable(safe), entities = {}, entityIds = {},
     }
-    self.storyAreaStates[area].scene = copyTable(scene)
-    self.storyAreaStates[area].mapData = copyMapData(mapData)
+    areaState.scene = copyTable(scene)
+    areaState.mapData = copyMapData(mapData)
+    self.storyAreaStates[area] = areaState
 
-    local playerId = self:getPlayerId()
     local playerPosition = safe
     if tileHasBlocker(self.world, playerId, safe.x, safe.y) then
-        playerPosition = StoryAreas.findSafePosition(area, mapData, scene, self.storyAreaStates[area], safe)
+        playerPosition = StoryAreas.findSafePosition(area, mapData, scene, areaState, safe)
     end
     if not playerPosition then return false, "目标地点落脚格已被占用" end
-    self.world:setComponent(playerId, "Position", copyTable(playerPosition))
-    self:_clearTransitionTransients()
-    self:_resetPositionTween(playerId, playerPosition)
-    self.pendingStoryInteraction = nil
-    self.visibleBoss = nil
-    if fog then
-        fog:loadMap(renderer.width, renderer.height)
-        if state and state.explored then fog.explored = copyTable(state.explored) end
-        fog:update(self.world, 0)
-    end
-    self:updateVisibleBoss()
-    self.lastCameraX, self.lastCameraY = nil, nil
-    if area == "church" then self.playerReturnPos = returnPosition end
-    if area ~= "church" then self.playerReturnPos = nil end
-    if area == "forest" then self.forestState = self.storyAreaStates[area] end
+    self:_finishAreaTransition(playerId, playerPosition, state)
     self._storySceneSignature = storySceneSignature(self.story) .. "|map=" .. tostring(area)
     self:updateStoryFocus()
     self:playStoryCue("depart")
@@ -1817,9 +1594,8 @@ function game:approachStoryObject(id)
     end
     local distance = math.max(math.abs(position.x - object.x), math.abs(position.y - object.y))
     if distance <= 1 then return self:interactStoryObject(id) end
-    local mapRenderer = self:getSystem("MapRenderer")
     local path = self.inputSystem:findPathToAdjacent(
-        position.x, position.y, object.x, object.y, playerId, mapRenderer)
+        position.x, position.y, object.x, object.y, playerId)
     if not path or #path < 2 then return false end
     self.pendingStoryInteraction = id
     self.inputSystem:startAutoMove(path, playerId)
@@ -2224,34 +2000,19 @@ function initGameWorld(runId, candidate)
         game.ruleEngine:recalculateStats(entityId)
     end
 
-    -- Each run owns fresh system tables. These modules contain per-world state
-    -- and event listeners, so adding their singleton tables would leak across R.
-    -- At equal priority, resolve buffered movement before sampling the visible
-    -- field. Otherwise the first frame of a step paints the previous outer row.
-    for _, definition in ipairs({
-        MapRenderer, TurnSystem, InventorySystemModule, TweenSystem,
-        MovementSystem, CombatSystem, WeaponSystem, InputSystem, FogOfWar, AISystem, RenderSystem,
-    }) do
-        game.world:addSystem(createSystemInstance(definition))
-    end
+    local systems = RunSystems.installSystems(
+        game.world, game.ruleEngine, Content.get(),
+        {MapRenderer = MapRenderer, RenderSystem = RenderSystem}, copyTable)
+    local terrain = game:_loadAreaMap(systems.MapRenderer, candidate.storyArea or "forest", mapData)
 
-    local mapRenderer = game:getSystem("MapRenderer")
-    mapRenderer:loadMap(mapData, candidate.storyArea or "forest")
-    mapRenderer.savedMapData = copyMapData(mapData)
+    local fogOfWar = systems.FogOfWar
+    fogOfWar:loadMap(terrain.width, terrain.height)
 
-    local fogOfWar = game:getSystem("FogOfWar")
-    fogOfWar:loadMap(mapRenderer.width, mapRenderer.height)
+    game.turnSystem = systems.TurnSystem
+    game.inputSystem = systems.InputSystem
+    game.weaponSystem = systems.WeaponSystem
 
-    game.turnSystem = game:getSystem("TurnSystem")
-    game.inputSystem = game:getSystem("InputSystem")
-    game.weaponSystem = game:getSystem("WeaponSystem")
-    game.inputSystem:setTurnSystem(game.turnSystem)
-    game.inputSystem:setRuleEngine(game.ruleEngine)
-    game:getSystem("MovementSystem"):setRuleEngine(game.ruleEngine)
-    game:getSystem("InventorySystem"):setRuleEngine(game.ruleEngine)
-    game:getSystem("AISystem"):setRuleEngine(game.ruleEngine)
-
-    local inventorySystem = game:getSystem("InventorySystem")
+    local inventorySystem = systems.InventorySystem
     if playerId then
         local initializedLoadout = inventorySystem:initializePlayerLoadout(playerId)
         if not initializedLoadout then error("Unable to initialize the player starter loadout") end

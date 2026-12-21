@@ -1,6 +1,7 @@
 local Events = require("src.core.events")
 local Coordinates = require("src.core.coordinates")
 local ForestPassage = require("src.core.forest_passage")
+local Terrain = require("src.core.terrain")
 
 local function equal(actual, expected, message)
     if actual ~= expected then
@@ -22,7 +23,7 @@ local function makeForest(rows, storyMode)
     local map = assert(loadfile("src/systems/map_renderer.lua", "t", env))()
     local fog = assert(loadfile("src/systems/fog_of_war.lua", "t", env))()
     map.init = nil
-    map:loadMap(rows)
+    map:loadMap(rows, "forest")
     map.savedMapData = rows
     local world = require("src.core.ecs").createWorld()
     world.eventBus = Events.createEventBus()
@@ -34,10 +35,7 @@ local function makeForest(rows, storyMode)
     game.churchEntrancePos = assert(map.entrancePos)
     game.villageEntrancePos = assert(map.villageEntrancePos)
     if storyMode then
-        -- Story mode always carries a story object; the frozen forest lives in
-        -- storyAreaStates.forest and is restored through the story helpers.
         game.story = {area = "forest", phase = "camp", panel = nil}
-        game.storyAreaStates = {}
         game.storyScene = {objects = {}}
     end
     game.playerId = world:spawn({
@@ -242,6 +240,8 @@ return function(register)
 
         callbacks.update(0)
         equal(game.currentMapType, "thorsby", "trailhead did not enter Thorsby")
+        equal(Terrain.get(world), map.terrain, "the headless transition must activate terrain")
+        equal(Terrain.get(world).mapType, "thorsby")
         check(map.isVillageMap, "village renderer was not loaded")
         equal(#world:query({"Npc"}), 10, "all villagers should be spawned")
         equal(#world:query({"Actor"}), 0, "forest actors leaked into Thorsby")
@@ -254,7 +254,9 @@ return function(register)
         local pos = world:getComponent(player, "Position")
         equal(pos.x, map.exitPos.x)
         equal(pos.y, map.exitPos.y - 1)
-        check(game.forestState and game.forestState.explored, "forest state was not stashed")
+        local saved = assert(game.storyAreaStates.forest, "forest state was not stashed")
+        equal(saved.explored[9][1], true, "forest exploration was not snapshotted")
+        equal(saved.fogViewRange, 2)
         check(fog.viewRange >= map.width, "village should be fully revealed")
         check(fog:isVisible(1, 1) and fog:isVisible(map.width, map.height), "village corners hidden")
         check(map:isSolid(27, 23), "village campfire is not solid")
@@ -263,6 +265,9 @@ return function(register)
         world:setComponent(player, "Position", {x = map.exitPos.x, y = map.exitPos.y})
         callbacks.update(0)
         equal(game.currentMapType, "forest", "village exit did not restore the forest")
+        equal(Terrain.get(world), map.terrain)
+        equal(Terrain.get(world).mapType, "forest")
+        equal(game.storyAreaStates.forest, nil, "the non-story return has thawed the forest")
         check(not map.isVillageMap, "village renderer leaked back into the forest")
         equal(#world:query({"Npc"}), 0, "villagers leaked into the forest")
         equal(#world:query({"Actor"}), 2, "forest actors were not restored")
@@ -273,6 +278,8 @@ return function(register)
         check(world:getComponent(game.bossSpawn.entityId, "Stats").current.hp == 90,
             "boss state changed")
         local back = world:getComponent(player, "Position")
+        equal(back.x, saved.entryPos.x)
+        equal(back.y, saved.entryPos.y)
         equal(math.abs(back.x - game.villageEntrancePos.x)
             + math.abs(back.y - game.villageEntrancePos.y), 1,
             "player should return beside the trailhead")
@@ -315,6 +322,7 @@ return function(register)
 
         callbacks.update(0)
         equal(game.currentMapType, "thorsby", "story forest trailhead did not enter Thorsby")
+        equal(Terrain.get(world).mapType, "thorsby")
         check(game.storyAreaStates.forest, "forest was not stashed in storyAreaStates")
         check(game.storyAreaStates.forest.entities and #game.storyAreaStates.forest.entities >= 3,
             "story forest entities were not snapshotted")
@@ -329,6 +337,7 @@ return function(register)
         world:setComponent(player, "Position", {x = map.exitPos.x, y = map.exitPos.y})
         callbacks.update(0)
         equal(game.currentMapType, "forest", "story-mode village exit did not restore the forest")
+        equal(Terrain.get(world).mapType, "forest")
         equal(#world:query({"Npc"}), 0, "story-mode villagers leaked into the forest")
         equal(#world:query({"Actor"}), 2, "story forest actors were not restored")
         equal(#world:query({"InventoryItem"}), 1, "story forest ground items were not restored")
@@ -340,5 +349,29 @@ return function(register)
         check(rat and item, "fixture entities were dropped")
         callbacks.update(0)
         equal(game.currentMapType, "forest", "story return must not immediately re-enter Thorsby")
+    end)
+
+    register("blocked Thorsby return tile leaves the forest intact until the trailhead is re-entered", function()
+        local game, callbacks, map = makeForest({"^^^^^", "^EV.^", "^^^^^"})
+        local world = game.world
+        local blocker = world:spawn({Position = {x = 4, y = 2}, Solid = {}})
+        local nextId = world.nextEntityId
+        callbacks.update(0)
+        equal(game.currentMapType, "forest")
+        equal(game.storyAreaStates.forest, nil)
+        equal(Terrain.get(world), map.terrain)
+        equal(world.nextEntityId, nextId)
+        check(world:getComponent(blocker, "Solid"), "blocked entry must not despawn the forest")
+
+        world:despawn(blocker)
+        callbacks.update(0)
+        equal(game.currentMapType, "forest", "standing on the blocked trailhead must not retry")
+        world:setComponent(game.playerId, "Position", {x = 4, y = 2})
+        callbacks.update(0)
+        world:setComponent(game.playerId, "Position", {x = 3, y = 2})
+        callbacks.update(0)
+        equal(game.currentMapType, "thorsby")
+        equal(game.storyAreaStates.forest.entryPos.x, 4)
+        equal(game.storyAreaStates.forest.entryPos.y, 2)
     end)
 end

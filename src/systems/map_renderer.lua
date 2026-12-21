@@ -3,6 +3,7 @@
 
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
+local Terrain = require("src.core.terrain")
 local Viewport = require("src.ui.viewport")
 local Autotile = require("src.utils.autotile")
 local Thorsby = require("src.data.thorsby")
@@ -100,7 +101,6 @@ local MapRenderer = {
     villageFireQuads = {},
     villageFireFrame = 1,
     villageScenery = {},             -- bottom-centre anchored props, world coords
-    villageSolid = {},               -- solid[y][x] = true from prop footprints
     villageDecorImage = nil,
     villageDecals = {},              -- ground scatter quads (Decorations.png)
     villageGlowImage = nil,
@@ -253,6 +253,7 @@ end
 
 function MapRenderer:init(world)
     self.world = world
+    if self.terrain then Terrain.set(world, self.terrain) end
 
     -- Load tileset for non-floor tiles (walls, traps, etc.)
     self.tileset = love.graphics.newImage("assets/tileset.png")
@@ -438,8 +439,10 @@ end
 
 function MapRenderer:loadMap(mapData, mapType)
     self.mapType = mapType
-    self.height = #mapData
-    self.width = #mapData[1]
+    self.terrain = Terrain.create(mapData, mapType)
+    if self.world then Terrain.set(self.world, self.terrain) end
+    self.height = self.terrain.height
+    self.width = self.terrain.width
     self.treeVariantMap = {}
     self.grassVariantMap = {}
     self.bushVariantMap = {}
@@ -459,28 +462,15 @@ function MapRenderer:loadMap(mapData, mapType)
     end
     self.villageObjectMap = {}
     self.villageScenery = {}
-    self.villageSolid = {}
     self.villageCornerKeys = {}
     self.villageGlows = {}
 
-    -- Callers name the scene; legacy church maps also self-identify by '#'.
-    self.isVillageMap = mapType == "thorsby"
-    self.isChurchMap = false
-    self.entrancePos = nil
-    self.villageEntrancePos = nil
-    self.exitPos = nil
-    if not self.isVillageMap then
-        for y, row in ipairs(mapData) do
-            for x = 1, #row do
-                local char = row:sub(x, x)
-                if char == "#" then
-                    self.isChurchMap = true
-                    break
-                end
-            end
-            if self.isChurchMap then break end
-        end
-    end
+    -- Explicit scene type wins; unnamed legacy maps retain '#'-based detection.
+    self.isVillageMap = self.terrain.isVillageMap
+    self.isChurchMap = self.terrain.isChurchMap
+    self.entrancePos = self.terrain.entrancePos
+    self.villageEntrancePos = self.terrain.villageEntrancePos
+    self.exitPos = self.terrain.exitPos
 
     for y, row in ipairs(mapData) do
         self.tiles[y] = {}
@@ -501,9 +491,7 @@ function MapRenderer:loadMap(mapData, mapType)
                     tileIndex = TILE_TREE
                 else
                     tileIndex = groundChar == "," and TILE_VILLAGE_MUD or TILE_VILLAGE_GRASS
-                    if char == "E" then
-                        self.exitPos = {x = x, y = y}
-                    elseif Thorsby.objects[char] then
+                    if Thorsby.objects[char] then
                         self.villageObjectMap[y][x] = char
                     end
                 end
@@ -512,7 +500,6 @@ function MapRenderer:loadMap(mapData, mapType)
                     tileIndex = TILE_CHURCH_WALL
                 elseif char == "." or char == "E" then
                     tileIndex = TILE_CHURCH_FLOOR
-                    if char == "E" then self.exitPos = {x = x, y = y} end
                 elseif char == "x" then
                     tileIndex = TILE_EMPTY
                 else
@@ -532,10 +519,8 @@ function MapRenderer:loadMap(mapData, mapType)
                     tileIndex = TILE_GRASS
                 elseif char == "E" then
                     tileIndex = TILE_FLOOR  -- entrance is walkable floor
-                    self.entrancePos = {x = x, y = y}
                 elseif char == "V" then
                     tileIndex = TILE_FLOOR  -- Thorsby trailhead is walkable floor
-                    self.villageEntrancePos = {x = x, y = y}
                 end
             end
 
@@ -635,20 +620,10 @@ function MapRenderer:loadMap(mapData, mapType)
     if self.isVillageMap then
         -- Blocked prop footprints and bottom-centre anchored scenery entries.
         for y = 1, self.height do
-            self.villageSolid[y] = {}
-        end
-        for y = 1, self.height do
             for x = 1, self.width do
                 local char = self.villageObjectMap[y] and self.villageObjectMap[y][x]
                 if char then
-                    local def = Thorsby.objects[char]
                     local visual = self.villageObjectImages[char]
-                    for _, cell in ipairs(def.solid or {}) do
-                        local solidX, solidY = x + cell[1], y + cell[2]
-                        if self.villageSolid[solidY] then
-                            self.villageSolid[solidY][solidX] = true
-                        end
-                    end
                     if visual then
                         local image, quad = visual.image, visual.quad
                         if char == "f" and self.villageFireSheet
@@ -842,26 +817,11 @@ function MapRenderer:update(world, dt)
 end
 
 function MapRenderer:isSolid(x, y)
-    if not Coordinates.isInBounds(x, y, self.width, self.height) then
-        return true
-    end
-    local t = self.tiles[y][x]
-    if self.isVillageMap then
-        if t == TILE_TREE or t == TILE_EMPTY then return true end
-        return (self.villageSolid[y] and self.villageSolid[y][x]) == true
-    end
-    if self.isChurchMap then
-        if t == TILE_CHURCH_WALL or t == TILE_EMPTY then return true end
-        local obj = self.churchObjectMap[y] and self.churchObjectMap[y][x]
-        if obj and obj ~= "E" then return true end  -- objects are solid, exit is not
-        return false
-    end
-    return t == TILE_WALL or t == TILE_TREE or t == TILE_BUSH
+    return not self.terrain or self.terrain:isSolid(x, y)
 end
 
 function MapRenderer:isExitTile(x, y)
-    return (self.isChurchMap or self.isVillageMap) and self.exitPos ~= nil
-        and self.exitPos.x == x and self.exitPos.y == y
+    return self.terrain ~= nil and self.terrain:isExitTile(x, y)
 end
 
 local function viewBounds(map, cameraX, cameraY)

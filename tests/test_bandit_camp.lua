@@ -9,6 +9,7 @@ local AIAbilities = require("src.core.ai_abilities")
 local ECS = require("src.core.ecs")
 local EventBus = require("src.core.events")
 local RuleEngine = require("src.core.rule_engine")
+local Terrain = require("src.core.terrain")
 local Prologue = require("src.story.prologue")
 local Layout = require("src.ui.story_layout")
 local Viewport = require("src.ui.viewport")
@@ -160,9 +161,10 @@ local function makeAbilityFixture()
     local world = ECS.createWorld()
     local events = EventBus.createEventBus()
     world.eventBus = events
-    local renderer = {name = "MapRenderer", width = 12, height = 10, solid = {}}
-    function renderer:isSolid(x, y) return self.solid[x .. "," .. y] == true end
-    world:addSystem(renderer)
+    local rows = {}
+    for y = 1, 10 do rows[y] = string.rep(".", 12) end
+    local terrain = Terrain.create(rows, "forest")
+    Terrain.set(world, terrain)
 
     local archer = world:spawn({
         Actor = {prototypeId = "bandit_archer_a", displayName = "弓箭土匪"},
@@ -184,7 +186,7 @@ local function makeAbilityFixture()
     local engine = RuleEngine.createRuleEngine(world, events)
     BanditAbilities.register(engine)
     return {
-        world = world, events = events, renderer = renderer,
+        world = world, events = events, terrain = terrain,
         engine = engine, archer = archer, player = player,
     }
 end
@@ -461,10 +463,12 @@ return function(register)
         assertEqual(AIAbilities.select(f.engine, f.archer, 8, 3), nil, "6 tiles: out of range")
         assertEqual(AIAbilities.select(f.engine, f.archer, 2, 3), nil, "own tile: no melee on self")
 
-        f.renderer.solid["4,3"] = true
+        local row = f.terrain.mapData[3]
+        f.terrain.mapData[3] = row:sub(1, 3) .. "#" .. row:sub(5)
         assertEqual(AIAbilities.select(f.engine, f.archer, 7, 3), nil,
             "a wall blocks the archer's line of sight")
-        f.renderer.solid["4,3"] = nil
+        row = f.terrain.mapData[3]
+        f.terrain.mapData[3] = row:sub(1, 3) .. "." .. row:sub(5)
 
         local playerStats = f.world:getComponent(f.player, "Stats")
         local used = withRandom({0.5, 0.99, 0.99}, function()
@@ -495,11 +499,12 @@ return function(register)
         assertEqual(playerStats.current.hp, 82)
     end)
 
-    register("five-destination story map layout keeps node pins and buttons clickable", function()
+    register("six-destination story map layout keeps plugin nodes and buttons clickable", function()
         local panel = {
             kind = "map",
             choices = {
                 {destination = "village"}, {destination = "bandit_camp"},
+                {destination = "oak_hollow"},
                 {destination = "convoy"}, {destination = "forest"},
                 {destination = "church"},
             },
@@ -507,7 +512,7 @@ return function(register)
         local game = {story = {panel = panel}}
         local controls = Layout.controls(game)
         local rects = {}
-        for i = 1, 5 do
+        for i = 1, 6 do
             local r = controls[i]
             assertTrue(r ~= nil, "missing map choice rect " .. i)
             assertTrue(r.y >= 0 and r.y + r.h <= 1440, "map choice " .. i .. " leaves the 1440 screen")
@@ -524,7 +529,7 @@ return function(register)
                 assertFalse(overlap, rects[i].name .. " overlaps " .. rects[j].name)
             end
         end
-        for i = 1, 5 do
+        for i = 1, 6 do
             local tx, ty = Layout.target(game, "choice", i)
             local kind, index = Layout.hitTest(game, tx, ty)
             assertEqual(kind, "choice")
@@ -539,6 +544,12 @@ return function(register)
         local nodeKind, nodeIndex = Layout.hitTest(game, campNode.x + campNode.w / 2, campNode.y + campNode.h / 2)
         assertEqual(nodeKind, "choice", "clicking the camp node should pick its route")
         assertEqual(nodeIndex, 2)
+        local oakNode = Layout.nodes.oak_hollow
+        assertTrue(oakNode ~= nil, "map node rect missing for oak_hollow")
+        local oakKind, oakIndex = Layout.hitTest(
+            game, oakNode.x + oakNode.w / 2, oakNode.y + oakNode.h / 2)
+        assertEqual(oakKind, "choice")
+        assertEqual(oakIndex, 3)
     end)
 
     register("arriving at the bandit camp spawns its roster and keeps survivors across map travel", function()

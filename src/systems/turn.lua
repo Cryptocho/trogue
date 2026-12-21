@@ -15,21 +15,22 @@ function TurnSystem:init(world)
     self.inputAllowed = true
 
     if self.events then
-        -- Listen for move attempt to start turn
+        -- Player movement begins a committed action before MovementSystem runs.
         self.events:on("MoveAttempt", function(data)
-            if data.isPlayer then
+            if data.isPlayer and self.currentPhase == "player" then
+                self:startTurn()
                 self.inputAllowed = false
             end
-        end, 0)
+        end, -100)
 
         self.events:on("MoveSucceeded", function(data)
             if data.isPlayer then
-                self:endPlayerTurn()
+                self:endPlayerTurn(data)
             end
         end, 0)
 
         self.events:on("CollisionDetected", function(data)
-            if data.isPlayer then
+            if data.isPlayer and self.currentPhase == "player" then
                 self.inputAllowed = true
                 -- 碰撞时停止自动移动
                 local inputSystem = self.world:getSystem("InputSystem")
@@ -39,17 +40,30 @@ function TurnSystem:init(world)
             end
         end, 0)
 
-        -- Listen for player turn end
-        self.events:on("PlayerTurnEnd", function()
-            self.inputAllowed = false
+        -- Ability control runs only after target validation, so aiming and
+        -- rejected targets do not emit a player-turn start.
+        self.events:on("ActionControlResolved", function(data)
+            if data and data.isPlayerTurn and data.abilityId and self.inputAllowed then
+                self:startTurn()
+            end
         end, 0)
 
-        -- Listen for turn end
-        self.events:on("TurnEnd", function(data)
-            self.inputAllowed = true
-            self.currentPhase = "player"
-            self.turnCount = self.turnCount + 1
-        end, 100)
+        self.events:on("AbilityUsed", function(data)
+            if data and data.entity and not data.isReaction
+                and self.world:hasComponent(data.entity, "Player") then
+                self:endPlayerTurn(data)
+            end
+        end, 0)
+
+        self.events:on("AbilityUseFailed", function(data)
+            if data and data.entity and self.world:hasComponent(data.entity, "Player") then
+                if data.consumesTurn then
+                    self:endPlayerTurn(data)
+                else
+                    self:cancelPlayerAction()
+                end
+            end
+        end, 0)
     end
 end
 
@@ -59,23 +73,55 @@ end
 
 -- Start player turn
 function TurnSystem:startTurn()
+    if self.currentPhase ~= "player" then return false end
     self.currentPhase = "player"
     self.inputAllowed = true
 
     if self.events then
         self.events:emit("PlayerTurnStart", {})
     end
+    return true
 end
 
 -- End player turn
-function TurnSystem:endPlayerTurn()
-    if self.currentPhase ~= "player" then return end
+function TurnSystem:endPlayerTurn(data)
+    if self.currentPhase ~= "player" then return false end
 
+    self.currentPhase = "enemy"
     self.inputAllowed = false
 
     if self.events then
-        self.events:emit("PlayerTurnEnd", {})
+        self.events:emit("PlayerTurnEnd", data or {})
     end
+    return true
+end
+
+-- Complete a committed non-movement player action.
+function TurnSystem:consumePlayerAction(data)
+    if self.currentPhase ~= "player" then return false end
+    self:startTurn()
+    return self:endPlayerTurn(data)
+end
+
+-- A committed attempt can fail before it consumes the turn (for example, a
+-- bump whose ability target became invalid). Release the lock without ending.
+function TurnSystem:cancelPlayerAction()
+    if self.currentPhase ~= "player" then return false end
+    self.inputAllowed = true
+    return true
+end
+
+-- Called by AISystem once it has finished the enemy phase.
+function TurnSystem:endEnemyTurn()
+    if self.currentPhase ~= "enemy" then return false end
+    self.currentPhase = "processing"
+    if self.events then
+        self.events:emit("TurnEnd", {})
+    end
+    self.currentPhase = "player"
+    self.inputAllowed = true
+    self.turnCount = self.turnCount + 1
+    return true
 end
 
 -- Check if input is allowed

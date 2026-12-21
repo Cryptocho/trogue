@@ -1,4 +1,5 @@
 local Story = {}
+local Content = require("src.core.content")
 
 local DEADLINE_MINUTES = 72 * 60
 local REST_MINUTES = 8 * 60
@@ -9,9 +10,85 @@ local AREA_NAMES = {
     convoy = "旧路",
     forest = "东侧林地",
     church = "三圣一教堂",
-    bandit_camp = "强盗的营地",
-    oak_hollow = "橡木洞地宫",
 }
+local BUILT_IN_AREA_IDS = {
+    village = true,
+    convoy = true,
+    forest = true,
+    church = true,
+    thorsby = true,
+}
+
+local pluginAreaIds = {}
+local catalog = Content.get()
+local contentAreas = catalog.areas
+for id in pairs(contentAreas) do pluginAreaIds[#pluginAreaIds + 1] = id end
+table.sort(pluginAreaIds)
+local knownAreaIds = {}
+for id in pairs(BUILT_IN_AREA_IDS) do knownAreaIds[id] = true end
+for _, id in ipairs(pluginAreaIds) do
+    local origin = catalog.origins and catalog.origins.areas and catalog.origins.areas[id]
+    if BUILT_IN_AREA_IDS[id] then
+        error("content area ID conflicts with built-in story area: " .. id
+            .. (origin and " (from " .. origin .. ")" or ""))
+    end
+    knownAreaIds[id] = true
+end
+for _, id in ipairs(pluginAreaIds) do
+    local area = contentAreas[id]
+    local origin = catalog.origins and catalog.origins.areas and catalog.origins.areas[id]
+        or ("content area " .. id)
+    if type(area.name) ~= "string" or area.name == "" then
+        error(origin .. ": area '" .. id .. "' needs a non-empty name")
+    end
+    if type(area.buildScene) ~= "function" then
+        error(origin .. ": area '" .. id .. "' needs buildScene")
+    end
+    if area.isKnown ~= nil and type(area.isKnown) ~= "function" then
+        error(origin .. ": area '" .. id .. "' isKnown must be a function")
+    end
+    if area.drawGround ~= nil and type(area.drawGround) ~= "function" then
+        error(origin .. ": area '" .. id .. "' drawGround must be a function")
+    end
+    if area.ground ~= nil and (type(area.ground) ~= "table"
+        or type(area.ground.image) ~= "string" or area.ground.image == "") then
+        error(origin .. ": area '" .. id .. "' ground needs an image")
+    end
+    if area.mapOrder ~= nil and (type(area.mapOrder) ~= "number"
+        or area.mapOrder ~= area.mapOrder or math.abs(area.mapOrder) >= math.huge) then
+        error(origin .. ": area '" .. id .. "' mapOrder must be a number")
+    end
+    if area.travelCosts ~= nil then
+        if type(area.travelCosts) ~= "table" then
+            error(origin .. ": area '" .. id .. "' travelCosts must be a table")
+        end
+        local targets = {}
+        for target in pairs(area.travelCosts) do
+            targets[#targets + 1] = target
+        end
+        table.sort(targets, function(left, right)
+            return type(left) .. ":" .. tostring(left) < type(right) .. ":" .. tostring(right)
+        end)
+        for _, target in ipairs(targets) do
+            if type(target) ~= "string" or not knownAreaIds[target] then
+                error(origin .. ": area '" .. id .. "' has a route to an unknown area ID")
+            end
+            if target == "thorsby" then
+                error(origin .. ": area '" .. id .. "' has a route to unavailable built-in area 'thorsby'")
+            end
+            local cost = area.travelCosts[target]
+            if type(cost) ~= "number" or cost ~= cost or cost < 0
+                or cost >= math.huge or cost % 1 ~= 0 then
+                error(origin .. ": area '" .. id .. "' has an invalid travel cost to '" .. target .. "'")
+            end
+        end
+    end
+end
+
+local function areaName(id)
+    local area = contentAreas[id]
+    return (area and area.name) or AREA_NAMES[id] or id
+end
 
 local SOURCE_QUOTES = {
     omi_call = "Come out, anyboby alive?",
@@ -233,11 +310,7 @@ local function destinationCost(from, to)
         village = {
             convoy = 3 * CELL_TRAVEL_MINUTES,
             forest = 4 * CELL_TRAVEL_MINUTES,
-            bandit_camp = 2 * CELL_TRAVEL_MINUTES,
-            oak_hollow = 2 * CELL_TRAVEL_MINUTES,
         },
-        bandit_camp = {village = 2 * CELL_TRAVEL_MINUTES},
-        oak_hollow = {village = 2 * CELL_TRAVEL_MINUTES},
         convoy = {village = 3 * CELL_TRAVEL_MINUTES, forest = CELL_TRAVEL_MINUTES},
         forest = {
             village = 4 * CELL_TRAVEL_MINUTES,
@@ -246,10 +319,24 @@ local function destinationCost(from, to)
         },
         church = {forest = 0},
     }
+    local source, destination = contentAreas[from], contentAreas[to]
+    if source and source.travelCosts and source.travelCosts[to] ~= nil then
+        return source.travelCosts[to]
+    end
+    if destination and destination.travelCosts and destination.travelCosts[from] ~= nil then
+        return destination.travelCosts[from]
+    end
     return costs[from] and costs[from][to]
 end
 
 local function destinationKnown(story, destination)
+    local area = contentAreas[destination]
+    if area then return not area.isKnown or area.isKnown(story) end
+    local source = contentAreas[story.area]
+    if AREA_NAMES[destination] and source and source.travelCosts
+        and source.travelCosts[destination] ~= nil then
+        return true
+    end
     if destination == "village" then return story.area ~= "village" end
     if destination == "convoy" then
         return story.jobStatus == "marked" or story.jobStatus == "at_site"
@@ -264,26 +351,13 @@ local function destinationKnown(story, destination)
     if destination == "church" then
         return story.omiAtChurch and story.noteRead and story.area == "forest"
     end
-    if destination == "bandit_camp" then
-        return story.phase == "camp"
-    end
-    if destination == "oak_hollow" then
-        return story.phase == "camp"
-    end
     return false
 end
 
 local function mapChoice(story, destination)
-    local names = {
-        village = "索尔比",
-        convoy = "木料旧路",
-        forest = "东侧林地",
-        church = "三圣一教堂",
-        bandit_camp = "强盗的营地",
-        oak_hollow = "橡木洞地宫",
-    }
+    local area = contentAreas[destination]
     local cost = destinationCost(story.area, destination)
-    local label = names[destination]
+    local label = area and area.name or AREA_NAMES[destination] or destination
     local detail
     if destination == story.area then
         detail = "当前位置"
@@ -299,10 +373,8 @@ local function mapChoice(story, destination)
             route = "向东一格"
         elseif destination == "forest" and story.area == "village" then
             route = "经旧路入林"
-        elseif destination == "bandit_camp" then
-            route = "林间营地方向"
-        elseif destination == "oak_hollow" then
-            route = "巨橡树洞方向"
+        elseif area then
+            route = area.mapRoute or "林间道路"
         elseif destination == "village" then
             route = "返索尔比"
         else
@@ -319,8 +391,23 @@ local function mapChoice(story, destination)
 end
 
 local function openMapPanel(story)
+    local order = {village = 1, convoy = 4, forest = 5, church = 6}
+    for index, id in ipairs(pluginAreaIds) do
+        local area = contentAreas[id]
+        order[id] = area.mapOrder or (6 + index)
+    end
+    local destinations = {}
+    for id, position in pairs(order) do
+        destinations[#destinations + 1] = {id = id, position = position}
+    end
+    table.sort(destinations, function(a, b)
+        if a.position == b.position then return a.id < b.id end
+        return a.position < b.position
+    end)
+
     local choices = {}
-    for _, id in ipairs({"village", "bandit_camp", "oak_hollow", "convoy", "forest", "church"}) do
+    for _, entry in ipairs(destinations) do
+        local id = entry.id
         if id == story.area or (destinationKnown(story, id) and destinationCost(story.area, id) ~= nil) then
             choices[#choices + 1] = mapChoice(story, id)
         end
@@ -334,7 +421,7 @@ end
 local function openTravelConfirm(story, destination)
     local cost = destinationCost(story.area, destination)
     if cost == nil or not destinationKnown(story, destination) then return false end
-    local destinationName = AREA_NAMES[destination] or destination
+    local destinationName = areaName(destination)
     local journeyText
     if cost == 0 then
         journeyText = "沿林间通道前往" .. destinationName .. "，不耗时。"
@@ -658,38 +745,18 @@ function Story:interact(id)
         return nil
     end
 
-    if self.area == "bandit_camp" and id == "fire" then
-        setPanel(self, "inspect", "营火", nil, nil,
-            "铁锅吊在余烬上，麦粥还温着。火边散着啃剩的骨头和空酒囊，这伙人显然打算长住。",
-            {choice("close", "离开")}, nil, "bandit_camp_fire")
-        return nil
-    end
-    if self.area == "bandit_camp" and id == "rack" then
-        setPanel(self, "inspect", "兵器架", nil, nil,
-            "干草叉磨尖了当长矛使，缺口的长刀缠着布条，还架着一张粗削的短弓。都是抢来和凑合出来的家伙。",
-            {choice("close", "离开")}, nil, "bandit_camp_rack")
-        return nil
-    end
-    if self.area == "bandit_camp" and id == "loot" then
-        setPanel(self, "inspect", "赃物堆", nil, nil,
-            "破木箱里塞着铜杯、银币和半匹布，麻袋口漏出谷子。都是附近人家被抢走的东西。",
-            {choice("close", "离开")}, nil, "bandit_camp_loot")
-        return nil
-    end
-    if self.area == "oak_hollow" and id == "hatchet" then
-        appendJournal(self, "oak-hatchet",
-            "橡木洞口见到的伐木斧，柄上缠着红麻绳。")
-        setPanel(self, "inspect", "伐木斧", nil, nil,
-            "斧刃上还粘着湿木屑。斧柄缠了两圈红麻绳，断头处露出一截白线。",
-            {choice("close", "离开")}, nil, "oak_hatchet")
-        return nil
-    end
-    if self.area == "oak_hollow" and id == "bundle" then
-        appendJournal(self, "oak-bundle",
-            "橡木洞深处的木柴用红麻绳捆着，结只打了一半。")
-        setPanel(self, "inspect", "木柴捆", nil, nil,
-            "木柴码得整整齐齐，捆柴的红麻绳里绞着白线。绳结只打了一半。",
-            {choice("close", "离开")}, nil, "oak_bundle")
+    local area = Content.get().areas[self.area]
+    local interaction = area and area.interactions and area.interactions[id]
+    if interaction then
+        if interaction.journal then
+            appendJournal(self, interaction.journal.id, interaction.journal.text)
+        end
+        local choices = {}
+        for i, option in ipairs(interaction.choices or {{id = "close", label = "离开"}}) do
+            choices[i] = choice(option.id, option.label, option.detail, option.extra)
+        end
+        setPanel(self, interaction.kind or "inspect", interaction.title, nil, nil,
+            interaction.text, choices, interaction.sourceQuote, interaction.context)
         return nil
     end
 
@@ -1110,10 +1177,9 @@ function Story:summary()
             objectiveParts[1] = "经林间通道返回林地，再在地图上选择索尔比。"
         end
     else
-        if self.area == "bandit_camp" then
-            objectiveParts[#objectiveParts + 1] = "营中盘踞着持械的土匪；可沿来路返回索尔比。"
-        elseif self.area == "oak_hollow" then
-            objectiveParts[#objectiveParts + 1] = "橡木洞里留着伐木者的物件；可继续探查，也可沿来路返回索尔比。"
+        local area = Content.get().areas[self.area]
+        if area and area.objective then
+            objectiveParts[#objectiveParts + 1] = area.objective
         elseif self.jobStatus == "not_started" then
             objectiveParts[#objectiveParts + 1] = "向村长或木匠打听迟到的木料。"
         elseif self.jobStatus == "requested" then
@@ -1162,7 +1228,7 @@ function Story:summary()
         time = formatTime(self.timeMinutes),
         deadline = deadline,
         objective = objective,
-        location = AREA_NAMES[self.area] or self.area,
+        location = areaName(self.area),
     }
 end
 

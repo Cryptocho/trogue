@@ -2,6 +2,7 @@ local Images = require('src.ui.story_images')
 local IntroCutscene = require('src.story.intro_cutscene')
 local Viewport = require('src.ui.viewport')
 local TILE = require('src.config').TILE_SIZE
+local Content = require('src.core.content')
 local SCALE = Viewport.WORLD_SCALE
 local Art = {}
 local floor, sin, pi = math.floor, math.sin, math.pi
@@ -83,6 +84,11 @@ local function maskFog(plate, ox, oy, fog)
     end
 end
 
+function Art.hasCustomGround(area)
+    return type(area) == 'table'
+        and (type(area.drawGround) == 'function' or type(area.ground) == 'table')
+end
+
 local function road(ox, oy, fog)
     local g = love.graphics
     local plate = Images.get('road')
@@ -99,22 +105,21 @@ end
 
 function Art.drawGround(game, ox, oy, fog)
     local g, story = love.graphics, game.story
+    local area = Content.get().areas[story.area]
     g.setColor(1, 1, 1, 1)
-    if story.area == 'convoy' then
+    if area and type(area.drawGround) == 'function' then
+        area.drawGround(game, ox, oy, fog)
+    elseif area and type(area.ground) == 'table' then
+        local ground = area.ground
+        local plate = Images.get(ground.image)
+        g.draw(plate, ox, oy)
+        for _, detail in ipairs(ground.details or {}) do
+            groundDetail(detail.image, detail.x, detail.y, ox, oy,
+                detail.size or 3, detail.angle or 0, detail.alpha or 1)
+        end
+        maskFog(plate, ox, oy, fog)
+    elseif story.area == 'convoy' then
         road(ox, oy, fog)
-    elseif story.area == 'oak_hollow' then
-        local plate = Images.get('oak_ground')
-        g.draw(plate, ox, oy)
-        maskFog(plate, ox, oy, fog)
-    elseif story.area == 'bandit_camp' then
-        local plate = Images.get('camp_ground')
-        g.draw(plate, ox, oy)
-        groundDetail('hearthstones', 21, 12.0, ox, oy, 3, 0.0, 0.85)
-        groundDetail('campcloth', 13.3, 12.05, ox, oy, 3, 0.12, 0.95)
-        groundDetail('cloth', 20.4, 10.05, ox, oy, 3, -0.08, 0.95)
-        groundDetail('campcloth', 26.3, 16.9, ox, oy, 3, 0.18, 0.95)
-        groundDetail('cloth', 9.8, 14.4, ox, oy, 3, -0.25, 0.9)
-        maskFog(plate, ox, oy, fog)
     elseif story.area == 'village' then
         g.draw(Images.get('ash'), ox, oy)
         -- Keep the fallen figures on the road during the opening dialogue,

@@ -3,6 +3,7 @@
 -- Gameplay Rule Pipeline Layer
 
 local Coordinates = require("src.core.coordinates")
+local Terrain = require("src.core.terrain")
 
 local AIAbilities = require("src.core.ai_abilities")
 local VISION_RANGE = 5  -- chebyshev distance (11x11 grid)
@@ -16,15 +17,7 @@ local AISystem = {
 function AISystem:init(world)
     self.world = world
     self.events = world.eventBus
-    self.waitingForPlayerTurn = true
     self.ruleEngine = nil
-    self.turnCount = 0
-
-    if self.events then
-        self.events:on("PlayerTurnEnd", function()
-            self.waitingForPlayerTurn = true
-        end)
-    end
 end
 
 function AISystem:setRuleEngine(ruleEngine)
@@ -48,12 +41,9 @@ end
 
 
 function AISystem:update(world, dt)
-    if not self.waitingForPlayerTurn then
-        return
-    end
-
-    self.waitingForPlayerTurn = false
-    self.turnCount = self.turnCount + 1
+    local turnSystem = world:getSystem("TurnSystem")
+    if not turnSystem or turnSystem:getPhase() ~= "enemy" then return end
+    local turnCount = turnSystem:getTurnCount()
 
     local actors = world:query({"Actor", "Position", "AIState"})
     local players = world:query({"Player", "Position"})
@@ -85,12 +75,12 @@ function AISystem:update(world, dt)
         if aiState.state == "idle" then
             if canSee then
                 aiState.state = "alerted"
-                aiState.alertedTurn = self.turnCount
+                aiState.alertedTurn = turnCount
                 aiState.targetX = playerPos.x
                 aiState.targetY = playerPos.y
             end
         elseif aiState.state == "alerted" then
-            if self.turnCount - aiState.alertedTurn >= ALERT_DELAY then
+            if turnCount - aiState.alertedTurn >= ALERT_DELAY then
                 aiState.state = "chasing"
             end
             if canSee then
@@ -135,12 +125,12 @@ function AISystem:_canSeePlayer(ex, ey, px, py, entityId)
     if dist > visionRange then
         return false
     end
-    local mapRenderer = self.world:getSystem("MapRenderer")
-    if not mapRenderer then
+    local terrain = Terrain.get(self.world)
+    if not terrain then
         return false
     end
     local function isSolid(x, y)
-        return mapRenderer:isSolid(x, y)
+        return terrain:isSolid(x, y)
     end
     return Coordinates.hasLineOfSight(ex, ey, px, py, isSolid)
 end
@@ -183,14 +173,14 @@ function AISystem:_chaseAndAttack(entity, pos, playerPos, dist)
         return
     end
     -- Use A* to move toward player
-    local mapRenderer = self.world:getSystem("MapRenderer")
-    if not mapRenderer then return end
+    local terrain = Terrain.get(self.world)
+    if not terrain then return end
 
     local function isPassable(x, y)
-        if not Coordinates.isInBounds(x, y, mapRenderer.width, mapRenderer.height) then
+        if not Coordinates.isInBounds(x, y, terrain.width, terrain.height) then
             return false
         end
-        if mapRenderer:isSolid(x, y) then
+        if terrain:isSolid(x, y) then
             return false
         end
         return true
@@ -257,9 +247,8 @@ function AISystem:_tryAttack(entity, playerPos)
 end
 
 function AISystem:_endTurn()
-    if self.events then
-        self.events:emit("TurnEnd", {})
-    end
+    local turnSystem = self.world:getSystem("TurnSystem")
+    if turnSystem then turnSystem:endEnemyTurn() end
 end
 
 return AISystem

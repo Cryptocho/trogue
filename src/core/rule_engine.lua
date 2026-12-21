@@ -7,6 +7,7 @@ local EffectDef = require("src.data.definitions.effect")
 local BuffDef = require("src.data.definitions.buff")
 local WeaponDef = require("src.data.definitions.weapon")
 local Coordinates = require("src.core.coordinates")
+local Terrain = require("src.core.terrain")
 local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
 local LimbDamage = require("src.components.limb_damage")
 
@@ -28,7 +29,8 @@ local function createRuleEngine(world, eventBus)
         abilityHooks = {},
         _actionControlTokens = {},
         _nextCastId = 1,
-        _turnPhase = "player",
+        -- Tracks the buff-tick callback boundary only; TurnSystem owns turn phase.
+        _buffTickProcessedThisProcessing = false,
     }
 
     for id, ability in pairs(AbilityDef.builtin) do instance.abilities[id] = ability end
@@ -54,7 +56,6 @@ local function createRuleEngine(world, eventBus)
     end
     instance.onTurnEnd = function(self)
         _ruleEngineOnTurnEnd(self)
-        self._turnPhase = "player"
     end
     instance.getAbilityInfo = function(self, entityId, abilityId)
         return _ruleEngineGetAbilityInfo(self, entityId, abilityId)
@@ -152,16 +153,12 @@ function _ruleEngineRegisterEvents(self)
     end, 100)
 
     self.events:on("PlayerTurnEnd", function()
-        self._turnPhase = "enemy"
-    end, -100)
-    self.events:on("PlayerTurnStart", function()
-        self._turnPhase = "player"
-    end, -100)
+        self._buffTickProcessedThisProcessing = false
+    end, -200)
 
     -- Listen for turn end
     self.events:on("TurnEnd", function()
         _ruleEngineOnTurnEnd(self)
-        self._turnPhase = "player"
     end, 100)
 
     -- Listen for buff tick (DOT/HOT damage)
@@ -289,17 +286,9 @@ function _ruleEngineGetEnergyCost(self, entityId, abilityId)
     local baseCost = ability and ability.cost and ability.cost.energy or 0
     if baseCost <= 0 or not entityId then return baseCost end
 
-    local buffs = _ruleEngineGetBuffsComponent(self, entityId)
-    local edge = buffs and buffs.activeBuffs and buffs.activeBuffs.gs_edge_buff
-    local comp = _ruleEngineGetAbilityComponent(self, entityId)
-    local weapon = _ruleEngineGetResolvedWeaponStats(self, entityId)
-    local definition = WeaponDef.builtin[weapon.weaponId] or WeaponDef.builtin.fists
-    local hasGreatsword = _ruleEngineContainsTag(weapon.tags or definition.tags, "two-handed")
-        and _ruleEngineContainsTag(weapon.tags or definition.tags, "sword")
-    if edge and comp and comp.abilities and comp.abilities.gs_edge and hasGreatsword
-        and ability and ability.greatswordAttack then
-        local reduction = math.min(0.15, (edge.stacks or 1) * 0.05)
-        return math.max(1, math.floor(baseCost * (1 - reduction)))
+    local hooks = self.abilityHooks[abilityId]
+    if hooks and hooks.getEnergyCost then
+        return hooks.getEnergyCost(self, entityId, abilityId, baseCost)
     end
     return baseCost
 end
@@ -318,18 +307,18 @@ local function _ruleEngineCanMoveTo(self, entityId, x, y, context)
     -- A movement-system veto is additional to the landing and corner rules.
     if context and context.canMoveTo and not context.canMoveTo(x, y) then return false end
     if x < 1 or y < 1 then return false end
-    local mapRenderer = self.world:getSystem("MapRenderer")
-    if mapRenderer then
-        if (mapRenderer.width and x > mapRenderer.width) or (mapRenderer.height and y > mapRenderer.height) then
+    local terrain = context and context.terrain or Terrain.get(self.world)
+    if terrain then
+        if (terrain.width and x > terrain.width) or (terrain.height and y > terrain.height) then
             return false
         end
-        if mapRenderer:isSolid(x, y) then return false end
+        if terrain:isSolid(x, y) then return false end
     end
     if tileHasBlocker(self.world, entityId, x, y) then return false end
     local position = self.world.components.Position and self.world.components.Position[entityId]
     if position and x ~= position.x and y ~= position.y then
         local function isBlocked(px, py)
-            if mapRenderer and mapRenderer:isSolid(px, py) then return true end
+            if terrain and terrain:isSolid(px, py) then return true end
             return tileHasBlocker(self.world, entityId, px, py)
         end
         if isBlocked(x, position.y) and isBlocked(position.x, y) then return false end
@@ -337,8 +326,20 @@ local function _ruleEngineCanMoveTo(self, entityId, x, y, context)
     return true
 end
 
+local function _ruleEngineActionLockReason(self, activeBuffs)
+    local buffIds = {}
+    for buffId in pairs(activeBuffs) do
+        local buff = self.buffs[buffId]
+        if buff and buff.actionLockReason then buffIds[#buffIds + 1] = buffId end
+    end
+    table.sort(buffIds)
+    local buff = buffIds[1] and self.buffs[buffIds[1]]
+    return buff and buff.actionLockReason or nil
+end
+
 function _ruleEngineCheckActionControl(self, entityId, actionType, context)
     context = context or {}
+    context.terrain = context.terrain or Terrain.get(self.world)
     local token = context.actionToken
     if token and self._actionControlTokens[token] then
         local cached = self._actionControlTokens[token]
@@ -355,17 +356,18 @@ function _ruleEngineCheckActionControl(self, entityId, actionType, context)
     }
     local buffs = _ruleEngineGetBuffsComponent(self, entityId)
     local active = buffs and buffs.activeBuffs or {}
+    local lockReason = _ruleEngineActionLockReason(self, active)
     if active.stunned then
         result.allowed = false
         result.outcome = "skip"
         result.control = "stunned"
         result.reason = "stunned"
         result.consumesTurn = true
-    elseif active.gs_lunge_charge or active.gs_heavy_lunge_charge then
+    elseif lockReason then
         result.allowed = false
         result.outcome = "skip"
-        result.control = "charging"
-        result.reason = "charging"
+        result.control = lockReason
+        result.reason = lockReason
         result.consumesTurn = true
     elseif active.confused and _ruleEngineActionIsConfused(actionType) then
         local stats = _ruleEngineGetStatsComponent(self, entityId)
@@ -506,7 +508,7 @@ function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, a
         return false, reason
     end
 
-    local mapRenderer = self.world:getSystem("MapRenderer")
+    local terrain = Terrain.get(self.world)
     local context = {
         engine = self,
         abilityId = abilityId,
@@ -518,9 +520,9 @@ function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, a
         originX = position.x,
         originY = position.y,
         actionType = actionType,
-        mapRenderer = mapRenderer,
-        mapWidth = mapRenderer and mapRenderer.width or 0,
-        mapHeight = mapRenderer and mapRenderer.height or 0,
+        terrain = terrain,
+        mapWidth = terrain and terrain.width or 0,
+        mapHeight = terrain and terrain.height or 0,
         allowEmptyTargets = ability.allowEmptyTargets == true,
         outcomes = {},
     }
@@ -566,6 +568,7 @@ function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, a
         abilityId = abilityId,
         actionToken = actionToken,
         isPlayerTurn = isPlayer and not isReaction,
+        terrain = context.terrain,
     })
     if not allowed then
         if control and control.outcome == "stumble" and control.stumbleX and control.stumbleY then
@@ -674,8 +677,10 @@ function _ruleEngineResolveAbilityTargets(self, ability, context)
         end
     end
 
-    local mapRenderer = context.mapRenderer
-    local mapW, mapH = context.mapWidth, context.mapHeight
+    local terrain = context.terrain or Terrain.get(self.world)
+    context.terrain = terrain
+    local mapW = terrain and terrain.width or context.mapWidth or 0
+    local mapH = terrain and terrain.height or context.mapHeight or 0
     if ability.rangeFunc then
         local validTiles = ability.rangeFunc(position.x, position.y, targetX, targetY, mapW, mapH)
         local inRange = false
@@ -694,7 +699,7 @@ function _ruleEngineResolveAbilityTargets(self, ability, context)
     local targets = {}
     local spatialHash = self.world:getSpatialHash()
     local isSolid = function(x, y)
-        return mapRenderer and mapRenderer:isSolid(x, y) or false
+        return terrain and terrain:isSolid(x, y) or false
     end
     for _, tile in ipairs(tiles or {}) do
         if Coordinates.hasLineOfSight(targetX, targetY, tile.x, tile.y, isSolid) then
@@ -718,14 +723,14 @@ end
 local _ruleEngineApplyWeaponHitProcs
 function _ruleEngineApplyAbility(self, sourceId, ability, targetX, targetY, context)
     context = context or {}
+    context.terrain = context.terrain or Terrain.get(self.world)
     if not context.targets then
         context.source = sourceId
         context.sourceId = sourceId
         context.targetX = targetX
         context.targetY = targetY
-        context.mapRenderer = self.world:getSystem("MapRenderer")
-        context.mapWidth = context.mapRenderer and context.mapRenderer.width or 0
-        context.mapHeight = context.mapRenderer and context.mapRenderer.height or 0
+        context.mapWidth = context.terrain and context.terrain.width or 0
+        context.mapHeight = context.terrain and context.terrain.height or 0
         local targets, reason = _ruleEngineResolveAbilityTargets(self, ability, context)
         if not targets then return false, {}, reason end
         context.targets = targets
@@ -1251,8 +1256,12 @@ function _ruleEngineProcessDamage(self, data)
     result.attackId = data.attackId
     local activeBuffs = _ruleEngineGetBuffsComponent(self, data.target)
     activeBuffs = activeBuffs and activeBuffs.activeBuffs or nil
-    local charge = activeBuffs and (activeBuffs.gs_lunge_charge or activeBuffs.gs_heavy_lunge_charge)
-    if charge then charge.storedDamage = (charge.storedDamage or 0) + actualDamage end
+    for buffId, activeBuff in pairs(activeBuffs or {}) do
+        local buff = self.buffs[buffId]
+        if buff and buff.accumulatesIncomingDamage then
+            activeBuff.storedDamage = (activeBuff.storedDamage or 0) + actualDamage
+        end
+    end
     local heroicChance = targetStats.computed.heroicChance or 0
     if not targetStats._heroicTriggered and targetStats.current.hp > 0
         and (targetStats.max.hp or 0) > 0
@@ -1493,8 +1502,10 @@ end
 local function _ruleEngineDeferNextTick(self, entityId)
     local isPlayer = self.world.components.Player and self.world.components.Player[entityId] ~= nil
     local turnSystem = self.world:getSystem("TurnSystem")
-    return isPlayer and (self._turnPhase == "enemy"
-        or (turnSystem and turnSystem.currentPhase == "enemy")) or false
+    if not isPlayer or not turnSystem then return false end
+    if turnSystem.currentPhase == "enemy" then return true end
+    return turnSystem.currentPhase == "processing"
+        and not self._buffTickProcessedThisProcessing or false
 end
 
 function _ruleEngineProcessBuffApply(self, data)
@@ -1718,11 +1729,11 @@ function _ruleEngineRelocateEntity(self, entityId, x, y, options)
     local position = self.world.components.Position and self.world.components.Position[entityId]
     if not position then return false, "Entity has no Position component" end
     if x < 1 or y < 1 then return false, "Target out of bounds" end
-    local mapRenderer = self.world:getSystem("MapRenderer")
-    if mapRenderer then
-        if mapRenderer.width and x > mapRenderer.width then return false, "Target out of bounds" end
-        if mapRenderer.height and y > mapRenderer.height then return false, "Target out of bounds" end
-        if mapRenderer:isSolid(x, y) then return false, "Target is blocked" end
+    local terrain = Terrain.get(self.world)
+    if terrain then
+        if terrain.width and x > terrain.width then return false, "Target out of bounds" end
+        if terrain.height and y > terrain.height then return false, "Target out of bounds" end
+        if terrain:isSolid(x, y) then return false, "Target is blocked" end
     end
     if tileHasBlocker(self.world, entityId, x, y) then return false, "Target is occupied" end
     local oldX, oldY = position.x, position.y
@@ -1763,8 +1774,8 @@ function _ruleEngineProcessKnockback(self, data)
     local dx = targetPos.x > sourcePos.x and 1 or (targetPos.x < sourcePos.x and -1 or 0)
     local dy = targetPos.y > sourcePos.y and 1 or (targetPos.y < sourcePos.y and -1 or 0)
     if dx == 0 and dy == 0 then return end
-    local mapRenderer = self.world:getSystem("MapRenderer")
-    local mapW, mapH = mapRenderer and mapRenderer.width or 0, mapRenderer and mapRenderer.height or 0
+    local terrain = Terrain.get(self.world)
+    local mapW, mapH = terrain and terrain.width or 0, terrain and terrain.height or 0
     local currentX, currentY = targetPos.x, targetPos.y
     local collision
     for _ = 1, math.max(1, data.distance or 1) do
@@ -1773,7 +1784,7 @@ function _ruleEngineProcessKnockback(self, data)
             collision = {x = nextX, y = nextY, kind = "bounds"}
             break
         end
-        if mapRenderer and mapRenderer:isSolid(nextX, nextY) then
+        if terrain and terrain:isSolid(nextX, nextY) then
             collision = {x = nextX, y = nextY, kind = "wall"}
             break
         end
@@ -1843,6 +1854,7 @@ end
 function _ruleEngineOnTurnEnd(self)
     _ruleEngineReduceCooldowns(self)
     _ruleEngineProcessBuffTicks(self)
+    self._buffTickProcessedThisProcessing = true
 
     if self.events then
         self.events:emit("CooldownsUpdated", {})

@@ -4,6 +4,36 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 内容插件发现与每局装配
+
+- 影响的文件: `AGENTS.md`, `CHANGELOG.md`, `src/core/content.lua` (新建), `src/core/run_systems.lua` (新建), `src/main.lua`, `tests/test_content.lua` (新建), `tests/test_run_systems.lua` (新建)
+- 自动按路径发现内置内容插件（仓库路径为 `src/content/<group>/<name>/plugin.lua`），校验 ID、依赖和注册冲突，再按依赖顺序安装。每个世界独立实例化系统并接线；不加载存档目录中的插件，也不把固定剧情阶段开放为动态模组接口。
+- 更新协作规范，明确共享文件的归属、内容契约、验证和交接要求。
+
+### 敌人原型与战斗规则
+
+- 影响的文件: `src/content/enemies/bandits/plugin.lua` (新建), `src/content/enemies/wolves/plugin.lua` (新建), `src/core/ai_abilities.lua`, `src/core/dagger.lua`, `src/core/greatsword.lua`, `src/core/rule_engine.lua`, `src/core/wolf_abilities.lua`, `src/data/definitions/buff.lua`, `src/data/prototypes/entities.lua`, `tests/test_combat.lua`, `tests/test_combat_plugins.lua` (新建), `tests/test_greatsword.lua`, `tests/test_wolf_abilities.lua`
+- 强盗和狂怒蓝狼由各自插件提供原型和能力，保留现有敌人编成、动作和结算。大剑的精力折扣、蓄势锁定和承伤记录改由能力钩子和 Buff 定义声明，不再由通用战斗引擎识别具体技能 ID。
+
+### 装备与技能树随武器定义
+
+- 影响的文件: `src/content/weapons/dagger/gear.lua` (新建), `src/content/weapons/dagger/plugin.lua` (新建), `src/content/weapons/dagger/tree.lua` (新建), `src/content/weapons/greatsword/gear.lua` (新建), `src/content/weapons/greatsword/plugin.lua` (新建), `src/content/weapons/greatsword/tree.lua` (新建), `src/core/progression.lua`, `src/data/definitions/item.lua`, `src/data/definitions/weapon.lua`, `src/data/skill_trees.lua`, `src/ui/character_modal.lua`, `src/ui/game_hud.lua`, `src/ui/layout_2k.lua`, `src/ui/viewport.lua`, `tests/test_equipment.lua`, `tests/test_hud_art.lua`, `tests/test_skill_trees.lua` (新建), `tests/test_weapon_registration.lua` (新建), `tests/test_weapon_skills.lua`
+- 大剑和匕首各自定义装备、物品和技能树；升级逻辑与角色面板共用同一份树数据。保留武器数值、节点及布局、前置与互斥关系、固定快捷槽和进阶技能替换时的冷却继承。
+- HUD 优先读取规则引擎中的运行时技能定义，单由插件注册的技能也能显示冷却、充能和说明。
+
+### 区域插件与往返状态
+
+- 影响的文件: `src/content/areas/bandit_camp/plugin.lua` (新建), `src/content/areas/oak_hollow/plugin.lua` (新建), `src/core/story_areas.lua`, `src/main.lua`, `src/story/oak_hollow.lua` (删除), `src/story/prologue.lua`, `src/story/scenes.lua`, `src/ui/game_hud.lua`, `src/ui/story_art.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `tests/test_area_plugins.lua` (新建), `tests/test_bandit_camp.lua`, `tests/test_oak_hollow.lua`, `tests/test_run_lifecycle.lua`, `tests/test_thorsby.lua`
+- 强盗营地和橡木洞的场景与地图信息移入区域插件，保留原有路线、场景、敌人和互动。配置林地连线的插件区域可按原定路程返林；无地图节点的区域也能作为列表目的地。地图选项超过六项时随选中项滚动。
+- 仅明确配置自绘地面的区域启用对应绘制；普通插件地图仍用默认瓦片渲染墙格。
+- 故事与非故事模式共用 `storyAreaStates.forest` 保存森林状态。教堂和索尔比往返仍保留安全落点、实体、Boss 与 Buff 来源引用、植被变体和迷雾；入口受阻时离开入口格后才重试。
+
+### 回合结算与活动地形
+
+- 影响的文件: `src/core/ai_abilities.lua`, `src/core/rule_engine.lua`, `src/core/terrain.lua` (新建), `src/main.lua`, `src/systems/ai.lua`, `src/systems/input.lua`, `src/systems/inventory_system.lua`, `src/systems/map_renderer.lua`, `src/systems/movement.lua`, `src/systems/turn.lua`, `tests/test_controls.lua`, `tests/test_greatsword.lua`, `tests/test_inventory_view.lua`, `tests/test_terrain.lua` (新建), `tests/test_turn.lua` (新建)
+- `TurnSystem` 统一管理玩家行动的消耗、输入锁定和敌方阶段。有效行动只推进一次回合，非法目标和反应攻击不额外耗回合；等待会清除尚未执行的移动输入。当轮结算结束后新施加给玩家的 Buff，从下一轮正常计时。
+- 活动地图的边界、通行与出入口由 World 的 `Terrain` 管理，移动、寻路、技能和 AI 共用；地图切换同步激活地形，不依赖渲染初始化。
+
 ### 稳定事件派发顺序与自动发现测试
 
 - 影响的文件: `CHANGELOG.md`, `src/core/events.lua`, `tests/run_tests.lua`, `tests/test_event_order.lua` (新建)

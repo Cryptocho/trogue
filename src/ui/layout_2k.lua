@@ -6,12 +6,15 @@
 -- chebyshev 7) = 680..1880 x 120..1320. Everything below is expressed in
 -- screen pixels at that one native canvas; there is no other layout.
 local Layout = {}
+local Trees = require("src.data.skill_trees")
+local Viewport = require("src.ui.viewport")
 
-Layout.W = 2560
-Layout.H = 1440
+-- Compatibility aliases; viewport owns the native canvas and render scales.
+Layout.W = Viewport.WIDTH
+Layout.H = Viewport.HEIGHT
 Layout.TILE = 80
-Layout.WORLD_SCALE = 5
-Layout.UI_ART = 2            -- one UI art pixel = 2 screen pixels
+Layout.WORLD_SCALE = Viewport.WORLD_SCALE
+Layout.UI_ART = Viewport.UI_SCALE
 Layout.ICON_ART = 32         -- every UI icon is 32x32 art, drawn at 2x = 64 px
 Layout.CELL = 72             -- one slot/cell on screen
 Layout.CELL_GAP = 4
@@ -57,12 +60,11 @@ Layout.DOCK_TITLE_H = 64
 Layout.DOCK_PAD = 24
 Layout.END_CARD = rect(856, 460, 848, 520)
 
--- K: a full page per weapon; the character sheet shares the same binding.
+-- K: a full page per weapon; tree positions and tabs are authored with each
+-- plugin, while the character sheet shares the same binding.
 Layout.K = {
     body = rect(1736, 112, 784, 1136),
     tabs = {
-        greatsword = rect(1740, 108, 236, 68),
-        dagger = rect(2000, 108, 236, 68),
         attributes = rect(2260, 108, 236, 68),
     },
     attrHeader = rect(1748, 240, 336, 32),
@@ -77,26 +79,15 @@ Layout.K = {
     footer = rect(1736, 1256, 764, 40),
 }
 
--- Screen centres in original diagram order. The dagger's right branch
--- bypasses tier three; the greatsword forks into four nodes on that tier.
-local positions = {
-    greatsword = {
-        {1818, 1}, {2118, 1}, {2418, 1}, {1968, 2}, {2268, 2},
-        {2018, 3}, {1818, 3}, {2218, 3}, {2418, 3},
-        {1868, 4}, {2118, 4}, {2368, 4},
-    },
-    dagger = {
-        {1998, 1}, {2218, 1}, {1858, 2}, {2138, 2}, {2418, 2},
-        {1858, 3}, {2098, 3}, {1798, 4}, {2098, 4}, {2418, 4},
-    },
-}
 Layout.K.nodes = {}
-for weapon, points in pairs(positions) do
+for _, treeId in ipairs(Trees.order) do
+    local treeLayout = Trees.layouts[treeId]
+    Layout.K.tabs[treeId] = rect(treeLayout.tab.x, treeLayout.tab.y, treeLayout.tab.w, treeLayout.tab.h)
     local nodes = {}
-    for index, point in ipairs(points) do
-        nodes[index] = rect(point[1] - 68, 218 + (point[2] - 1) * 166, 136, 108)
+    for index, point in ipairs(treeLayout.nodes) do
+        nodes[index] = rect(point.x, point.y, 136, 108)
     end
-    Layout.K.nodes[weapon] = nodes
+    Layout.K.nodes[treeId] = nodes
 end
 
 -- Backpack (same dock)
@@ -190,7 +181,7 @@ function Layout.hitTest(x, y, state, page)
                 end
             else
                 if inside(Layout.K.skillAction, x, y) then return "skill_action" end
-                for index, node in ipairs(Layout.K.nodes[page or "greatsword"]) do
+                for index, node in ipairs(Layout.K.nodes[page or Trees.order[1]]) do
                     if inside(node, x, y) then return "skill_node", index end
                 end
             end

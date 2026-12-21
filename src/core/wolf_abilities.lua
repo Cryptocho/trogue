@@ -4,6 +4,7 @@
 local AbilityDef = require("src.data.definitions.ability")
 local EffectDef = require("src.data.definitions.effect")
 local Coordinates = require("src.core.coordinates")
+local Terrain = require("src.core.terrain")
 local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
 
 local WolfAbilities = {}
@@ -153,25 +154,24 @@ local function getPosition(world, entityId)
     return component(world, entityId, "Position")
 end
 
-local function getRenderer(world)
-    if world and world.getSystem then return world:getSystem("MapRenderer") end
-    return world and world.systems and world.systems.MapRenderer or nil
+local function terrainFor(world, context)
+    return context and context.terrain or Terrain.get(world)
 end
 
-local function inBounds(renderer, x, y)
+local function inBounds(terrain, x, y)
     return type(x) == "number" and type(y) == "number"
         and x % 1 == 0 and y % 1 == 0
-        and renderer ~= nil and x >= 1 and y >= 1
-        and x <= renderer.width and y <= renderer.height
+        and terrain ~= nil and x >= 1 and y >= 1
+        and x <= terrain.width and y <= terrain.height
 end
 
-local function isSolid(renderer, x, y)
-    return renderer and renderer.isSolid and renderer:isSolid(x, y) or false
+local function isSolid(terrain, x, y)
+    return terrain and terrain.isSolid and terrain:isSolid(x, y) or false
 end
 
-local function hasLOS(renderer, x1, y1, x2, y2)
+local function hasLOS(terrain, x1, y1, x2, y2)
     return Coordinates.hasLineOfSight(x1, y1, x2, y2, function(x, y)
-        return isSolid(renderer, x, y)
+        return isSolid(terrain, x, y)
     end)
 end
 
@@ -214,16 +214,16 @@ local function validTarget(engine, ctx, minRange, maxRange)
     local source = ctx.source or ctx.sourceId or ctx.entity
     local sourcePos = getPosition(world, source)
     local tx, ty = targetCoordinates(ctx)
-    local renderer = getRenderer(world)
-    if not sourcePos or not inBounds(renderer, tx, ty) then
+    local terrain = terrainFor(world, ctx)
+    if not sourcePos or not inBounds(terrain, tx, ty) then
         return false, "Target is outside the map"
     end
     local distance = Coordinates.chebyshevDistance(sourcePos.x, sourcePos.y, tx, ty)
     if distance < minRange or distance > maxRange then
         return false, "Target is out of range"
     end
-    if isSolid(renderer, tx, ty) then return false, "Target is blocked" end
-    if not hasLOS(renderer, sourcePos.x, sourcePos.y, tx, ty) then
+    if isSolid(terrain, tx, ty) then return false, "Target is blocked" end
+    if not hasLOS(terrain, sourcePos.x, sourcePos.y, tx, ty) then
         return false, "Target is not in line of sight"
     end
     if #sortedHostiles(world, source, tx, ty) == 0 then
@@ -240,8 +240,8 @@ local function resolveTarget(engine, ctx)
     return targets
 end
 
-local function tileIsOpen(world, renderer, sourceId, x, y)
-    return inBounds(renderer, x, y) and not isSolid(renderer, x, y)
+local function tileIsOpen(world, terrain, sourceId, x, y)
+    return inBounds(terrain, x, y) and not isSolid(terrain, x, y)
         and not tileHasBlocker(world, sourceId, x, y)
 end
 
@@ -255,15 +255,15 @@ local function findPounceLanding(engine, ctx)
     local sourceId = ctx.source or ctx.sourceId or ctx.entity
     local sourcePos = getPosition(world, sourceId)
     local tx, ty = targetCoordinates(ctx)
-    local renderer = getRenderer(world)
-    if not sourcePos or not inBounds(renderer, tx, ty) then return nil end
+    local terrain = terrainFor(world, ctx)
+    if not sourcePos or not inBounds(terrain, tx, ty) then return nil end
 
     local targetDistance = Coordinates.chebyshevDistance(sourcePos.x, sourcePos.y, tx, ty)
     local candidates = {}
     for _, dir in ipairs(APPROACH_DIRECTIONS) do
         local x, y = tx + dir[1], ty + dir[2]
         local sourceDistance = Coordinates.chebyshevDistance(sourcePos.x, sourcePos.y, x, y)
-        if sourceDistance < targetDistance and tileIsOpen(world, renderer, sourceId, x, y) then
+        if sourceDistance < targetDistance and tileIsOpen(world, terrain, sourceId, x, y) then
             local dx = x - sourcePos.x
             local dy = y - sourcePos.y
             local targetDx = tx - sourcePos.x

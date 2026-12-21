@@ -1,11 +1,10 @@
 -- One authored 2K composition, aspect-fitted into any drawable size.
 local Viewport = {}
-local Layout = require("src.ui.layout_2k")
 
-Viewport.WIDTH = Layout.W
-Viewport.HEIGHT = Layout.H
-Viewport.WORLD_SCALE = Layout.WORLD_SCALE
-Viewport.UI_SCALE = Layout.UI_ART
+Viewport.WIDTH = 2560
+Viewport.HEIGHT = 1440
+Viewport.WORLD_SCALE = 5
+Viewport.UI_SCALE = 2
 
 function Viewport.worldScale()
     return Viewport.WORLD_SCALE

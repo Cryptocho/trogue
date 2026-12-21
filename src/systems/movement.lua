@@ -2,6 +2,7 @@
 -- Handles entity movement and collision detection
 
 local Coordinates = require("src.core.coordinates")
+local Terrain = require("src.core.terrain")
 
 local MovementSystem = {
     priority = 1,
@@ -49,6 +50,11 @@ function MovementSystem:setRuleEngine(ruleEngine)
 end
 
 function MovementSystem:onMoveAttempt(data)
+    if data.isPlayer then
+        local turnSystem = self.world:getSystem("TurnSystem")
+        if turnSystem and turnSystem:getPhase() ~= "player" then return false end
+    end
+
     local entity = data.entity
     local dx = data.dx or 0
     local dy = data.dy or 0
@@ -96,8 +102,9 @@ function MovementSystem:onMoveAttempt(data)
             dx = newX - pos.x
             dy = newY - pos.y
         elseif not allowed then
-            if data.isPlayer and result and result.consumesTurn and self.events then
-                self.events:emit("PlayerTurnEnd", {})
+            if data.isPlayer and result and result.consumesTurn then
+                local turnSystem = self.world:getSystem("TurnSystem")
+                if turnSystem then turnSystem:endPlayerTurn({entity = entity, action = "skip"}) end
             end
             return
         end
@@ -193,9 +200,9 @@ end
 
 function MovementSystem:checkCollision(entity, x, y)
     -- Check collision with map tiles first
-    local mapRenderer = self.world:getSystem("MapRenderer")
+    local terrain = Terrain.get(self.world)
 
-    if mapRenderer and mapRenderer:isSolid(x, y) then
+    if terrain and terrain:isSolid(x, y) then
         return -1  -- Use -1 to indicate map tile collision
     end
 
@@ -234,11 +241,11 @@ function MovementSystem:getEntityAt(x, y)
 end
 
 function MovementSystem:isBlocked(x, y)
-    local mapRenderer = self.world:getSystem("MapRenderer")
-    if mapRenderer and not Coordinates.isInBounds(x, y, mapRenderer.width, mapRenderer.height) then
+    local terrain = Terrain.get(self.world)
+    if terrain and not Coordinates.isInBounds(x, y, terrain.width, terrain.height) then
         return true
     end
-    if mapRenderer and mapRenderer:isSolid(x, y) then
+    if terrain and terrain:isSolid(x, y) then
         return true
     end
     local entities = self.world:getSpatialHash():getAt(x, y)
@@ -255,11 +262,10 @@ end
 function MovementSystem:_getAdjacentActors(x, y, excludeEntity)
     local actors = {}
     local directions = {{dx = -1, dy = 0}, {dx = 1, dy = 0}, {dx = 0, dy = -1}, {dx = 0, dy = 1}}
+    local terrain = Terrain.get(self.world)
     for _, dir in ipairs(directions) do
         local nx, ny = x + dir.dx, y + dir.dy
-        if Coordinates.isInBounds(nx, ny,
-            self.world:getSystem("MapRenderer").width,
-            self.world:getSystem("MapRenderer").height) then
+        if terrain and Coordinates.isInBounds(nx, ny, terrain.width, terrain.height) then
             local entities = self.world:getSpatialHash():getAt(nx, ny)
             if entities then
                 for _, eid in ipairs(entities) do

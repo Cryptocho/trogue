@@ -7,6 +7,7 @@ local Skin = require("src.ui.skin")
 local Viewport = require("src.ui.viewport")
 local CharacterModal = require("src.ui.character_modal")
 local Names = require("src.ui.names")
+local Ability = require("src.data.definitions.ability")
 local Coordinates = require("src.core.coordinates")
 local RenderSystem = require("src.systems.render")
 local Trees = require("src.data.skill_trees")
@@ -144,6 +145,61 @@ local function withLove(fn)
 end
 
 return function(register)
+    register("runtime-only hotbar skills render their cooldown and detail hint", function()
+        local id = "runtime_plugin_skill"
+        local name, icon = Names.SKILL[id], Names.SKILL_ICONS[id]
+        local imagePath = "assets/icons/skill_runtime_plugin_skill.png"
+        local imageSize = IMAGE_SIZES[imagePath]
+        local runtime = {
+            id = id, name = "运行时技能", description = "只由插件注册的技能说明。",
+            cooldown = 4,
+        }
+        local ok, err = pcall(function()
+            Names.SKILL[id], Names.SKILL_ICONS[id] = runtime.name, "skill_runtime_plugin_skill.png"
+            IMAGE_SIZES[imagePath] = {32, 32}
+            withLove(function(_, calls)
+                local world = makeWorld(1)
+                local ability = world:getComponent(1, "Ability")
+                ability.hotbar[2] = id
+                ability.abilities[id] = true
+                ability.cooldowns[id] = 2
+                local slot = Layout.hotbarSlot(2)
+                love.mouse.getPosition = function()
+                    return slot.x + slot.w / 2, Layout.HOTBAR_LABEL.y + 10
+                end
+                local game = {
+                    world = world,
+                    gameState = "playing",
+                    ruleEngine = {
+                        getAbilityDef = function(_, abilityId)
+                            if abilityId == id then return runtime end
+                            return Ability.builtin[abilityId]
+                        end,
+                        getAbilityInfo = function(_, _, abilityId)
+                            if abilityId == id then
+                                return {currentCooldown = 2, canUse = true}
+                            end
+                            return {currentCooldown = 0, canUse = true}
+                        end,
+                        getEnergyCost = function() return 3 end,
+                    },
+                }
+                assertTrue(Ability.builtin[id] == nil, "the ability must not be a builtin")
+                assertTrue(GameHUD.draw(game), "HUD should draw a runtime-only hotbar skill")
+                local output = {}
+                for _, entry in ipairs(calls.prints) do output[#output + 1] = entry.text end
+                local printed = table.concat(output, "\n")
+                assertTrue(printed:find(runtime.description, 1, true) ~= nil,
+                    "runtime ability details should be visible on hover")
+                assertTrue(printed:find("精力 3　冷却 4 回合", 1, true) ~= nil,
+                    "runtime ability cooldown metadata should be visible")
+            end)
+        end)
+        Names.SKILL[id], Names.SKILL_ICONS[id] = name, icon
+        IMAGE_SIZES[imagePath] = imageSize
+        if not ok then error(err, 0) end
+    end)
+
     register("HUD draws every state without swallowing an error", function()
         withLove(function()
             local world = makeWorld(1)
