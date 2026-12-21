@@ -17,31 +17,7 @@ local function text(s, x, y, w, size, c, align, shadow)
     Skin.text(love.graphics, s, x, y, w, size, c or P.text, align, shadow)
 end
 
--- Noto's CJK text does not have word spaces. Wrap on actual glyph widths,
--- keeping a closing punctuation mark and its preceding character together.
--- Prefer a clause boundary in the latter half of the line. In particular,
--- don't leave one or two characters of a time unit on an isolated line.
-local function lines(s, w, size)
-    local font, result = Skin.getFont(size), {}
-    local closing = '，。！？、；：”’）】》'
-    for chunk in (s .. '\n'):gmatch('(.-)\n') do
-        local line, last, boundary = '', '', nil
-        for char in chunk:gmatch('[%z\1-\127\194-\244][\128-\191]*') do
-            if line ~= '' and font:getWidth(line .. char) > w then
-                local cut = boundary or #line
-                if closing:find(char, 1, true) then cut = math.min(cut, #line - #last) end
-                result[#result + 1] = line:sub(1, cut)
-                line, boundary = line:sub(cut + 1), nil
-            end
-            if char ~= ' ' or line ~= '' then line, last = line .. char, char end
-            if closing:find(char, 1, true) and font:getWidth(line) >= w * 0.5 then
-                boundary = #line
-            end
-        end
-        result[#result + 1] = line
-    end
-    return result
-end
+local lines = Skin.wrap
 
 local function paragraph(s, x, y, w, height, size, c, gap, align)
     local rows = lines(s, w, size)
@@ -282,8 +258,8 @@ local function selection(v)
         text(option.label, x + 162, y + 582, 316, 42, active and P.focus or P.text, 'left', true)
         if chosen then text('已选择', x + 462, y + 594, 124, 24, P.focus, 'left', true) end
         art('blade', x + 114, y + 646, 1, (active or chosen) and 1 or 0.48)
-        local abilities = Names.ITEM.weapon_greatsword .. '    ' .. Names.SKILL.basic_attack
-            .. '  /  ' .. Names.SKILL.gs_step_slash
+        local abilities = Names.ITEM.weapon_greatsword .. ' · ' .. Names.SKILL.gs_step_slash
+            .. '　备用' .. Names.ITEM.weapon_dagger .. ' · ' .. Names.SKILL.dg_ambush
         text(abilities, x, y + 718, r.w, 28, P.text, 'center', true)
         text(option.detail, x, y + 774, r.w, 26, P.brassHi, 'center', true)
     end

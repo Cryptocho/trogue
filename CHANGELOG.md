@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 双手大剑与匕首技能树
+
+- 影响的文件: `CHANGELOG.md`, `src/components/ability.lua`, `src/components/limb_damage.lua`, `src/components/player.lua`, `src/core/dagger.lua`, `src/core/greatsword.lua`, `src/core/progression.lua`, `src/core/rule_engine.lua`, `src/data/definitions/ability.lua`, `src/data/definitions/buff.lua`, `src/data/definitions/effect.lua`, `src/data/definitions/item.lua`, `src/data/definitions/weapon.lua`, `src/data/prototypes/entities.lua`, `src/data/skill_trees.lua`, `src/main.lua`, `src/systems/input.lua`, `src/systems/inventory_system.lua`, `tests/run_tests.lua`, `tests/test_combat.lua`, `tests/test_controls.lua`, `tests/test_equipment.lua`, `tests/test_greatsword.lua`, `tests/test_progression.lua`, `tests/test_weapon_skills.lua`
+- 接入大剑 12 节点与匕首 10 节点，校验前置技能和大剑两个互斥分支；技能按武器切换并保留固定快捷键、冷却和充能。背包初始提供匕首。
+- 箭步系仅在冲锋路径有足够空格时可用；重斩经过两个战斗回合，受阻中断，冲锋减伤覆盖流血跳伤。击杀触发沿伤害来源核对武器，换装即时更新架势及武器限定状态。
+- 初始匕首有 4 点基础肢体伤害，感知达到 8 时狩猎即可致残追击。覆盖穿甲比例、追击、挡反、流血击杀归因及实回合顺序；反复换装不会补充残酷训练提供的精力。
+
+### 技能树与战斗信息界面
+
+- 影响的文件: `src/systems/combat_feedback.lua`, `src/systems/render.lua`, `src/ui/character_modal.lua`, `src/ui/game_hud.lua`, `src/ui/layout_2k.lua`, `src/ui/names.lua`, `src/ui/skin.lua`, `src/ui/story_view.lua`, `tests/test_combat_feedback.lua`, `tests/test_hud_art.lua`, `tests/test_icon_registry.lua`, `tests/test_layout_2k.lua`
+- 角色面板显示两套技能树、分支关系和加点条件；快捷栏提示实际精力消耗、剩余充能和技能说明。瞄准显示冲锋脚步与斩击范围；战斗信息新增充能、致残、冲锋与击杀回能。
+- 影响的技能图标: `src/assets/icons/skill_dg_ambush.png`, `src/assets/icons/skill_dg_bloodlust.png`, `src/assets/icons/skill_dg_escape.png`, `src/assets/icons/skill_dg_footwork.png`, `src/assets/icons/skill_dg_hunt.png`, `src/assets/icons/skill_dg_mastery.png`, `src/assets/icons/skill_dg_parry.png`, `src/assets/icons/skill_dg_stance.png`, `src/assets/icons/skill_dg_step.png`, `src/assets/icons/skill_dg_weakness.png`, `src/assets/icons/skill_gs_edge.png`, `src/assets/icons/skill_gs_grip.png`, `src/assets/icons/skill_gs_heavy_lunge.png`, `src/assets/icons/skill_gs_lunge.png`, `src/assets/icons/skill_gs_oath.png`, `src/assets/icons/skill_gs_unstoppable.png`, `src/assets/icons/skill_gs_wolf_slash.png`
+- 影响的状态图标: `src/assets/icons/status_assassin.png`, `src/assets/icons/status_bloodlust.png`, `src/assets/icons/status_edge.png`, `src/assets/icons/status_edge_kill.png`, `src/assets/icons/status_edge_passive.png`, `src/assets/icons/status_escape.png`, `src/assets/icons/status_exposed.png`, `src/assets/icons/status_footwork.png`, `src/assets/icons/status_footwork_passive.png`, `src/assets/icons/status_grip.png`, `src/assets/icons/status_heavy_lunge.png`, `src/assets/icons/status_heroic.png`, `src/assets/icons/status_lunge.png`, `src/assets/icons/status_mastery.png`, `src/assets/icons/status_oath.png`, `src/assets/icons/status_parry.png`, `src/assets/icons/status_unstoppable.png`, `src/assets/icons/status_wolf_slash.png`
+- 影响的头顶图标: `src/assets/icons/overhead/status_assassin.png`, `src/assets/icons/overhead/status_bloodlust.png`, `src/assets/icons/overhead/status_edge.png`, `src/assets/icons/overhead/status_edge_kill.png`, `src/assets/icons/overhead/status_edge_passive.png`, `src/assets/icons/overhead/status_escape.png`, `src/assets/icons/overhead/status_exposed.png`, `src/assets/icons/overhead/status_footwork.png`, `src/assets/icons/overhead/status_footwork_passive.png`, `src/assets/icons/overhead/status_grip.png`, `src/assets/icons/overhead/status_heavy_lunge.png`, `src/assets/icons/overhead/status_heroic.png`, `src/assets/icons/overhead/status_lunge.png`, `src/assets/icons/overhead/status_mastery.png`, `src/assets/icons/overhead/status_oath.png`, `src/assets/icons/overhead/status_parry.png`, `src/assets/icons/overhead/status_unstoppable.png`, `src/assets/icons/overhead/status_wolf_slash.png`
+
+### 林地猎夹
+
+- 影响的文件: `src/assets/sprites/forest_snare.png`, `src/core/greatsword.lua`, `src/core/story_areas.lua`, `src/main.lua`, `src/systems/combat_feedback.lua`, `src/systems/movement.lua`, `src/systems/render.lua`, `tests/test_forest_generation.lua`, `tests/test_sprite_render.lua`, `tests/test_weapon_skills.lua`
+- 林地在不占落脚点、入口或怪物初始格的开阔地布置可绕开的一次性猎夹；踩中会受伤，狼跃被动成功则免伤且不另耗回合。往返教堂会保留未触发的猎夹，不重置已触发的猎夹。
+- 猎夹素材为 16×16 像素，在原生 2K 画面按 32×32 像素贴地绘制；仅当前可见的猎夹会使遮住它的树冠淡化。角色与树木按画面中的脚底纵坐标排序，包括移动补间和蓝狼扑跃；迷雾判定仍以逻辑格为准。
+
 ### 东侧林地的地表连接与植被
 
 - 影响的文件: `CHANGELOG.md`, `SPEC.md`, `src/main.lua`, `src/systems/map_renderer.lua`, `src/utils/forest_ecology.lua`, `src/assets/forest/ground.lua`, `src/assets/forest/ground.png`, `src/assets/forest/props.lua`, `src/assets/forest/props.png`, `tests/run_tests.lua`, `tests/test_forest_generation.lua`, `tests/test_forest_visuals.lua`

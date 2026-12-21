@@ -29,6 +29,33 @@ local function createFixture()
 end
 
 return function(register)
+    register("charge effects use their own countdown, not the permanent storage sentinel", function()
+        local _, bus, feedback, player = createFixture()
+        local charge = {duration = -1, permanent = true, turnsRemaining = 1}
+        local entries = require("src.ui.names").statuses({activeBuffs = {gs_heavy_lunge_charge = charge}})
+        assert(entries[1].duration == "1" and not entries[1].permanent)
+        bus:emit("BuffAdded", {entity = player, buffId = "gs_heavy_lunge_charge", duration = -1})
+        bus:emit("ChargeResolved", {entity = player, abilityId = "gs_heavy_lunge", hit = false})
+        bus:emit("EnergyRestored", {target = player, effectId = "gs_unstoppable", actualAmount = 3})
+        local logs = feedback:getLog()
+        assert(containsText(logs, "重斩蓄势，冲锋中无法行动"))
+        assert(containsText(logs, "箭步重斩落空"))
+        assert(containsText(logs, "所向披靡：恢复 3 点精力"))
+    end)
+
+    register("dagger charge and injury feedback uses localized skill and body names", function()
+        local _, bus, feedback, player, enemy = createFixture()
+        bus:emit("ChargeRecovered", {entity = player, abilityId = "dg_step", charges = 1, maxCharges = 2})
+        bus:emit("DamageDealt", {source = player, target = enemy, abilityId = "dg_hunt", actualDamage = 9})
+        bus:emit("LimbCrippled", {entity = enemy, part = "leftLeg"})
+        bus:emit("AbilityUseFailed", {entity = player, abilityId = "dg_hunt", reason = "Not enough energy"})
+        local logs = feedback:getLog()
+        assert(containsText(logs, "碎步恢复 1 次，当前 1/2"))
+        assert(containsText(logs, "狩猎：你造成 9 点伤害"))
+        assert(containsText(logs, "敌人左腿致残"))
+        assert(containsText(logs, "狩猎：精力不足"))
+    end)
+
     register("combat feedback labels, log, and localized status events", function()
         local world, bus, feedback, player, enemy = createFixture()
         bus:emit("DamageDealt", {

@@ -81,7 +81,8 @@ end
 local function hostileTargetsAt(world, source, x, y)
     local targets = {}
     for _, entityId in ipairs(entitiesAt(world, x, y)) do
-        if isHostile(world, source, entityId) then
+        local stats = component(world, entityId, "Stats")
+        if stats and stats.current.hp > 0 and isHostile(world, source, entityId) then
             targets[#targets + 1] = entityId
         end
     end
@@ -162,7 +163,8 @@ local function prepareHeavyCleave(engine, ctx)
     local sensing = stats and stats.base and stats.base.sensing
         or stats and stats.computed and stats.computed.sensing
         or 0
-    ctx.armorPenBonus = math.floor(4 + sensing * 0.5)
+    local formula = AbilityDef.builtin.gs_heavy_cleave.attackMetadata.armorPenPercent
+    ctx.armorPenPercent = formula.base + sensing * formula.multiplier
     return true
 end
 
@@ -352,13 +354,15 @@ local function emit(engine, eventName, data)
     if bus and bus.emit then bus:emit(eventName, data) end
 end
 
-local function applyStance(engine, ctx)
+local function applyStance(engine, ctx, preserveDuration)
     local source = sourceId(ctx)
     local bonuses = AbilityDef.builtin.gs_stance.attackMetadata.armorWeightBonuses
     local weight = armorWeight(engine, source)
     local buffs = component(engine.world, source, "Buffs")
     local activeStance = buffs and buffs.activeBuffs and buffs.activeBuffs.gs_stance_buff
-    if activeStance then activeStance.greatswordAttackCount = 0 end
+    if activeStance and not preserveDuration then activeStance.greatswordAttackCount = 0 end
+    local duration = preserveDuration and activeStance and activeStance.duration
+        or AbilityDef.builtin.gs_stance.attackMetadata.duration
     local oppositeBuffId = weight == "heavy" and "gs_stance_light_buff" or "gs_stance_heavy_buff"
     if engine.removeBuff then
         engine:removeBuff(source, oppositeBuffId, "stance armor weight changed")
@@ -374,7 +378,7 @@ local function applyStance(engine, ctx)
         source = source,
         target = source,
         buffId = "gs_stance_buff",
-        duration = AbilityDef.builtin.gs_stance.attackMetadata.duration,
+        duration = duration,
     })
     local bonusBuffId = weight == "heavy" and "gs_stance_heavy_buff" or "gs_stance_light_buff"
     local bonus = bonuses[weight]
@@ -382,7 +386,7 @@ local function applyStance(engine, ctx)
         source = source,
         target = source,
         buffId = bonusBuffId,
-        duration = AbilityDef.builtin.gs_stance.attackMetadata.duration,
+        duration = duration,
         statModifiers = bonus,
     })
 end
@@ -408,48 +412,46 @@ local function resolveCleaveTargets(engine, ctx, outcomes)
     local source = sourceId(ctx)
     local srcPos = position(world, source)
     if not srcPos then return {} end
-    local tx, ty = targetCoordinates(ctx, srcPos)
-    local dx, dy = directionFrom(srcPos.x, srcPos.y, tx, ty)
-    if dx == 0 and dy == 0 then return {} end
-
-    local primaryPositions = {}
-    local primarySeen = {}
     local excluded = targetIdsFromOutcomes(outcomes)
     for _, targetId in ipairs(ctx.targets or {}) do excluded[targetId] = true end
+    local facingX, facingY = 0, 0
     for _, outcome in ipairs(outcomes or {}) do
         local target = outcome and (outcome.target or outcome.entity)
-        if outcome and outcome.hit and target ~= nil and not primarySeen[target] then
+        if outcome and outcome.hit and target ~= nil then
             local targetPos = position(world, target)
             if targetPos then
-                primarySeen[target] = true
-                primaryPositions[#primaryPositions + 1] = {id = target, x = targetPos.x, y = targetPos.y}
+                facingX, facingY = directionFrom(srcPos.x, srcPos.y, targetPos.x, targetPos.y)
+                break
             end
         end
     end
-    table.sort(primaryPositions, function(a, b)
-        if a.y ~= b.y then return a.y < b.y end
-        if a.x ~= b.x then return a.x < b.x end
-        return tostring(a.id) < tostring(b.id)
-    end)
+    if facingX == 0 and facingY == 0 then
+        local tx, ty = targetCoordinates(ctx, srcPos)
+        facingX, facingY = directionFrom(srcPos.x, srcPos.y, tx, ty)
+    end
 
     local renderer = mapRenderer(world)
     local candidates = {}
     local seen = {}
-    for _, primary in ipairs(primaryPositions) do
-        for offsetY = -1, 1 do
-            for offsetX = -1, 1 do
-                if offsetX ~= 0 or offsetY ~= 0 then
-                    local x, y = primary.x + offsetX, primary.y + offsetY
-                    local isInFront = (x - srcPos.x) * dx + (y - srcPos.y) * dy > 0
-                    if isInFront and inBounds(renderer, x, y)
-                        and lineOfSight(renderer, srcPos.x, srcPos.y, x, y) then
-                        for _, entityId in ipairs(hostileTargetsAt(world, source, x, y)) do
-                            if not excluded[entityId] and not seen[entityId] then
-                                seen[entityId] = true
-                                candidates[#candidates + 1] = entityId
-                            end
-                        end
-                    end
+    local tiles = {}
+    for offsetY = -1, 1 do
+        for offsetX = -1, 1 do
+            if offsetX ~= 0 or offsetY ~= 0 then
+                local forward = offsetX * facingX + offsetY * facingY
+                if forward > 0 or (forward == 0 and math.abs(offsetX) + math.abs(offsetY)
+                    == math.abs(facingX) + math.abs(facingY)) then
+                    tiles[#tiles + 1] = {x = srcPos.x + offsetX, y = srcPos.y + offsetY}
+                end
+            end
+        end
+    end
+    for _, tile in ipairs(tiles) do
+        if inBounds(renderer, tile.x, tile.y)
+            and lineOfSight(renderer, srcPos.x, srcPos.y, tile.x, tile.y) then
+            for _, entityId in ipairs(hostileTargetsAt(world, source, tile.x, tile.y)) do
+                if not excluded[entityId] and not seen[entityId] then
+                    seen[entityId] = true
+                    candidates[#candidates + 1] = entityId
                 end
             end
         end
@@ -476,16 +478,16 @@ local function onGreatswordAttackComplete(engine, ctx, outcomes)
     for index = 1, math.min(metadata.cleaveTargetLimit, #targets) do
         engine:applyEffect("gs_stance_cleave_damage", source, targets[index], {
             damageScale = metadata.cleaveDamageScale,
-            armorPenBonus = ctx.armorPenBonus,
             isSecondary = true,
             abilityId = getAbilityId(ctx),
             attackId = ctx.castId,
+            castId = ctx.castId,
         })
     end
 end
 
 local function applyStepSlashKnockback(engine, ctx, outcome)
-    if not outcome or outcome.hit == false then return end
+    if not outcome or outcome.hit == false or (outcome.newHealth and outcome.newHealth <= 0) then return end
     local metadata = AbilityDef.builtin.gs_step_slash.attackMetadata
     local chanceSpec = metadata.knockbackChance
     local source = sourceId(ctx)
@@ -500,14 +502,16 @@ local function applyStepSlashKnockback(engine, ctx, outcome)
             target = outcome.target or ctx.target,
             distance = metadata.knockbackDistance,
             attackDamage = outcome.actualDamage,
+            attackWeaponId = outcome.attackWeaponId,
             abilityId = getAbilityId(ctx),
             attackId = ctx.castId,
+            castId = ctx.castId,
         })
     end
 end
 
 local function applyHeavyCleaveBleed(engine, ctx, outcome)
-    if not outcome or outcome.hit == false then return end
+    if not outcome or outcome.hit == false or (outcome.newHealth and outcome.newHealth <= 0) then return end
     local metadata = AbilityDef.builtin.gs_heavy_cleave.attackMetadata
     local chanceSpec = metadata.bleedChance
     local source = sourceId(ctx)
@@ -522,8 +526,325 @@ local function applyHeavyCleaveBleed(engine, ctx, outcome)
             target = outcome.target or ctx.target,
             buffId = "bleeding",
             duration = metadata.bleedDuration,
+            attackWeaponId = outcome.attackWeaponId, abilityId = getAbilityId(ctx),
+            attackId = ctx.castId, castId = ctx.castId,
         })
     end
+end
+
+local function learned(world, entityId, abilityId)
+    local ability = component(world, entityId, "Ability")
+    return ability and ability.abilities and ability.abilities[abilityId] == true
+end
+
+local function applyEdgeStack(engine, source)
+    if not learned(engine.world, source, "gs_edge")
+        or not currentWeaponHasTags(engine.world, source, {"two-handed", "sword"}) then return end
+    emit(engine, "BuffApplyRequest", {
+        source = source, target = source, buffId = "gs_edge_buff", duration = 6,
+    })
+end
+
+local function canAdvance(world, renderer, source, x, y, dx, dy)
+    return tileIsOpen(world, renderer, source, x + dx, y + dy)
+        and Coordinates.canDiagonalMove(x, y, dx, dy, function(px, py)
+            return not tileIsOpen(world, renderer, source, px, py)
+        end)
+end
+
+local function validateAdvance(engine, ctx)
+    local world = engine.world
+    local source = sourceId(ctx)
+    local srcPos = position(world, source)
+    local tx, ty = targetCoordinates(ctx, srcPos)
+    local renderer = mapRenderer(world)
+    local steps = ctx.ability.attackMetadata.advanceTiles
+    if not srcPos or not inBounds(renderer, tx, ty) then return false, "目标位置无效" end
+    local offsetX, offsetY = tx - srcPos.x, ty - srcPos.y
+    local dx, dy = directionFrom(srcPos.x, srcPos.y, tx, ty)
+    if offsetX ~= dx * (steps + 1) or offsetY ~= dy * (steps + 1) or (dx == 0 and dy == 0) then
+        return false, "需沿直线留出足够的冲锋距离"
+    end
+    if isSolid(renderer, tx, ty) or #hostileTargetsAt(world, source, tx, ty) == 0 then
+        return false, "请选择冲锋方向上的敌人"
+    end
+    for step = 0, steps - 1 do
+        if not canAdvance(world, renderer, source, srcPos.x + step * dx, srcPos.y + step * dy, dx, dy) then
+            return false, "冲锋路径被阻挡"
+        end
+    end
+    return true
+end
+
+local function prepareCharge(engine, ctx, heavy)
+    local world = engine.world
+    local source = sourceId(ctx)
+    local srcPos = position(world, source)
+    local tx, ty = targetCoordinates(ctx, srcPos)
+    local dx, dy = directionFrom(srcPos.x, srcPos.y, tx, ty)
+    local moved, reason = engine:relocateEntity(source, srcPos.x + dx, srcPos.y + dy, {skipOpportunityAttack = true})
+    if moved == false then return false, reason or "冲锋失败" end
+    ctx.chargeDirectionX, ctx.chargeDirectionY = dx, dy
+    ctx.chargeBuffId = heavy and "gs_heavy_lunge_charge" or "gs_lunge_charge"
+    return true
+end
+
+local function startCharge(engine, ctx)
+    local source = sourceId(ctx)
+    local ability = ctx.ability
+    local buffId = ctx.chargeBuffId
+    if not buffId then return end
+    emit(engine, "BuffApplyRequest", {
+        source = source, target = source, buffId = buffId,
+        duration = -1, permanent = true,
+    })
+    local buffs = component(engine.world, source, "Buffs")
+    local charge = buffs and buffs.activeBuffs and buffs.activeBuffs[buffId]
+    if charge then
+        charge.turnsRemaining = ability.attackMetadata.chargeTurns
+        charge.dx, charge.dy = ctx.chargeDirectionX, ctx.chargeDirectionY
+        charge.effectId = ability.id == "gs_heavy_lunge" and "gs_heavy_lunge_damage" or "gs_lunge_damage"
+        charge.abilityId = ability.id
+        charge.castId = ctx.castId
+        charge.storedDamage = 0
+    end
+end
+
+local function reduceGreatswordCooldowns(engine, entityId, amount)
+    local ability = component(engine.world, entityId, "Ability")
+    if not ability or not ability.cooldowns then return end
+    for abilityId, cooldown in pairs(ability.cooldowns) do
+        if abilityId:match("^gs_") and cooldown > 0 then
+            ability.cooldowns[abilityId] = math.max(0, cooldown - amount)
+            if ability.cooldowns[abilityId] == 0 then ability.cooldowns[abilityId] = nil end
+        end
+    end
+end
+
+local function retreatAfterWolfSlash(engine, ctx)
+    if ctx.abilityId ~= "gs_wolf_slash" or not ctx.wolfSlashDirection then return end
+    local source = sourceId(ctx)
+    local pos = position(engine.world, source)
+    if not pos then return end
+    local dx, dy = -ctx.wolfSlashDirection.x, -ctx.wolfSlashDirection.y
+    local renderer = mapRenderer(engine.world)
+    local twoX, twoY = pos.x + dx * 2, pos.y + dy * 2
+    local oneX, oneY = pos.x + dx, pos.y + dy
+    if tileIsOpen(engine.world, renderer, source, oneX, oneY)
+        and tileIsOpen(engine.world, renderer, source, twoX, twoY) then
+        engine:relocateEntity(source, twoX, twoY, {skipOpportunityAttack = true})
+    elseif tileIsOpen(engine.world, renderer, source, oneX, oneY) then
+        engine:relocateEntity(source, oneX, oneY, {skipOpportunityAttack = true})
+    end
+end
+
+local function onGreatswordAbilityComplete(engine, ctx, outcomes)
+    local source = sourceId(ctx)
+    local abilityId = getAbilityId(ctx)
+    local retreat = false
+    if ctx.ability and ctx.ability.greatswordAttack then applyEdgeStack(engine, source) end
+
+    if abilityId == "gs_stance" then
+        applyStance(engine, ctx)
+    elseif abilityId == "gs_lunge" or abilityId == "gs_heavy_lunge" then
+        startCharge(engine, ctx)
+    elseif abilityId == "gs_grip" then
+        local buffs = component(engine.world, source, "Buffs")
+        if buffs and buffs.activeBuffs and buffs.activeBuffs.gs_grip_buff then
+            if engine.removeBuff then engine:removeBuff(source, "gs_grip_buff", "toggle_off")
+            else emit(engine, "BuffRemoveRequest", {entity = source, buffId = "gs_grip_buff", reason = "toggle_off"}) end
+        else
+            emit(engine, "BuffApplyRequest", {
+                source = source, target = source, buffId = "gs_grip_buff",
+                duration = -1, permanent = true,
+            })
+        end
+    elseif abilityId == "gs_wolf_slash" then
+        reduceGreatswordCooldowns(engine, source, 1)
+        retreat = true
+        for _, outcome in ipairs(outcomes or {}) do
+            if outcome.wasCrit then
+                emit(engine, "BuffApplyRequest", {
+                    source = source, target = source, buffId = "gs_wolf_slash_buff",
+                    duration = AbilityDef.builtin.gs_wolf_slash.attackMetadata.critBuffDuration,
+                })
+                break
+            end
+        end
+    end
+
+    onGreatswordAttackComplete(engine, ctx, outcomes)
+    if retreat then retreatAfterWolfSlash(engine, ctx) end
+end
+
+local function prepareWolfSlash(engine, ctx)
+    local source = sourceId(ctx)
+    local pos = position(engine.world, source)
+    local tx, ty = targetCoordinates(ctx, pos)
+    local dx, dy = directionFrom(pos.x, pos.y, tx, ty)
+    if dx == 0 and dy == 0 then return false, "Choose a direction" end
+    ctx.wolfSlashDirection = {x = dx, y = dy}
+    local stats = component(engine.world, sourceId(ctx), "Stats")
+    local sensing = stats and stats.base and stats.base.sensing or 0
+    local agilityValue = stats and stats.base and stats.base.agility or 0
+    local formula = ctx.ability.attackMetadata.critBonusFormula
+    ctx.critBonus = formula.base + sensing * formula.sensing + agilityValue * formula.agility
+    local moved, reason = engine:relocateEntity(source, pos.x + dx, pos.y + dy)
+    if moved == false then return false, reason or "前进一步失败" end
+    ctx.targetX, ctx.targetY = tx, ty
+    return #hostileTargetsAt(engine.world, source, tx, ty) > 0, "Wolf Slash target moved"
+end
+
+local function processChargeTurnEnd(engine)
+    local storage = engine.world.components.Buffs or {}
+    local ids = {}
+    for entityId in pairs(storage) do ids[#ids + 1] = entityId end
+    table.sort(ids)
+    for _, source in ipairs(ids) do
+        local buffs = storage[source]
+        local active = buffs and buffs.activeBuffs or {}
+        for _, buffId in ipairs({"gs_lunge_charge", "gs_heavy_lunge_charge"}) do
+            local charge = active[buffId]
+            if charge then
+                local stats = component(engine.world, source, "Stats")
+                local sourcePos = position(engine.world, source)
+                if not stats or (stats.current.hp or 0) <= 0 or not sourcePos then
+                    engine:removeBuff(source, buffId, "caster_dead")
+                elseif not currentWeaponHasTags(engine.world, source, {"two-handed", "sword"}) then
+                    engine:removeBuff(source, buffId, "weapon_changed")
+                else
+                    charge.turnsRemaining = (charge.turnsRemaining or 1) - 1
+                    if charge.turnsRemaining > 0 then
+                        local x, y = sourcePos.x + charge.dx, sourcePos.y + charge.dy
+                        if canAdvance(engine.world, mapRenderer(engine.world), source,
+                            sourcePos.x, sourcePos.y, charge.dx, charge.dy) then
+                            engine:relocateEntity(source, x, y, {skipOpportunityAttack = true})
+                        else
+                            engine:removeBuff(source, buffId, "charge_blocked")
+                            emit(engine, "ChargeResolved", {
+                                entity = source, abilityId = charge.abilityId, castId = charge.castId, hit = false,
+                            })
+                        end
+                    else
+                        local x, y = sourcePos.x + charge.dx, sourcePos.y + charge.dy
+                        local targets = resolveAreaTargets(engine, {source = source, targetX = x, targetY = y},
+                            charge.abilityId)
+                        engine:removeBuff(source, buffId, "charge_resolved")
+                        local outcomes = {}
+                        if #targets > 0 then
+                            local definition = AbilityDef.builtin[charge.abilityId]
+                            local delayed = {}
+                            for key, value in pairs(definition) do delayed[key] = value end
+                            delayed.effects = {charge.effectId}
+                            local context = {
+                                source = source, sourceId = source, targets = targets,
+                                ability = delayed, abilityId = charge.abilityId,
+                                targetX = x, targetY = y,
+                                castId = charge.castId,
+                                flatDamageBonus = charge.storedDamage or 0,
+                                staggerRate = 0.50 + (stats.base.sensing or 0) * 0.02
+                                    + (stats.base.agility or 0) * 0.02,
+                            }
+                            local _, hits = engine:applyAbility(source, delayed, charge.targetX, charge.targetY, context)
+                            outcomes = hits
+                            onGreatswordAttackComplete(engine, context, outcomes)
+                        end
+                        emit(engine, "ChargeResolved", {
+                            entity = source, abilityId = charge.abilityId, castId = charge.castId,
+                            hit = attackSucceeded(outcomes),
+                        })
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function findLeapLanding(engine, source, trapX, trapY)
+    local pos = position(engine.world, source)
+    if not pos then return nil end
+    local maxRange = agility(engine, source) >= 20 and 3 or 2
+    local renderer = mapRenderer(engine.world)
+    local candidates = {}
+    for y = math.max(1, pos.y - maxRange), math.min(renderer.height, pos.y + maxRange) do
+        for x = math.max(1, pos.x - maxRange), math.min(renderer.width, pos.x + maxRange) do
+            local distance = chebyshevDistance(pos.x, pos.y, x, y)
+            if distance > 0 and distance <= maxRange and tileIsOpen(engine.world, renderer, source, x, y)
+                and lineOfSight(renderer, pos.x, pos.y, x, y) then
+                candidates[#candidates + 1] = {
+                    x = x, y = y, distance = chebyshevDistance(trapX, trapY, x, y),
+                }
+            end
+        end
+    end
+    table.sort(candidates, function(a, b)
+        if a.distance ~= b.distance then return a.distance > b.distance end
+        if a.y ~= b.y then return a.y < b.y end
+        return a.x < b.x
+    end)
+    return candidates[1]
+end
+
+local function onTrapTriggered(engine, data)
+    local source = data and data.entity
+    if not source or not learned(engine.world, source, "gs_wolf_leap")
+        or not currentWeaponHasTags(engine.world, source, {"two-handed", "sword"}) then return end
+    local stats = component(engine.world, source, "Stats")
+    if not stats or stats.current.hp <= 0 then return end
+    if math.random() >= 0.5 then return end
+    local landing = findLeapLanding(engine, source, data.x, data.y)
+    if landing then data.escaped = engine:tryUseAbility(source, "gs_wolf_leap", landing.x, landing.y, nil, true) end
+end
+
+local function onItemEquipped(engine, data)
+    local entityId = data and data.entity
+    if not entityId or data.replacing then return end
+    if currentWeaponHasTags(engine.world, entityId, {"two-handed", "sword"}) then
+        local buffs = component(engine.world, entityId, "Buffs")
+        if (data.slot == "armor" or data.slot == "helmet")
+            and buffs and buffs.activeBuffs and buffs.activeBuffs.gs_stance_buff then
+            applyStance(engine, {source = entityId, abilityId = "gs_stance"}, true)
+        end
+    else
+        for _, buffId in ipairs({
+            "gs_stance_buff", "gs_stance_heavy_buff", "gs_stance_light_buff",
+            "gs_edge_buff", "gs_edge_kill_buff", "gs_grip_buff", "gs_wolf_slash_buff",
+            "gs_lunge_charge", "gs_heavy_lunge_charge",
+        }) do
+            engine:removeBuff(entityId, buffId, "weapon_changed")
+        end
+    end
+end
+
+local function onGreatswordKill(engine, data)
+    local source = data and data.killer
+    local weapon = data and WeaponDef.builtin[data.attackWeaponId]
+    if not source or not weapon or not currentWeaponHasTags(engine.world, source, {"two-handed", "sword"}) then return end
+    local twoHanded, sword
+    for _, tag in ipairs(weapon.tags or {}) do
+        if tag == "two-handed" then twoHanded = true end
+        if tag == "sword" then sword = true end
+    end
+    if not twoHanded or not sword then return end
+    if learned(engine.world, source, "gs_edge") then
+        emit(engine, "BuffApplyRequest", {
+            source = source, target = source, buffId = "gs_edge_kill_buff", duration = 6,
+        })
+    end
+    if learned(engine.world, source, "gs_unstoppable") then
+        emit(engine, "EnergyRestoreRequest", {
+            source = source, target = source, effectId = "gs_unstoppable",
+            baseValue = 5, result = {},
+        })
+    end
+end
+
+local function prepareHeavyCharge(engine, ctx)
+    return prepareCharge(engine, ctx, true)
+end
+
+local function prepareLightCharge(engine, ctx)
+    return prepareCharge(engine, ctx, false)
 end
 
 local function validateWith(id)
@@ -546,36 +867,67 @@ function Greatsword.register(engine)
         basic_attack = {
             validate = validateWith("basic_attack"),
             resolveTargets = resolveWith("basic_attack"),
-            onCastComplete = onGreatswordAttackComplete,
+            onCastComplete = onGreatswordAbilityComplete,
         },
         gs_step_slash = {
             validate = validateWith("gs_step_slash"),
             prepare = prepareStepSlash,
             resolveTargets = resolveWith("gs_step_slash"),
             onHit = applyStepSlashKnockback,
-            onCastComplete = onGreatswordAttackComplete,
+            onCastComplete = onGreatswordAbilityComplete,
         },
         gs_heavy_cleave = {
             validate = validateWith("gs_heavy_cleave"),
             prepare = prepareHeavyCleave,
             resolveTargets = resolveWith("gs_heavy_cleave"),
             onHit = applyHeavyCleaveBleed,
-            onCastComplete = onGreatswordAttackComplete,
+            onCastComplete = onGreatswordAbilityComplete,
         },
         gs_stance = {
             validate = validateWith("gs_stance"),
             resolveTargets = resolveWith("gs_stance"),
-            onCastComplete = applyStance,
+            onCastComplete = onGreatswordAbilityComplete,
         },
         gs_wolf_leap = {
             validate = validateWith("gs_wolf_leap"),
             prepare = prepareWolfLeap,
             resolveTargets = resolveWith("gs_wolf_leap"),
+            onCastComplete = onGreatswordAbilityComplete,
+        },
+        gs_lunge = {
+            validate = validateAdvance,
+            prepare = prepareLightCharge,
+            resolveTargets = resolveWith("gs_lunge"),
+            onCastComplete = onGreatswordAbilityComplete,
+        },
+        gs_heavy_lunge = {
+            validate = validateAdvance,
+            prepare = prepareHeavyCharge,
+            resolveTargets = resolveWith("gs_heavy_lunge"),
+            onCastComplete = onGreatswordAbilityComplete,
+        },
+        gs_wolf_slash = {
+            validate = validateAdvance,
+            prepare = prepareWolfSlash,
+            resolveTargets = resolveWith("gs_wolf_slash"),
+            onCastComplete = onGreatswordAbilityComplete,
+        },
+        gs_grip = {
+            validate = validateStance,
+            resolveTargets = resolveWith("gs_grip"),
+            onCastComplete = onGreatswordAbilityComplete,
         },
     }
 
     for abilityId, hooks in pairs(hooksByAbility) do
         engine:registerAbilityHooks(abilityId, hooks)
+    end
+    if engine.events then
+        engine.events:on("TurnEnd", function() processChargeTurnEnd(engine) end, 200)
+        engine.events:on("TrapTriggered", function(data) onTrapTriggered(engine, data) end)
+        engine.events:on("EntityDied", function(data) onGreatswordKill(engine, data) end, 200)
+        engine.events:on("ItemEquipped", function(data) onItemEquipped(engine, data) end)
+        engine.events:on("ItemUnequipped", function(data) onItemEquipped(engine, data) end)
     end
     return hooksByAbility
 end

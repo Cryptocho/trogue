@@ -72,6 +72,81 @@ return function(register)
         assertEqual(y + 48, 48, "sprite bottom should match tile bottom")
     end)
 
+    register("forest snares stay under feet, protect their footprint and never reveal fog", function()
+        local world = require("src.core.ecs").createWorld()
+        world:spawn({Position = {x = 2, y = 3}, Trap = {}})
+        world:spawn({Position = {x = 3, y = 3}, Trap = {}})
+        local draws = {}
+        local env = {}
+        for key, value in pairs(_G) do env[key] = value end
+        env.love = {graphics = {
+            setColor = function() end,
+            draw = function(_, x, y, _, sx, sy)
+                draws[#draws + 1] = {x = x, y = y, sx = sx, sy = sy}
+            end,
+        }}
+        local renderer = assert(loadfile("src/systems/render.lua", "t", env))()
+        renderer.getSprite = function(_, path)
+            assertEqual(path, "assets/sprites/forest_snare.png")
+            return {}
+        end
+        local fog = {isVisible = function(_, x) return x == 2 end}
+        local count, protected = renderer:drawGroundItems(world, 4, -1, fog)
+        assertEqual(count, 0, "traps are not loot")
+        assertEqual(#draws, 1)
+        assertEqual(#protected, 1, "unseen traps cannot fade the canopy")
+        local draw, box = draws[1], protected[1]
+        assertEqual(draw.sx * 5, 2)
+        assertEqual(draw.sy * 5, 2)
+        assertEqual(box.x, draw.x)
+        assertEqual(box.y, draw.y)
+        assertEqual(box.w * 5, 32)
+        assertEqual(box.h * 5, 32)
+        assertEqual(box.x + box.w / 2, 28)
+        assert(box.y > 31 and box.y + box.h < 47, "trap sits inside the tile, not on the next row")
+    end)
+
+    register("depth follows interpolated feet before the tree row is reached", function()
+        local env, order = {}, {}
+        for key, value in pairs(_G) do env[key] = value end
+        local function noop() end
+        env.love = {
+            mouse = {getPosition = function() return 0, 0 end},
+            graphics = {
+                clear = noop, push = noop, pop = noop, origin = noop, setScissor = noop,
+                translate = noop, scale = noop, getDimensions = function() return 2560, 1440 end,
+            },
+        }
+        local game = assert(loadfile("src/main.lua", "t", env))()
+        local world = require("src.core.ecs").createWorld()
+        game.world, game.combatFeedback = world, {drawScreen = noop}
+        local tween = {active = true, visualX = 6, visualY = 4.5}
+        world:spawn({Player = {}, Position = {x = 6, y = 5}, Renderable = {}, PositionTween = tween})
+        local opacity
+        world:addSystem({
+            name = "MapRenderer", draw = noop,
+            getTreePositions = function()
+                return {{x = 5, y = 5, drawX = 232, drawY = 120, w = 32, h = 48}}
+            end,
+            drawSingleTree = function(_, _, alpha)
+                order[#order + 1], opacity = "tree", alpha
+            end,
+        })
+        world:addSystem({
+            name = "RenderSystem", getEntityPositions = RenderSystem.getEntityPositions,
+            drawGroundItems = function() return 0, {} end,
+            drawSingleEntity = function() order[#order + 1] = "actor" end,
+            drawAimPreview = noop,
+        })
+        env.love.draw()
+        assertEqual(table.concat(order, ","), "actor,tree")
+        assert(opacity < 1, "a foreground canopy fades over a moving actor")
+        order, tween.active = {}, false
+        env.love.draw()
+        assertEqual(table.concat(order, ","), "tree,actor")
+        assertEqual(opacity, 1, "on the same row the actor draws over the tree")
+    end)
+
     register("moving enemies use their logical fog tile while drawing at the interpolated position", function()
         local world = {query = function()
             return {{id = 23, components = {

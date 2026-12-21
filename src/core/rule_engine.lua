@@ -8,6 +8,7 @@ local BuffDef = require("src.data.definitions.buff")
 local WeaponDef = require("src.data.definitions.weapon")
 local Coordinates = require("src.core.coordinates")
 local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
+local LimbDamage = require("src.components.limb_damage")
 
 local DEBUG = false
 local function debugPrint(...)
@@ -15,6 +16,7 @@ local function debugPrint(...)
 end
 
 local PERMANENT_BUFF_DURATION = -1
+local _ruleEngineContainsTag
 
 local function createRuleEngine(world, eventBus)
     local instance = {
@@ -41,8 +43,8 @@ local function createRuleEngine(world, eventBus)
     instance.canUseConsumable = function(self, entityId, effectId, baseValue)
         return _ruleEngineCanUseConsumable(self, entityId, effectId, baseValue)
     end
-    instance.tryUseAbility = function(self, entityId, abilityId, targetX, targetY, actionToken)
-        return _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, actionToken)
+    instance.tryUseAbility = function(self, entityId, abilityId, targetX, targetY, actionToken, isReaction)
+        return _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, actionToken, isReaction)
     end
     instance.applyAbility = function(self, sourceId, ability, targetX, targetY, context)
         return _ruleEngineApplyAbility(self, sourceId, ability, targetX, targetY, context)
@@ -71,6 +73,15 @@ local function createRuleEngine(world, eventBus)
     end
     instance.getAbilityDef = function(self, abilityId)
         return _ruleEngineGetAbilityDef(self, abilityId)
+    end
+    instance.getResolvedWeaponStats = function(self, entityId)
+        return _ruleEngineGetResolvedWeaponStats(self, entityId)
+    end
+    instance.getEnergyCost = function(self, entityId, abilityId)
+        return _ruleEngineGetEnergyCost(self, entityId, abilityId)
+    end
+    instance.damageLimb = function(self, targetId, amount, preferredPart, sourceId)
+        return _ruleEngineDamageLimb(self, targetId, amount, preferredPart, sourceId)
     end
     instance.registerAbilityHooks = function(self, abilityId, hooks)
         self.abilityHooks[abilityId] = hooks
@@ -109,7 +120,8 @@ function _ruleEngineRegisterEvents(self)
 
     -- Listen for ability use request
     self.events:on("AbilityUse", function(data)
-        _ruleEngineTryUseAbility(self, data.entity, data.abilityId, data.targetX, data.targetY, data.actionToken)
+        _ruleEngineTryUseAbility(self, data.entity, data.abilityId, data.targetX, data.targetY,
+            data.actionToken)
     end, 0)
 
     -- Listen for damage request (processed internally)
@@ -235,15 +247,34 @@ function _ruleEngineCanUse(self, entityId, abilityId)
         return false, "Ability not learned"
     end
 
+    local requiredTags = ability.requiresWeaponTags or ability.requiredWeaponTags
+    if requiredTags and #requiredTags > 0 then
+        local weapon = _ruleEngineGetResolvedWeaponStats(self, entityId)
+        local definition = WeaponDef.builtin[weapon.weaponId] or WeaponDef.builtin.fists
+        local tags = weapon.tags or definition.tags or {}
+        for _, requiredTag in ipairs(requiredTags) do
+            if not _ruleEngineContainsTag(tags, requiredTag) then
+                return false, "Required weapon is not equipped"
+            end
+        end
+    end
+
+    -- Charged abilities remain usable while at least one charge is ready.
+    local availableCharges = ability.maxCharges and ability.maxCharges > 0
+        and comp.charges and comp.charges[abilityId] or nil
+    local hasCharge = ability.maxCharges and ability.maxCharges > 0
+        and (availableCharges == nil or availableCharges > 0) or false
     -- Check cooldown
     local cd = comp.cooldowns[abilityId] or 0
-    if cd > 0 then
+    if cd > 0 and not hasCharge then
         return false, "On cooldown (" .. cd .. ")"
     end
 
     -- Check resource cost
     local stats = _ruleEngineGetStatsComponent(self, entityId)
-    for resource, cost in pairs(ability.cost) do
+    local costTable = ability.cost or {}
+    for resource, cost in pairs(costTable) do
+        if resource == "energy" then cost = _ruleEngineGetEnergyCost(self, entityId, abilityId) end
         local current = stats and stats.current[resource] or 0
         if current < cost then
             return false, "Not enough " .. resource
@@ -251,6 +282,26 @@ function _ruleEngineCanUse(self, entityId, abilityId)
     end
 
     return true, "Can use"
+end
+
+function _ruleEngineGetEnergyCost(self, entityId, abilityId)
+    local ability = self.abilities[abilityId]
+    local baseCost = ability and ability.cost and ability.cost.energy or 0
+    if baseCost <= 0 or not entityId then return baseCost end
+
+    local buffs = _ruleEngineGetBuffsComponent(self, entityId)
+    local edge = buffs and buffs.activeBuffs and buffs.activeBuffs.gs_edge_buff
+    local comp = _ruleEngineGetAbilityComponent(self, entityId)
+    local weapon = _ruleEngineGetResolvedWeaponStats(self, entityId)
+    local definition = WeaponDef.builtin[weapon.weaponId] or WeaponDef.builtin.fists
+    local hasGreatsword = _ruleEngineContainsTag(weapon.tags or definition.tags, "two-handed")
+        and _ruleEngineContainsTag(weapon.tags or definition.tags, "sword")
+    if edge and comp and comp.abilities and comp.abilities.gs_edge and hasGreatsword
+        and ability and ability.greatswordAttack then
+        local reduction = math.min(0.15, (edge.stacks or 1) * 0.05)
+        return math.max(1, math.floor(baseCost * (1 - reduction)))
+    end
+    return baseCost
 end
 
 -- Try to use ability
@@ -309,6 +360,12 @@ function _ruleEngineCheckActionControl(self, entityId, actionType, context)
         result.outcome = "skip"
         result.control = "stunned"
         result.reason = "stunned"
+        result.consumesTurn = true
+    elseif active.gs_lunge_charge or active.gs_heavy_lunge_charge then
+        result.allowed = false
+        result.outcome = "skip"
+        result.control = "charging"
+        result.reason = "charging"
         result.consumesTurn = true
     elseif active.confused and _ruleEngineActionIsConfused(actionType) then
         local stats = _ruleEngineGetStatsComponent(self, entityId)
@@ -375,7 +432,7 @@ local function _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason, e
     self.events:emit("AbilityUseFailed", data)
 end
 
-local function _ruleEngineContainsTag(tags, wanted)
+_ruleEngineContainsTag = function(tags, wanted)
     for _, tag in ipairs(tags or {}) do
         if tag == wanted then return true end
     end
@@ -430,7 +487,7 @@ local function _ruleEngineNormalizeAbilityTargets(self, entries)
     return normalized
 end
 
-function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, actionToken)
+function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, actionToken, isReaction)
     local canUse, reason = self:canUse(entityId, abilityId)
     if not canUse then
         _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason, {consumesTurn = false})
@@ -508,7 +565,7 @@ function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, a
     local allowed, controlReason, control = self:checkActionControl(entityId, actionType, {
         abilityId = abilityId,
         actionToken = actionToken,
-        isPlayerTurn = isPlayer,
+        isPlayerTurn = isPlayer and not isReaction,
     })
     if not allowed then
         if control and control.outcome == "stumble" and control.stumbleX and control.stumbleY then
@@ -517,7 +574,7 @@ function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, a
             })
         end
         _ruleEngineEmitAbilityFailed(self, entityId, abilityId, controlReason, {
-            consumesTurn = control and control.consumesTurn or false,
+            consumesTurn = not isReaction and control and control.consumesTurn or false,
             outcome = control and control.outcome,
             control = control and control.control,
         })
@@ -529,11 +586,25 @@ function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, a
     self._nextCastId = castId + 1
     context.castId = castId
     local stats = _ruleEngineGetStatsComponent(self, entityId)
+    local abilityComponent = _ruleEngineGetAbilityComponent(self, entityId)
+    local previousCooldown = abilityComponent and abilityComponent.cooldowns[abilityId]
+    local previousCharges = abilityComponent and abilityComponent.charges
+        and abilityComponent.charges[abilityId] or nil
+    local paidCosts = {}
     for resource, cost in pairs(ability.cost or {}) do
+        if resource == "energy" then cost = _ruleEngineGetEnergyCost(self, entityId, abilityId) end
+        paidCosts[resource] = cost
         if stats then stats.current[resource] = stats.current[resource] - cost end
     end
-    local abilityComponent = _ruleEngineGetAbilityComponent(self, entityId)
-    if ability.cooldown > 0 and abilityComponent then
+    context.energyCost = paidCosts.energy or 0
+    if abilityComponent and ability.maxCharges and ability.maxCharges > 0 then
+        abilityComponent.charges = abilityComponent.charges or {}
+        local available = previousCharges == nil and ability.maxCharges or previousCharges
+        abilityComponent.charges[abilityId] = math.max(0, available - 1)
+        if available == ability.maxCharges or not previousCooldown or previousCooldown <= 0 then
+            abilityComponent.cooldowns[abilityId] = ability.chargeCooldown or ability.cooldown
+        end
+    elseif ability.cooldown > 0 and abilityComponent then
         abilityComponent.cooldowns[abilityId] = ability.cooldown
     end
 
@@ -541,10 +612,16 @@ function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, a
     if hooks.prepare then
         local prepared, prepareReason = hooks.prepare(self, context)
         if prepared == false then
-            for resource, cost in pairs(ability.cost or {}) do
+            for resource, cost in pairs(paidCosts) do
                 if stats then stats.current[resource] = stats.current[resource] + cost end
             end
-            if ability.cooldown > 0 and abilityComponent then abilityComponent.cooldowns[abilityId] = 0 end
+            if abilityComponent then
+                abilityComponent.cooldowns[abilityId] = previousCooldown
+                if ability.maxCharges and ability.maxCharges > 0 then
+                    abilityComponent.charges = abilityComponent.charges or {}
+                    abilityComponent.charges[abilityId] = previousCharges
+                end
+            end
             reason = prepareReason or "Ability preparation failed"
             _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason, {consumesTurn = false})
             if actionToken then self._actionControlTokens[actionToken] = nil end
@@ -557,6 +634,16 @@ function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, a
     if actionToken then self._actionControlTokens[actionToken] = nil end
 
     if not success then
+        for resource, cost in pairs(paidCosts) do
+            if stats then stats.current[resource] = stats.current[resource] + cost end
+        end
+        if abilityComponent then
+            abilityComponent.cooldowns[abilityId] = previousCooldown
+            if ability.maxCharges and ability.maxCharges > 0 then
+                abilityComponent.charges = abilityComponent.charges or {}
+                abilityComponent.charges[abilityId] = previousCharges
+            end
+        end
         reason = "No valid targets"
         _ruleEngineEmitAbilityFailed(self, entityId, abilityId, reason, {consumesTurn = false})
         return false, reason
@@ -568,6 +655,7 @@ function _ruleEngineTryUseAbility(self, entityId, abilityId, targetX, targetY, a
             targetX = context.targetX,
             targetY = context.targetY,
             castId = castId,
+            isReaction = isReaction == true,
         })
     end
     return true, "Success", {castId = castId, outcomes = outcomes}
@@ -649,6 +737,7 @@ function _ruleEngineApplyAbility(self, sourceId, ability, targetX, targetY, cont
         context.target = targetId
         context.targetId = targetId
         local lastDamageHit = nil
+        local attackWeaponId
         for _, effectId in ipairs(ability.effects or {}) do
             local effect = self.effects[effectId]
             context.effectId = effectId
@@ -656,22 +745,32 @@ function _ruleEngineApplyAbility(self, sourceId, ability, targetX, targetY, cont
             if not (lastDamageHit == false and effect and not effect.applyOnMiss) then
                 local result = _ruleEngineApplyEffect(self, effectId, sourceId, targetId, {
                     abilityId = ability.id, castId = context.castId, attackId = context.castId,
-                    armorPenBonus = context.armorPenBonus, damageScale = context.damageScale,
+                    armorPenBonus = context.armorPenBonus, armorPenPercent = context.armorPenPercent,
+                    damageScale = context.damageScale, weaponDamageScale = context.weaponDamageScale,
+                    finalDamageScale = context.finalDamageScale,
                     hitBonus = context.hitBonus, critBonus = context.critBonus,
+                    flatDamageBonus = context.flatDamageBonus,
+                    limbDamageBonus = context.limbDamageBonus,
+                    isSecondary = context.isSecondary,
+                    attackWeaponId = attackWeaponId,
                 })
                 if effect and effect.type == EffectDef.Type.DAMAGE then
                     lastDamageHit = result and result.hit == true
                     if lastDamageHit then
+                        attackWeaponId = result.attackWeaponId
                         result.target = targetId
                         result.source = sourceId
                         result.abilityId = ability.id
                         result.castId = context.castId
                         result.effectId = effectId
                         outcomes[#outcomes + 1] = result
-                        if not result.isSecondary then
-                            if not ability.noWeaponHitProcs and not effect.noWeaponHitProcs then
-                                _ruleEngineApplyWeaponHitProcs(self, sourceId, targetId, result)
-                            end
+                        if not result.isSecondary and not ability.noWeaponHitProcs and not effect.noWeaponHitProcs then
+                            _ruleEngineApplyWeaponHitProcs(self, sourceId, targetId, result, {
+                                limbDamageBonus = context.limbDamageBonus,
+                                staggerRate = context.staggerRate,
+                            })
+                        end
+                        if not result.isSecondary or context.repeatAbilityHooks then
                             if hooks.onHit then hooks.onHit(self, context, result) end
                         end
                     end
@@ -710,14 +809,20 @@ function _ruleEngineApplyEffect(self, effectId, sourceId, targetId, options)
         abilityId = options.abilityId,
         castId = options.castId,
         attackId = options.attackId,
+        attackWeaponId = options.attackWeaponId,
         baseValue = options.baseValue ~= nil and options.baseValue or effect.value,
         damageType = options.damageType or effect.damageType,
         duration = options.duration ~= nil and options.duration or effect.duration,
         result = result,
         damageScale = options.damageScale,
+        weaponDamageScale = options.weaponDamageScale,
+        finalDamageScale = options.finalDamageScale,
+        flatDamageBonus = options.flatDamageBonus,
+        limbDamageBonus = options.limbDamageBonus,
         hitBonus = (effect.hitBonus or 0) + (options.hitBonus or 0),
         critBonus = (effect.critBonus or 0) + (options.critBonus or 0),
         armorPenBonus = (effect.armorPenBonus or 0) + (options.armorPenBonus or 0),
+        armorPenPercent = options.armorPenPercent,
         isDot = options.isDot or false,
         cannotMiss = options.cannotMiss or false,
         isCollision = options.isCollision or false,
@@ -810,14 +915,98 @@ local function _ruleEngineIsWeakened(self, entityId)
         or (stats and stats.modifiers and stats.modifiers.weakened ~= nil) or false
 end
 
-_ruleEngineApplyWeaponHitProcs = function(self, sourceId, targetId, outcome)
+local function _ruleEngineRefreshLimbModifiers(self, targetId, limbs)
+    local counts = {head = 0, arm = 0, leg = 0}
+    for part, state in pairs((limbs and limbs.parts) or {}) do
+        if state.crippled then
+            if part == "head" then counts.head = counts.head + 1
+            elseif part:find("Arm") then counts.arm = counts.arm + 1
+            elseif part:find("Leg") then counts.leg = counts.leg + 1 end
+        end
+    end
+    local stats = _ruleEngineGetStatsComponent(self, targetId)
+    if not stats then return end
+    stats.modifiers = stats.modifiers or {}
+    local modifiers = {
+        hitRate = counts.head * -5 + counts.arm * -4,
+        controlResistance = counts.head * -0.1,
+        blockChance = counts.arm * -2,
+        blockPower = counts.arm * -2,
+        dodge = counts.leg * -5,
+    }
+    if counts.head + counts.arm + counts.leg > 0 then
+        stats.modifiers.limb_damage = modifiers
+    else
+        stats.modifiers.limb_damage = nil
+    end
+    _ruleEngineRecalculateStats(self, targetId)
+end
+
+function _ruleEngineDamageLimb(self, targetId, amount, preferredPart, sourceId)
+    if (amount or 0) <= 0 then return nil end
+    local limbs = self.world.components.LimbDamage and self.world.components.LimbDamage[targetId]
+    if not limbs then
+        limbs = LimbDamage.create()
+        self.world:addComponent(targetId, "LimbDamage", limbs)
+    end
+    limbs.parts = limbs.parts or {}
+    for _, part in ipairs(LimbDamage.parts) do
+        if not limbs.parts[part] then limbs.parts[part] = {damage = 0, crippled = false} end
+    end
+    local selected = preferredPart and limbs.parts[preferredPart] and not limbs.parts[preferredPart].crippled
+        and preferredPart or nil
+    if not selected then
+        local lowestDefense
+        for _, part in ipairs(LimbDamage.parts) do
+            local state = limbs.parts[part]
+            local defense = state and state.defense or 0
+            if state and not state.crippled and (lowestDefense == nil or defense < lowestDefense) then
+                selected, lowestDefense = part, defense
+            end
+        end
+    end
+    if not selected then return {part = nil, crippled = false, damage = 0} end
+    local state = limbs.parts[selected]
+    state.damage = (state.damage or 0) + amount
+    state.lastSource = sourceId or state.lastSource
+    local wasCrippled = state.crippled == true
+    if state.damage >= LimbDamage.threshold then state.crippled = true end
+    local result = {
+        part = selected, damage = amount, totalDamage = state.damage,
+        crippled = state.crippled and not wasCrippled,
+    }
+    if result.crippled then
+        _ruleEngineRefreshLimbModifiers(self, targetId, limbs)
+        if self.events then
+            self.events:emit("LimbCrippled", {
+                entity = targetId, part = selected, source = sourceId or state.lastSource,
+            })
+        end
+    end
+    return result
+end
+
+_ruleEngineApplyWeaponHitProcs = function(self, sourceId, targetId, outcome, options)
     if not outcome or not outcome.hit or outcome.isSecondary then return end
+    local targetStats = _ruleEngineGetStatsComponent(self, targetId)
+    if not targetStats or targetStats.current.hp <= 0 then return end
     local weapon = _ruleEngineGetResolvedWeaponStats(self, sourceId)
+    local limbDamage = (weapon.limbDamage or 0) + ((options and options.limbDamageBonus) or 0)
+    if limbDamage > 0 and not outcome.wasBlocked then
+        local limb = _ruleEngineDamageLimb(self, targetId, limbDamage, nil, sourceId)
+        if limb then
+            outcome.limbPart = limb.part
+            outcome.limbDamage = limb.damage
+            outcome.crippledLimb = limb.crippled and limb.part or nil
+        end
+    end
     local function applyStatus(buffId, chance, procName)
         if not chance or chance <= 0 then return end
         local request = {
             source = sourceId, target = targetId, buffId = buffId,
             duration = buffId == "bleeding" and 3 or 1,
+            attackWeaponId = outcome.attackWeaponId, abilityId = outcome.abilityId,
+            attackId = outcome.attackId, castId = outcome.castId,
             chance = chance, result = {},
         }
         if self.events then self.events:emit("BuffApplyRequest", request)
@@ -826,14 +1015,29 @@ _ruleEngineApplyWeaponHitProcs = function(self, sourceId, targetId, outcome)
             self.events:emit("WeaponHitProc", {
                 source = sourceId, target = targetId, weaponId = weapon.weaponId,
                 proc = procName, buffId = buffId,
+                abilityId = outcome.abilityId, attackId = outcome.attackId,
             })
         end
     end
     applyStatus("bleeding", weapon.bleedChance, "bleed")
-    applyStatus("stunned", weapon.staggerRate, "stagger")
+    local stats = _ruleEngineGetStatsComponent(self, sourceId)
+    local computed = stats and stats.computed or {}
+    local staggerRate = options and options.staggerRate or weapon.staggerRate
+    applyStatus("stunned", staggerRate + weapon.stunRate + (computed.stunRate or 0), "stagger")
+    local knockbackRate = weapon.knockbackRate + (computed.knockbackRate or 0)
+    if knockbackRate > 0 and math.random() < knockbackRate then
+        local request = {
+            source = sourceId, target = targetId, distance = 1,
+            attackDamage = outcome.actualDamage, abilityId = outcome.abilityId,
+            attackId = outcome.attackId, castId = outcome.castId,
+            attackWeaponId = outcome.attackWeaponId,
+        }
+        if self.events then self.events:emit("KnockbackRequest", request)
+        else _ruleEngineProcessKnockback(self, request) end
+    end
 end
 
-function _ruleEngineEvaluateFormula(self, sourceId, formula, targetId)
+function _ruleEngineEvaluateFormula(self, sourceId, formula, targetId, weaponDamageScale)
     local damage = 0
     local stats = _ruleEngineGetStatsComponent(self, sourceId)
     local weapon = sourceId and _ruleEngineGetResolvedWeaponStats(self, sourceId) or nil
@@ -841,16 +1045,15 @@ function _ruleEngineEvaluateFormula(self, sourceId, formula, targetId)
         local targetStats = _ruleEngineGetStatsComponent(self, targetId)
         damage = damage + ((targetStats and targetStats.max.hp or 0) * formula.targetMaxHpPercent)
     end
-    if formula.basePercent ~= nil then
-        damage = damage + (weapon and weapon.baseDamage or 2) * formula.basePercent
+    local weaponDamage = (weapon and weapon.baseDamage or 2) * (formula.basePercent or 0)
+    if weapon and formula.targetMaxHpPercent == nil then
+        weaponDamage = weaponDamage + (weapon.physicalDamageBonus or 0)
     end
+    damage = damage + weaponDamage * (weaponDamageScale or 1)
     for _, scale in ipairs(formula.statScaling or {}) do
         damage = damage + ((stats and stats.base[scale.stat]) or 0) * (scale.multiplier or 1)
     end
     damage = damage + (formula.flatBonus or 0)
-    if weapon and formula.targetMaxHpPercent == nil then
-        damage = damage + (weapon.physicalDamageBonus or 0)
-    end
     return math.floor(damage)
 end
 
@@ -865,11 +1068,25 @@ end
 
 local function _ruleEngineResolveRawDamage(self, data, effect)
     if effect and effect.valueFormula then
-        return _ruleEngineEvaluateFormula(self, data.source, effect.valueFormula, data.target)
+        return _ruleEngineEvaluateFormula(self, data.source, effect.valueFormula, data.target, data.weaponDamageScale)
     end
     if data.baseValue ~= nil then return data.baseValue end
     if effect then return effect.value or 0 end
     return 0
+end
+
+local function _ruleEngineGetDamageResistance(targetStats, damageType)
+    local field
+    if damageType == EffectDef.DamageType.FIRE or damageType == EffectDef.DamageType.ICE
+        or damageType == EffectDef.DamageType.LIGHTNING or damageType == EffectDef.DamageType.ARCANE then
+        field = "magicResistance"
+    elseif damageType == EffectDef.DamageType.POISON then
+        field = "naturalResistance"
+    elseif damageType == EffectDef.DamageType.DARK then
+        field = "darkResistance"
+    end
+    if not field then return 0 end
+    return math.max(0, math.min(0.75, (targetStats.computed and targetStats.computed[field]) or 0))
 end
 
 function _ruleEngineProcessDamage(self, data)
@@ -891,7 +1108,9 @@ function _ruleEngineProcessDamage(self, data)
     local damageType = data.damageType or (effect and effect.damageType) or EffectDef.DamageType.PHYSICAL
     local bypassCombatChecks = data.isDot or data.cannotMiss or data.isCollision
     local isPhysical = damageType == EffectDef.DamageType.PHYSICAL
-    local wasBlocked = false
+    local attackWeaponId = data.attackWeaponId
+        or (isPhysical and not bypassCombatChecks and weapon and weapon.weaponId or nil)
+    local wasBlocked, blockPower = false, nil
     local wasCrit = false
     local damage = _ruleEngineResolveRawDamage(self, data, effect)
     if isPhysical and not bypassCombatChecks then
@@ -917,6 +1136,8 @@ function _ruleEngineProcessDamage(self, data)
                     effectId = data.effectId,
                     hitChance = hitChance,
                     attackId = data.attackId,
+                    castId = data.castId,
+                    isSecondary = data.isSecondary == true,
                 })
             end
             return
@@ -924,7 +1145,9 @@ function _ruleEngineProcessDamage(self, data)
 
         local strength = (sourceStats and sourceStats.base.strength) or 10
         local strengthMultiplier = math.max(0.5, 1 + (strength - 10) * 0.01)
-        damage = damage * strengthMultiplier + ((sourceStats and sourceStats.computed.physicalDamageBonus) or 0)
+        damage = damage * strengthMultiplier
+            + ((sourceStats and sourceStats.computed.physicalDamageBonus) or 0)
+            + (data.flatDamageBonus or 0)
         if data.damageScale then damage = damage * data.damageScale end
         if data.source and _ruleEngineIsWeakened(self, data.source) then
             damage = damage * 0.91
@@ -933,7 +1156,8 @@ function _ruleEngineProcessDamage(self, data)
             damage = damage * 1.06
         end
 
-        local defense = targetStats.computed.defense or 0
+        local defense = (targetStats.computed.defense or 0)
+            * (1 - math.max(0, math.min(1, data.armorPenPercent or 0)))
         local armorPen = (weapon and weapon.armorPenetration or 0)
             + (sourceStats and sourceStats.computed.armorPenetration or 0)
             + (data.armorPenBonus or (effect and effect.armorPenBonus) or 0)
@@ -946,7 +1170,7 @@ function _ruleEngineProcessDamage(self, data)
         blockChance = math.max(0, math.min(75, blockChance))
         if math.random() * 100 < blockChance then
             wasBlocked = true
-            local blockPower = (targetStats.computed.blockPower or 0)
+            blockPower = (targetStats.computed.blockPower or 0)
                 + ((defenderWeapon and defenderWeapon.blockPower) or 0)
             damage = math.max(1, damage - math.max(1, blockPower))
         else
@@ -964,12 +1188,22 @@ function _ruleEngineProcessDamage(self, data)
 
         local damageReduction = math.max(0, math.min(0.75, targetStats.computed.damageReduction or 0))
         damage = math.max(1, math.floor(damage * (1 - damageReduction)))
+        if data.finalDamageScale then damage = math.max(1, math.floor(damage * data.finalDamageScale)) end
     elseif not bypassCombatChecks then
+        if data.flatDamageBonus then damage = damage + data.flatDamageBonus end
         if data.damageScale then damage = damage * data.damageScale end
         local damageReduction = math.max(0, math.min(0.75, targetStats.computed.damageReduction or 0))
         damage = math.max(1, math.floor(damage * (1 - damageReduction)))
+        local resistance = _ruleEngineGetDamageResistance(targetStats, damageType)
+        damage = math.max(1, math.floor(damage * (1 - resistance)))
+        if data.finalDamageScale then damage = math.max(1, math.floor(damage * data.finalDamageScale)) end
     else
         if data.damageScale then damage = damage * data.damageScale end
+        if data.isDot then
+            local reduction = math.max(0, math.min(0.75, targetStats.computed.damageReduction or 0))
+            local resistance = _ruleEngineGetDamageResistance(targetStats, damageType)
+            damage = damage * (1 - reduction) * (1 - resistance)
+        end
         damage = math.max(1, math.floor(damage))
     end
 
@@ -1011,8 +1245,37 @@ function _ruleEngineProcessDamage(self, data)
     result.isSecondary = data.isSecondary or false
     result.damageType = damageType
     result.weaponId = weapon and weapon.weaponId
+    result.attackWeaponId = attackWeaponId
     result.attackDamage = data.attackDamage or actualDamage
+    result.abilityId = data.abilityId
+    result.attackId = data.attackId
+    local activeBuffs = _ruleEngineGetBuffsComponent(self, data.target)
+    activeBuffs = activeBuffs and activeBuffs.activeBuffs or nil
+    local charge = activeBuffs and (activeBuffs.gs_lunge_charge or activeBuffs.gs_heavy_lunge_charge)
+    if charge then charge.storedDamage = (charge.storedDamage or 0) + actualDamage end
+    local heroicChance = targetStats.computed.heroicChance or 0
+    if not targetStats._heroicTriggered and targetStats.current.hp > 0
+        and (targetStats.max.hp or 0) > 0
+        and targetStats.current.hp <= targetStats.max.hp * 0.25
+        and heroicChance > 0 and math.random() < math.min(1, heroicChance) then
+        targetStats._heroicTriggered = true
+        local request = {
+            source = data.target, target = data.target, buffId = "heroic",
+            duration = 2, result = {},
+        }
+        if self.events then self.events:emit("BuffApplyRequest", request)
+        else _ruleEngineProcessBuffApply(self, request) end
+    end
 
+    local targetAI = self.world.components.AIState and self.world.components.AIState[data.target]
+    local sourceIsPlayer = data.source and self.world.components.Player and self.world.components.Player[data.source]
+    local sourcePos = data.source and self.world.components.Position and self.world.components.Position[data.source]
+    if targetAI and sourceIsPlayer and sourcePos then
+        targetAI.state = "chasing"
+        targetAI.targetX = sourcePos.x
+        targetAI.targetY = sourcePos.y
+    end
+    local blockEvent
     if self.events then
         self.events:emit("DamageDealt", {
             source = data.source,
@@ -1027,12 +1290,43 @@ function _ruleEngineProcessDamage(self, data)
             isCollision = result.isCollision,
             isSecondary = result.isSecondary,
             attackId = data.attackId,
+            castId = data.castId,
+            attackWeaponId = attackWeaponId,
             abilityId = data.abilityId,
             effectId = data.effectId,
             newHealth = targetStats.current.hp,
+            attackDamage = result.attackDamage,
         })
+        if wasBlocked then
+            blockEvent = {
+                source = data.source, target = data.target, abilityId = data.abilityId,
+                effectId = data.effectId, attackId = data.attackId, castId = data.castId,
+                actualDamage = actualDamage, blockPower = blockPower,
+                isSecondary = data.isSecondary == true,
+            }
+            self.events:emit("AttackBlocked", blockEvent)
+        end
     end
-    _ruleEngineCheckDeath(self, data.target, data.source)
+    local counterChance = targetStats.computed.counterChance or 0
+    local defenderPos = self.world.components.Position and self.world.components.Position[data.target]
+    local attackerPos = data.source and self.world.components.Position and self.world.components.Position[data.source]
+    local attackerStats = data.source and _ruleEngineGetStatsComponent(self, data.source) or nil
+    if wasBlocked and not data.isSecondary and not (blockEvent and blockEvent.riposte)
+        and targetStats.current.hp > 0
+        and counterChance > 0 and defenderPos and attackerPos
+        and attackerStats and attackerStats.current.hp > 0
+        and math.max(math.abs(defenderPos.x - attackerPos.x), math.abs(defenderPos.y - attackerPos.y)) <= 1
+        and math.random() < math.min(1, counterChance) then
+        local counter = _ruleEngineApplyEffect(self, "counter_attack", data.target, data.source, {
+            abilityId = "counter_attack", attackId = data.attackId, castId = data.castId, isSecondary = true,
+        })
+        if self.events and counter and counter.hit then
+            self.events:emit("CounterAttackTriggered", {
+                source = data.target, target = data.source, attackId = data.attackId, castId = data.castId,
+            })
+        end
+    end
+    _ruleEngineCheckDeath(self, data.target, data.source, data.abilityId, data.attackId, data.castId, attackWeaponId)
 end
 
 function _ruleEngineProcessHeal(self, data)
@@ -1110,7 +1404,9 @@ function _ruleEngineRecalculateStats(self, entityId, progressionDelta)
         weaponDamagePercent = 0, physicalDamageBonus = 0, blockChance = 0, blockPower = 0,
         dodge = 0, hitRate = 0, handsPower = 0, critChance = 0.05, critMultiplier = 1.5,
         fieldOfView = 8, naturalResistance = 0, controlResistance = 0, magicPower = 0,
-        damageAbsorb = 0, armorPenetration = 0, damageReduction = 0, defense = 0,
+        magicResistance = 0, darkResistance = 0, heroicChance = 0, counterChance = 0,
+        stunRate = 0, knockbackRate = 0, damageAbsorb = 0, armorPenetration = 0,
+        damageReduction = 0, defense = 0,
     }
     for key, value in pairs(computedDefaults) do
         if stats.computed[key] == nil then stats.computed[key] = value end
@@ -1263,23 +1559,32 @@ function _ruleEngineProcessBuffApply(self, data)
         }
         buffs.activeBuffs[data.buffId] = active
     end
+    active.attackWeaponId = data.attackWeaponId
+    active.abilityId, active.attackId, active.castId = data.abilityId, data.attackId, data.castId
 
     local stats = _ruleEngineGetStatsComponent(self, data.target)
     if stats then
         stats.modifiers = stats.modifiers or {}
-        if buffDef.statModifiers and next(buffDef.statModifiers) then
+        local suppliedModifiers = data.statModifiers or buffDef.statModifiers
+        if suppliedModifiers and next(suppliedModifiers) then
             local effective = {}
-            for field, value in pairs(buffDef.statModifiers) do
+            for field, value in pairs(suppliedModifiers) do
                 effective[field] = value * (active.stacks or 1)
             end
             stats.modifiers[data.buffId] = effective
+        else
+            stats.modifiers[data.buffId] = nil
         end
         _ruleEngineRecalculateStats(self, data.target)
-        if isNew and buffDef.resourceOnApply then
+        if isNew and buffDef.resourceOnApply and next(buffDef.resourceOnApply) then
+            stats._passiveResourceGrants = stats._passiveResourceGrants or {}
             for resource, amount in pairs(buffDef.resourceOnApply) do
                 local maxValue = resource == "hp" and stats.max.hp or stats.max.energy
-                stats.current[resource] = math.min(maxValue, (stats.current[resource] or 0) + amount)
+                if not active.permanent or not stats._passiveResourceGrants[data.buffId] then
+                    stats.current[resource] = math.min(maxValue, (stats.current[resource] or 0) + amount)
+                end
             end
+            if active.permanent then stats._passiveResourceGrants[data.buffId] = true end
         end
     end
 
@@ -1375,7 +1680,7 @@ function _ruleEngineProcessConsumable(self, data)
 end
 
 -- Private: Check and handle death
-function _ruleEngineCheckDeath(self, entityId, killerId)
+function _ruleEngineCheckDeath(self, entityId, killerId, abilityId, attackId, castId, attackWeaponId)
     local stats = _ruleEngineGetStatsComponent(self, entityId)
     if not stats then return end
 
@@ -1384,6 +1689,10 @@ function _ruleEngineCheckDeath(self, entityId, killerId)
             self.events:emit("EntityDied", {
                 entity = entityId,
                 killer = killerId,
+                abilityId = abilityId,
+                attackId = attackId,
+                castId = castId,
+                attackWeaponId = attackWeaponId,
             })
         end
     end
@@ -1397,6 +1706,10 @@ function _ruleEngineProcessBuffTick(self, data)
     _ruleEngineApplyEffect(self, data.effectId, data.source, data.entity, {
         isDot = isDot == true,
         cannotMiss = true,
+        attackWeaponId = buffData and buffData.attackWeaponId,
+        abilityId = buffData and buffData.abilityId,
+        attackId = buffData and buffData.attackId,
+        castId = buffData and buffData.castId,
     })
 end
 
@@ -1478,6 +1791,7 @@ function _ruleEngineProcessKnockback(self, data)
             self.events:emit("KnockbackApplied", {
                 source = data.source, target = targetId,
                 fromX = targetPos.x, fromY = targetPos.y, toX = currentX, toY = currentY,
+                abilityId = data.abilityId, attackId = data.attackId, castId = data.castId,
             })
         end
     end
@@ -1497,16 +1811,21 @@ function _ruleEngineProcessKnockback(self, data)
                 source = data.source, target = targetId,
                 x = collision.x, y = collision.y, collisionType = collision.kind,
                 collisionDamage = collisionDamage,
+                abilityId = data.abilityId, attackId = data.attackId, castId = data.castId,
             })
             self.events:emit("DamageRequest", {
                 source = data.source, target = targetId,
                 baseValue = collisionDamage, damageType = EffectDef.DamageType.PHYSICAL,
+                abilityId = data.abilityId, attackId = data.attackId, castId = data.castId,
+                attackWeaponId = data.attackWeaponId,
                 cannotMiss = true, isCollision = true, result = {},
             })
         else
             _ruleEngineProcessDamage(self, {
                 source = data.source, target = targetId,
                 baseValue = collisionDamage, damageType = EffectDef.DamageType.PHYSICAL,
+                abilityId = data.abilityId, attackId = data.attackId, castId = data.castId,
+                attackWeaponId = data.attackWeaponId,
                 cannotMiss = true, isCollision = true, result = {},
             })
         end
@@ -1538,7 +1857,31 @@ function _ruleEngineReduceCooldowns(self)
         for abilityId, cd in pairs(comp.cooldowns) do
             if cd > 0 then
                 local newCd = cd - 1
-                comp.cooldowns[abilityId] = newCd
+                local ability = self.abilities[abilityId]
+                if ability and ability.maxCharges and ability.maxCharges > 0 then
+                    local current = comp.charges and comp.charges[abilityId] or ability.maxCharges
+                    if newCd <= 0 then
+                        current = math.min(ability.maxCharges, current + 1)
+                        comp.charges = comp.charges or {}
+                        if current >= ability.maxCharges then
+                            comp.charges[abilityId] = nil
+                            comp.cooldowns[abilityId] = nil
+                        else
+                            comp.charges[abilityId] = current
+                            comp.cooldowns[abilityId] = ability.chargeCooldown or ability.cooldown
+                        end
+                        if self.events then
+                            self.events:emit("ChargeRecovered", {
+                                entity = entityId, abilityId = abilityId,
+                                charges = current, maxCharges = ability.maxCharges,
+                            })
+                        end
+                    else
+                        comp.cooldowns[abilityId] = newCd
+                    end
+                else
+                    comp.cooldowns[abilityId] = newCd
+                end
                 if newCd == 0 and self.events then
                     self.events:emit("CooldownFinished", {
                         entity = entityId,
@@ -1622,6 +1965,10 @@ function _ruleEngineGetAbilityInfo(self, entityId, abilityId)
     return {
         definition = ability,
         currentCooldown = comp.cooldowns[abilityId] or 0,
+        availableCharges = ability and ability.maxCharges and ability.maxCharges > 0
+            and ((comp.charges and comp.charges[abilityId]) or ability.maxCharges) or nil,
+        maxCharges = ability and ability.maxCharges or nil,
+        energyCost = _ruleEngineGetEnergyCost(self, entityId, abilityId),
         canUse = canUse,
         reason = reason,
     }

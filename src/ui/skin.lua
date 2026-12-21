@@ -155,6 +155,20 @@ function Skin.drawSocket(x, y, size)
     return well("socket", x, y, size, size)
 end
 
+-- Extend only the plain leather between the two end caps.
+function Skin.drawBelt(box)
+    local g = graphicsApi()
+    local art = loadImage(g, "belt")
+    if not art then return Skin.drawSoftPlate(box.x, box.y, box.w, box.h) end
+    g.setColor(1, 1, 1, 1)
+    local middle = art.width / 2
+    local scale = Skin.UI_ART
+    local extra = box.w / scale - art.width
+    crop(g, art, box.x, box.y, 0, 0, middle, art.height, scale)
+    crop(g, art, box.x + middle * scale, box.y, middle - extra, 0, extra, art.height, scale)
+    crop(g, art, box.x + (middle + extra) * scale, box.y, middle, 0, middle, art.height, scale)
+end
+
 -- ---------------------------------------------------------------- textures
 function Skin.drawTexture(name, x, y, w, h, alpha)
     if not finite(x) or not finite(y) or not finite(w) or not finite(h)
@@ -254,6 +268,36 @@ function Skin.fit(f, text, width)
         line = line .. char
     end
     return line .. "…"
+end
+
+-- Noto's CJK text does not have word spaces. Wrap on actual glyph widths,
+-- keeping a closing punctuation mark and its preceding character together.
+-- Prefer a clause boundary in the latter half of the line. In particular,
+-- don't leave one or two characters of a time unit on an isolated line.
+function Skin.wrap(s, w, size)
+    local font, result = Skin.getFont(size), {}
+    local closing = '，。！？、；：”’）】》'
+    for chunk in (s .. '\n'):gmatch('(.-)\n') do
+        local line, last, boundary = '', '', nil
+        for char in chunk:gmatch('[%z\1-\127\194-\244][\128-\191]*') do
+            if line ~= '' and font:getWidth(line .. char) > w then
+                local cut = boundary or #line
+                if closing:find(char, 1, true) then cut = math.min(cut, #line - #last) end
+                if char:match('[%d%%]') then
+                    local number = line:match('[+%-]?%d+%.?%d*$')
+                    if number then cut = math.min(cut, #line - #number) end
+                end
+                result[#result + 1] = line:sub(1, cut)
+                line, boundary = line:sub(cut + 1), nil
+            end
+            if char ~= ' ' or line ~= '' then line, last = line .. char, char end
+            if closing:find(char, 1, true) and font:getWidth(line) >= w * 0.5 then
+                boundary = #line
+            end
+        end
+        result[#result + 1] = line
+    end
+    return result
 end
 
 -- ---------------------------------------------------------------- rings

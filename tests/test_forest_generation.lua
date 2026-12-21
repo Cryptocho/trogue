@@ -111,6 +111,37 @@ return function(register)
         if not ok then error(err, 0) end
     end)
 
+    register("forest snare spawns clear of actors and travels with the forest until spent", function()
+        local game = freshGame()
+        game.smokeMode = true
+        startVillageRun(game)
+        confirmForestTrip(game)
+        assertEqual(game.currentMapType, "forest")
+        local world, player = game.world, game:getPlayerId()
+        local traps = world:query({"Position", "Trap"})
+        assertEqual(#traps, 1)
+        local pos = traps[1].components.Position
+        local actors = world:getSpatialHash():getAt(pos.x, pos.y)
+        assertEqual(#actors, 1, "the trap reserves a clear tile")
+        local entrance = game.churchEntrancePos
+        assert(math.max(math.abs(pos.x - entrance.x), math.abs(pos.y - entrance.y)) > 2)
+        local renderer = game:getSystem("MapRenderer")
+        assertEqual(renderer:isSolid(pos.x, pos.y), false)
+        assert(game:arriveStoryArea("church"))
+        assertEqual(#world:query({"Trap"}), 0)
+        assert(game:arriveStoryArea("forest"))
+        local restored = assert(world:query({"Position", "Trap"})[1]).components.Position
+        assertEqual(restored.x, pos.x)
+        assertEqual(restored.y, pos.y)
+        local stats = world:getComponent(player, "Stats")
+        local hp = stats.current.hp
+        game:getSystem("MovementSystem"):triggerTrap(player, restored.x, restored.y)
+        assertEqual(stats.current.hp, hp - 8)
+        assert(game:arriveStoryArea("church"))
+        assert(game:arriveStoryArea("forest"))
+        assertEqual(#world:query({"Trap"}), 0, "a used trap stays gone across visits")
+    end)
+
     register("exhausted forest generation reports reason without disturbing the old run", function()
         local generator = require("src.utils.map_generator")
         local originalGenerate = generator.generateMap

@@ -45,10 +45,7 @@ local STATUS_COLORS = {
     stun = COLORS.yellow,
     knockback = COLORS.yellow,
     confused = COLORS.purple,
-    gs_stance_buff = COLORS.gold,
-    gs_stance_heavy_buff = COLORS.gold,
-    gs_stance_light_buff = COLORS.gold,
-    gs_brutal_training_buff = COLORS.gold,
+    heroic = COLORS.gold,
     strength = COLORS.steel,
     passive_strength_buff = COLORS.steel,
     shield = COLORS.steel,
@@ -153,6 +150,9 @@ end
 
 local function statusColor(buffId)
     local id = type(buffId) == "string" and buffId:lower() or ""
+    if id == "dg_bleed_weakness_buff" then return COLORS.red end
+    if id:sub(1, 3) == "dg_" then return COLORS.steel end
+    if id:sub(1, 3) == "gs_" then return COLORS.gold end
     return STATUS_COLORS[id] or COLORS.purple
 end
 
@@ -282,6 +282,8 @@ local function addDamageLog(self, data, amount, isCrit, isBlocked, isDot, isColl
     else
         verb = "造成 " .. amountText .. " 点伤害"
     end
+    local skill = sourceIsPlayer and not isDot and not isCollision and Names.SKILL[data.abilityId]
+    if skill and data.abilityId ~= "basic_attack" then verb = skill .. "：" .. verb end
     self:addLog(verb, labelColor)
     if isDot then self.pendingTicks[data.target] = nil end
 end
@@ -567,6 +569,54 @@ local function createCombatFeedback(world, bus)
         addDamageLog(self, data, amount, isCrit, isBlocked, isDot, isCollision)
     end)
 
+    subscribe(bus, "LimbCrippled", function(data)
+        local part = Names.LIMB[data.part]
+        if not part then return end
+        local actor = getComponent(self.world, data.entity, "Actor")
+        local who = isPlayer(self.world, data.entity) and "你的" or Names.actor(actor and actor.prototypeId)
+        self:addLog(who .. part .. "致残", COLORS.red)
+        createLabel(self, data.entity, part .. "致残", COLORS.red, data)
+    end)
+
+    subscribe(bus, "ChargeRecovered", function(data)
+        local name = Names.SKILL[data.abilityId]
+        if name and isPlayer(self.world, data.entity) then
+            self:addLog(string.format("%s恢复 1 次，当前 %d/%d", name, data.charges, data.maxCharges), COLORS.cyan)
+        end
+    end)
+
+    subscribe(bus, "EnergyRestored", function(data)
+        if data.effectId == "gs_unstoppable" and isPlayer(self.world, data.target) then
+            self:addLog("所向披靡：恢复 " .. rounded(data.actualAmount or data.amount) .. " 点精力", COLORS.cyan)
+        end
+    end)
+
+    subscribe(bus, "ChargeResolved", function(data)
+        local name = Names.SKILL[data.abilityId]
+        if name and data.hit == false and isPlayer(self.world, data.entity) then
+            self:addLog(name .. "落空", COLORS.gray)
+        end
+    end)
+
+    subscribe(bus, "TrapResolved", function(data)
+        if isPlayer(self.world, data.entity) then
+            self:addLog(data.escaped and "狼跃避开了猎夹" or "踩中了猎夹", COLORS.gold)
+        end
+    end)
+
+    subscribe(bus, "AbilityUseFailed", function(data)
+        local name = Names.SKILL[data.abilityId]
+        if not name or not isPlayer(self.world, data.entity) then return end
+        local reason = data.reason
+        if reason == "charging" then reason = "冲锋中，无法行动"
+        elseif reason == "stunned" then reason = "眩晕中，无法行动"
+        elseif reason == "Not enough energy" then reason = "精力不足"
+        elseif reason == "Required weapon is not equipped" then reason = "请先装备对应武器"
+        elseif reason and reason:find("On cooldown", 1, true) then reason = "冷却中"
+        elseif not reason or not reason:find("[\128-\255]") then reason = "当前目标不可用" end
+        self:addLog(name .. "：" .. reason, COLORS.gray)
+    end)
+
     subscribe(bus, "AttackMissed", function(data)
         if type(data) ~= "table" then return end
         local sourceIsPlayer = isPlayer(self.world, data.source)
@@ -595,6 +645,10 @@ local function createCombatFeedback(world, bus)
         if type(data) ~= "table" or data.entity == nil then return end
         if isCompanionStatus(data.buffId) then return end
         local name = statusName(data.buffId)
+        if data.buffId == "gs_lunge_charge" or data.buffId == "gs_heavy_lunge_charge" then
+            self:addLog(name .. "，冲锋中无法行动", COLORS.gold)
+            return
+        end
         local permanent = data.permanent or data.duration == -1
         local duration = permanent and "（常驻）" or
             (isFinite(data.duration) and ("（" .. tostring(rounded(data.duration)) .. "回合）") or "")

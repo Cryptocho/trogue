@@ -158,7 +158,7 @@ local function addTestAttack(engine)
 end
 
 return function(register)
-    register("Greatsword damage formulas resolve to 23 and 41 after ordered Strength math", function()
+    register("Greatsword damage formulas resolve to 23 and 24 after ordered Strength math", function()
         local world, events, _, addActor, installEngine = makeFixture()
         local weapon = greatswordOverrides()
         local source = addActor({x = 2, y = 2, strength = 10, weapon = weapon})
@@ -181,7 +181,7 @@ return function(register)
         withRandom({0, 0.99, 0.99}, function()
             heavy = engine:applyEffect("gs_heavy_cleave_damage", source2, target2)
         end)
-        assertEqual(heavy.actualDamage, 41, "heavy cleave damage")
+        assertEqual(heavy.actualDamage, 24, "heavy cleave damage")
     end)
 
     register("Physical attack misses skip DamageDealt and all on-hit callbacks", function()

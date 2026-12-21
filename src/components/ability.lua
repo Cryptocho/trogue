@@ -1,19 +1,19 @@
 -- AbilityComponent: unlocked ability set, fixed hotbar positions, and cooldowns.
 -- The factory returns fresh pure component data for prototypes and tests.
+local SkillTrees = require("src.data.skill_trees")
+
 local function createAbilityComponent()
+    local abilities = {
+        basic_attack = true,
+        gs_step_slash = true,
+        dg_ambush = true,
+    }
     return {
-        abilities = {
-            basic_attack = true,
-            gs_step_slash = true,
-        },
+        abilities = abilities,
         cooldowns = {},
-        hotbar = {
-            "basic_attack",
-            "gs_step_slash",
-            "gs_heavy_cleave",
-            "gs_stance",
-            "gs_wolf_leap",
-        },
+        charges = {},
+        hotbar = SkillTrees.hotbar("greatsword", abilities),
+        skillPoints = 0,
     }
 end
 

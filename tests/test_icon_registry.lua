@@ -5,6 +5,7 @@ local ItemDef = require("src.data.definitions.item")
 local BuffDef = require("src.data.definitions.buff")
 local GameHUD = require("src.ui.game_hud")
 local Names = require("src.ui.names")
+local Trees = require("src.data.skill_trees")
 
 local function assertTrue(value, message)
     if not value then error(message or "expected true", 2) end
@@ -79,26 +80,25 @@ return function(register)
             assertTrue(overhead ~= nil, buffId .. " overhead glyph is missing")
             assertTrue(overhead.width == 16 and overhead.height == 16,
                 buffId .. " overhead glyph must be 16x16")
-            assertTrue(Names.buff(buffId) ~= "状态", buffId .. " needs a Chinese display name")
+            assertTrue(Names.buff(buffId) ~= "状态" and Names.BUFF_DESC[buffId],
+                buffId .. " needs a Chinese display name and explanation")
         end
         assertTrue(mapped >= 11, "expected at least 11 canonical statuses, got " .. mapped)
     end)
 
-    register("every Greatsword skill owns a distinct 32x32 icon", function()
+    register("each tree skill and the basic attack own distinct 32x32 RGBA icons", function()
         local seen = {}
-        local files = {
-            basic_attack = "skill_basic_attack.png",
-            gs_step_slash = "skill_step_slash.png",
-            gs_heavy_cleave = "skill_heavy_cleave.png",
-            gs_stance = "skill_gs_stance.png",
-            gs_wolf_leap = "skill_wolf_leap.png",
-            gs_brutal_training = "skill_brutal_training.png",
-        }
-        for abilityId, filename in pairs(files) do
+        local ids = {"basic_attack"}
+        for id in pairs(Trees.names) do ids[#ids + 1] = id end
+        assertTrue(#ids == 23)
+        for _, abilityId in ipairs(ids) do
+            local filename = Names.SKILL_ICONS[abilityId]
+            assertTrue(filename and Names.SKILL[abilityId], abilityId .. " needs a name and icon")
             local header = readPngHeader("src/assets/icons/" .. filename)
             assertTrue(header ~= nil, abilityId .. " skill icon is missing: " .. filename)
             assertTrue(header.width == 32 and header.height == 32,
                 abilityId .. " skill icon must be 32x32")
+            assertTrue(header.colourType == 6, abilityId .. " skill icon must be RGBA")
             local data = readFile("src/assets/icons/" .. filename)
             assertTrue(seen[data] == nil, abilityId .. " skill icon duplicates another")
             seen[data] = abilityId

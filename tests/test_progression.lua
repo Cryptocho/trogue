@@ -2,6 +2,7 @@ local WorldModule = require("src.core.ecs")
 local Events = require("src.core.events")
 local AbilityComponent = require("src.components.ability")
 local AbilityDef = require("src.data.definitions.ability")
+local SkillTrees = require("src.data.skill_trees")
 local Progression = require("src.core.progression")
 local RuleEngineModule = require("src.core.rule_engine")
 local Recovery = require("src.systems.recovery")
@@ -41,16 +42,19 @@ end
 local function createPlayerComponents(options)
     options = options or {}
     local ability = AbilityComponent.create()
+    local weaponId = options.weaponId or "greatsword"
+    ability.hotbar = SkillTrees.hotbar(weaponId, ability.abilities)
     return {
         Player = {
             level = options.level or 1,
             currentXP = options.currentXP or 0,
-            nextLevelXP = options.nextLevelXP or 50,
+            nextLevelXP = options.nextLevelXP or Progression.nextLevelThreshold(options.level or 1),
             attributePoints = options.attributePoints or 0,
             skillPoints = options.skillPoints or 0,
         },
         Stats = createStats(options.hp or 50, options.maxHp or 100,
             options.energy or 20, options.maxEnergy or 50),
+        Weapon = {weaponId = weaponId},
         Ability = ability,
         Buffs = {activeBuffs = {}},
     }
@@ -133,23 +137,36 @@ return function(register)
         local gained
         events:on("XPGained", function(data) gained = data end)
 
-        equal(Progression.nextLevelThreshold(1), 50)
-        equal(Progression.nextLevelThreshold(2), 200)
-        equal(Progression.nextLevelThreshold(3), 450)
+        equal(Progression.nextLevelThreshold(1), 30)
+        equal(Progression.nextLevelThreshold(2), 60)
+        equal(Progression.nextLevelThreshold(3), 90)
         equal(progression:awardExperience(playerId, 705, 9, 10), true)
 
         local player = world:getComponent(playerId, "Player")
-        equal(player.level, 4)
-        equal(player.currentXP, 50)
-        equal(player.nextLevelXP, 800)
-        equal(player.attributePoints, 3)
-        equal(player.skillPoints, 3)
-        equal(world:getComponent(playerId, "Ability").skillPoints, 3)
-        equal(table.concat(levels, ","), "2,3,4")
+        equal(player.level, 7)
+        equal(player.currentXP, 120)
+        equal(player.nextLevelXP, 210)
+        equal(player.attributePoints, 6)
+        equal(player.skillPoints, 12)
+        equal(world:getComponent(playerId, "Ability").skillPoints, 12)
+        equal(table.concat(levels, ","), "2,3,4,5,6,7")
         equal(gained.entity, playerId)
         equal(gained.amount, 705)
         equal(gained.source, 9)
         equal(gained.target, 10)
+    end)
+
+    register("ordinary prologue kills provide enough points to reach the late tree", function()
+        local world, events = createWorld()
+        local playerId = world:spawn(createPlayerComponents())
+        local progression = Progression.create(world, events, createRuleEngine(world))
+        -- Four souls and the 150-XP wolf total 182 XP in the normal route.
+        progression:awardExperience(playerId, 182)
+        local player = world:getComponent(playerId, "Player")
+        equal(player.level, 4)
+        equal(player.currentXP, 2)
+        equal(player.skillPoints, 6,
+            "three earned levels fund a Greatsword path through GS12 without repeat farming")
     end)
 
     register("level-ups increase max resources and apply capped partial healing", function()
@@ -256,6 +273,94 @@ return function(register)
         equal(progression:unlockSkill(playerId, "gs_brutal_training"), true)
         equal(ruleEngine.passiveApplications, 1, "passive unlock applies RuleEngine passives")
         equal(ability.hotbar[4], "gs_stance", "passive unlock does not occupy an active hotbar slot")
+    end)
+
+    register("weapon skill graphs use AND prerequisites and expose all ordered options", function()
+        local trees = SkillTrees
+        local definitions = {}
+        for _, treeId in ipairs({"greatsword", "dagger"}) do
+            for _, abilityId in ipairs(trees[treeId]) do
+                definitions[abilityId] = {id = abilityId, mode = AbilityDef.Mode.ACTIVATED}
+            end
+        end
+        local engine = {
+            abilities = definitions,
+            getAbilityDef = function(self, abilityId) return self.abilities[abilityId] end,
+        }
+        local world, events = createWorld()
+        local playerId = world:spawn(createPlayerComponents({skillPoints = 6}))
+        local progression = Progression.create(world, events, engine)
+        local options = progression:getSkillOptions(playerId)
+        equal(#options, 22)
+        equal(options[1].id, "gs_step_slash")
+        equal(options[1].unlocked, true)
+        equal(options[1].available, false, "an already learned free skill is not offered twice")
+        equal(options[1].reason, "已习得")
+
+        local optionById = {}
+        for _, option in ipairs(options) do optionById[option.id] = option end
+        equal(optionById.gs_grip.requires[1], "gs_oath")
+        equal(optionById.gs_grip.requires[2], "gs_unstoppable")
+        equal(optionById.dg_parry.requires[1], "dg_weakness")
+        equal(optionById.dg_parry.requires[2], "dg_bloodlust")
+        equal(optionById.gs_wolf_slash.exclusiveGroup, "gs_lunge_upgrade")
+        equal(optionById.gs_heavy_lunge.exclusiveGroup, "gs_lunge_upgrade")
+        equal(optionById.gs_step_slash.cost, 0)
+        equal(optionById.dg_ambush.cost, 0)
+        equal(optionById.gs_heavy_cleave.cost, 1)
+
+        equal(progression:canUnlockSkill(playerId, "gs_lunge"), false,
+            "every parent arrow must be learned before a node is available")
+        equal(progression:unlockSkill(playerId, "gs_heavy_cleave"), true)
+        equal(progression:unlockSkill(playerId, "gs_edge"), true)
+        equal(progression:unlockSkill(playerId, "gs_lunge"), true)
+        equal(progression:unlockSkill(playerId, "gs_wolf_leap"), true)
+        local ability = world:getComponent(playerId, "Ability")
+        ability.cooldowns.gs_lunge = 3
+        equal(progression:unlockSkill(playerId, "gs_wolf_slash"), true)
+        equal(ability.hotbar[6], "gs_wolf_slash", "the learned upgrade replaces the lunge slot")
+        equal(ability.cooldowns.gs_lunge, 3, "replacing the slot leaves the old cooldown untouched")
+        equal(ability.cooldowns.gs_wolf_slash, 3, "the upgrade inherits the remaining slot cooldown")
+        equal(progression:canUnlockSkill(playerId, "gs_heavy_lunge"), false,
+            "the alternate lunge upgrade is mutually exclusive")
+        equal(progression:unlockSkill(playerId, "gs_heavy_lunge"), false)
+
+        local firstHotbar = trees.hotbar("greatsword", ability.abilities)
+        firstHotbar[1] = "changed"
+        equal(trees.hotbar("greatsword", ability.abilities)[1], "basic_attack",
+            "hotbar templates must be copied per call")
+    end)
+
+    register("dagger unlocks require the equipped weapon and every incoming graph edge", function()
+        local definitions = {}
+        for _, treeId in ipairs({"greatsword", "dagger"}) do
+            for _, abilityId in ipairs(SkillTrees[treeId]) do
+                definitions[abilityId] = {id = abilityId, mode = AbilityDef.Mode.ACTIVATED}
+            end
+        end
+        local engine = {
+            abilities = definitions,
+            getAbilityDef = function(self, abilityId) return self.abilities[abilityId] end,
+        }
+        local world, events = createWorld()
+        local playerId = world:spawn(createPlayerComponents({skillPoints = 4, weaponId = "dagger"}))
+        local progression = Progression.create(world, events, engine)
+        local ability = world:getComponent(playerId, "Ability")
+
+        equal(ability.abilities.dg_ambush, true, "dagger attack starts learned")
+        equal(progression:canUnlockSkill(playerId, "gs_heavy_cleave"), false,
+            "skills from another weapon tree cannot be learned")
+        equal(progression:canUnlockSkill(playerId, "dg_parry"), false,
+            "both weakness attack and bloodlust are required")
+        equal(progression:unlockSkill(playerId, "dg_mastery"), true)
+        equal(progression:unlockSkill(playerId, "dg_bloodlust"), true)
+        equal(progression:canUnlockSkill(playerId, "dg_parry"), false,
+            "the second parent is not enough without weakness attack")
+        equal(progression:unlockSkill(playerId, "dg_weakness"), true)
+        equal(progression:canUnlockSkill(playerId, "dg_parry"), true)
+        equal(progression:unlockSkill(playerId, "dg_parry"), true)
+        equal(ability.hotbar[2], "dg_ambush",
+            "learning daggers updates the equipped dagger loadout without shifting its slots")
     end)
 
     register("death XP attribution uses Actor rewards and temporary fallbacks", function()

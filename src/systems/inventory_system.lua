@@ -1,4 +1,5 @@
 local ItemDef = require("src.data.definitions.item")
+local SkillTrees = require("src.data.skill_trees")
 local Coordinates = require("src.core.coordinates")
 
 local InventorySystem = {
@@ -84,11 +85,12 @@ end
 
 function InventorySystem:_setMainHandWeapon(entityId, weaponId)
     local ruleEngine = self.ruleEngine
-    if ruleEngine and type(ruleEngine.removePassiveAbilities) == "function" then
-        ruleEngine:removePassiveAbilities(entityId)
-    end
-
     self.world:setComponent(entityId, "Weapon", {weaponId = weaponId or "fists"})
+    local ability = self.world:getComponent(entityId, "Ability")
+    if ability and type(ability.abilities) == "table" then
+        local hotbar = SkillTrees.hotbar(weaponId, ability.abilities)
+        ability.hotbar = hotbar or {"basic_attack"}
+    end
 
     if ruleEngine and type(ruleEngine.applyPassiveAbilities) == "function" then
         ruleEngine:applyPassiveAbilities(entityId)
@@ -122,6 +124,7 @@ function InventorySystem:initializePlayerLoadout(entityId)
     end
 
     local requiredItems = {
+        {itemId = "weapon_dagger", count = 1},
         {itemId = "consumable_health_potion", count = 1},
         {itemId = "consumable_bandage", count = 2},
     }
@@ -494,7 +497,7 @@ function InventorySystem:_handleEquip(data)
     -- Free the incoming item's cells before returning the replaced item.
     local oldRow, oldCol = item.row, item.col
     self:clearGridOnly(inv, data.itemKey)
-    if oldItemKey and not self:_handleUnequip({entity = data.entity, slot = slot}, slot == "main_hand") then
+    if oldItemKey and not self:_handleUnequip({entity = data.entity, slot = slot}, true) then
         item.row = oldRow
         item.col = oldCol
         for r = oldRow, oldRow + itemDef.gridHeight - 1 do
@@ -530,7 +533,7 @@ end
 
 -- Unequip
 
-function InventorySystem:_handleUnequip(data, deferMainHandPassiveRefresh)
+function InventorySystem:_handleUnequip(data, replacing)
     if not data.entity or not data.slot then return false end
 
     local inv = self.world:getComponent(data.entity, "Inventory")
@@ -562,7 +565,7 @@ function InventorySystem:_handleUnequip(data, deferMainHandPassiveRefresh)
         if not row then return false end
     end
 
-    if data.slot == "main_hand" and not deferMainHandPassiveRefresh then
+    if data.slot == "main_hand" and not replacing then
         self:_setMainHandWeapon(data.entity, "fists")
     end
     equip.slots[data.slot] = nil
@@ -573,6 +576,7 @@ function InventorySystem:_handleUnequip(data, deferMainHandPassiveRefresh)
             self.events:emit("ItemUnequipped", {
                 entity = data.entity,
                 slot = data.slot,
+                replacing = replacing == true,
             })
         end
         return true
@@ -595,6 +599,7 @@ function InventorySystem:_handleUnequip(data, deferMainHandPassiveRefresh)
             itemId = itemId,
             itemKey = itemKey,
             slot = data.slot,
+            replacing = replacing == true,
         })
     end
     return true

@@ -17,6 +17,7 @@ local TweenSystem = require("src.systems.tween_system")
 local InventoryUI = require("src.systems.inventory_ui")
 local FogOfWar = require("src.systems.fog_of_war")
 local Greatsword = require("src.core.greatsword")
+local Dagger = require("src.core.dagger")
 local WolfAbilities = require("src.core.wolf_abilities")
 local BossPlacement = require("src.core.boss_placement")
 local ForestPassage = require("src.core.forest_passage")
@@ -316,6 +317,41 @@ function game:failRuntimeSmoke(message)
     love.event.quit(1)
 end
 
+local function forestSnarePosition(mapData, spawnX, spawnY, entrance, boss, occupied)
+    local reserved = {[boss.x .. "," .. boss.y] = true}
+    for _, spawn in ipairs(occupied) do reserved[spawn.x .. "," .. spawn.y] = true end
+    local function open(x, y)
+        return mapData[y] and x >= 1 and mapData[y]:sub(x, x) == "." and not reserved[x .. "," .. y]
+    end
+    local function hasBypass(x, y)
+        for _, dx in ipairs({-1, 1}) do
+            for _, dy in ipairs({-1, 1}) do
+                if open(x + dx, y) and open(x, y + dy) and open(x + dx, y + dy) then return true end
+            end
+        end
+        return false
+    end
+    for radius = 3, 8 do
+        for y = spawnY - radius, spawnY + radius do
+            for x = spawnX - radius, spawnX + radius do
+                if Coordinates.chebyshevDistance(spawnX, spawnY, x, y) == radius
+                    and Coordinates.chebyshevDistance(entrance.x, entrance.y, x, y) > 2
+                    and open(x, y) and hasBypass(x, y)
+                    and Coordinates.hasLineOfSight(spawnX, spawnY, x, y, function(px, py)
+                        local row = mapData[py]
+                        return not row or px < 1 or px > #row or row:sub(px, px):find("[#%^+]") ~= nil
+                    end) then
+                    return {x = x, y = y}
+                end
+            end
+        end
+    end
+end
+
+local function spawnForestSnare(world, position)
+    if position then world:spawn({Position = copyTable(position), Trap = {damage = 8}}) end
+end
+
 function game:generateForestCandidate()
     local FOREST_GENERATION_ATTEMPTS = 5
     local lastReason = "unknown generation failure"
@@ -375,6 +411,7 @@ function game:generateForestCandidate()
                         playerX = bestX,
                         playerY = bestY,
                         bossSpawn = bossSpawn,
+                        snare = forestSnarePosition(mapData, bestX, bestY, entrance, bossSpawn, occupiedPositions),
                     }
                 end
                 lastReason = "generated forest cannot place a reachable Mad Blue Wolf: "
@@ -457,6 +494,7 @@ function game:initializeFreshRun()
     self.ruleEngine = RuleEngineModule.createRuleEngine(self.world, self.events)
     self.world.ruleEngine = self.ruleEngine
     Greatsword.register(self.ruleEngine)
+    Dagger.register(self.ruleEngine)
     WolfAbilities.register(self.ruleEngine)
 
     local candidate = {
@@ -917,8 +955,8 @@ function love.draw()
         -- Draw trees and entities sorted by y coordinate
         local renderSystem = game:getSystem("RenderSystem")
         if mapRenderer and renderSystem then
-            -- Ground loot stays above floor tiles but below trees and actors.
-            renderSystem:drawGroundItems(
+            -- Floor hazards and loot are below all feet, including moving ones.
+            local _, protected = renderSystem:drawGroundItems(
                 game.world, offsetX, offsetY, safeVillage and nil or fogOfWar)
             local trees = sceneArea and {} or
                 mapRenderer:getTreePositions(cameraX, cameraY, offsetX, offsetY, fogOfWar)
@@ -931,7 +969,6 @@ function love.draw()
 
             -- Only visible sprites can fade foreground foliage. Loot draws
             -- under every tree; actors draw over trees on their own row.
-            local protected = {}
             local function protect(tx, ty, width, height, actorRow)
                 local x, y = RenderSystem.getSpriteDrawPosition(tx, ty, width, height)
                 protected[#protected + 1] = {
@@ -941,10 +978,6 @@ function love.draw()
             end
             local passage = mapRenderer.entrancePos or mapRenderer.exitPos
             if passage and storyVisible(passage.x, passage.y) then protect(passage.x, passage.y) end
-            for _, item in ipairs(game.world:query({"Position", "InventoryItem"})) do
-                local pos = item.components.Position
-                if storyVisible(pos.x, pos.y) then protect(pos.x, pos.y) end
-            end
             for _, object in ipairs(storyObjects) do
                 if object.interactive and object.x and object.y
                     and storyVisible(object.x, object.y) then
@@ -972,8 +1005,21 @@ function love.draw()
                 end
             end
             for _, entity in ipairs(entities) do
-                local y = entity.logicY
-                if entity.isPlayer or storyVisible(entity.logicX, y) then
+                -- Fog follows the logical cell. Depth and canopy clearance
+                -- follow the displayed feet, including the wolf's flight.
+                local animation = game.storyAction
+                if animation and animation.entity == entity.entityId then
+                    entity.action = animation.action
+                    entity.progress = math.max(0, math.min(1, animation.elapsed / animation.duration))
+                    if entity.action == "pounce" and animation.startX and animation.startY
+                        and animation.landingX and animation.landingY then
+                        local flight = math.min(1, entity.progress / 0.70)
+                        entity.renderX = animation.startX + (animation.landingX - animation.startX) * flight
+                        entity.renderY = animation.startY + (animation.landingY - animation.startY) * flight
+                    end
+                end
+                local y = entity.renderY
+                if entity.isPlayer or storyVisible(entity.logicX, entity.logicY) then
                     protect(entity.renderX, entity.renderY, entity.inkWidth or entity.drawWidth,
                         entity.inkHeight or entity.drawHeight, y)
                 end
@@ -988,7 +1034,7 @@ function love.draw()
             
             local function drawStoryActor(entity)
                 local actorId
-                if entity.isPlayer and game.story.survivor == "guard" then
+                if entity.isPlayer and game.story and game.story.survivor == "guard" then
                     actorId = "guard"
                 else
                     local actor = game.world:getComponent(entity.entityId, "Actor")
@@ -999,21 +1045,8 @@ function love.draw()
                     renderSystem:drawSingleEntity(entity, offsetX, offsetY, fogOfWar)
                     return
                 end
-                local tx, ty = entity.renderX, entity.renderY
-                local action, progress
-                local animation = game.storyAction
-                if animation and animation.entity == entity.entityId then
-                    action = animation.action
-                    progress = math.max(0, math.min(1, animation.elapsed / animation.duration))
-                    if action == "pounce" and animation.startX and animation.startY
-                        and animation.landingX and animation.landingY then
-                        local flight = math.min(1, progress / 0.70)
-                        tx = animation.startX + (animation.landingX - animation.startX) * flight
-                        ty = animation.startY + (animation.landingY - animation.startY) * flight
-                    end
-                end
                 local drawn = StoryArt.drawActor(
-                    game, actorId, tx, ty, offsetX, offsetY, action, progress)
+                    game, actorId, entity.renderX, entity.renderY, offsetX, offsetY, entity.action, entity.progress)
                 if drawn ~= true then
                     renderSystem:drawSingleEntity(entity, offsetX, offsetY, fogOfWar)
                 end
@@ -1037,19 +1070,19 @@ function love.draw()
                                 if (not box.row or box.row < y)
                                     and box.x < right and box.x + box.w > tree.drawX
                                     and box.y < bottom and box.y + box.h > tree.drawY then
-                                    if box.x < right and box.x + box.w > tree.drawX
-                                        and box.y < bottom and box.y + box.h > anchorTop then
+                                    if box.y + box.h > anchorTop then
                                         keepAnchor = false
                                     end
-                                    -- Extra clearance for the face, not just a
-                                    -- clipped foot, a ground item or a hover.
+                                    -- Retain the canopy silhouette above a
+                                    -- small trap; clear it further for faces.
                                     if box.row and tree.drawY < box.y + box.h / 2
                                         and tree.drawX < box.x + box.w * 0.75
                                         and right > box.x + box.w * 0.25 then
                                         alpha = math.min(alpha, 0.16)
-                                        break
+                                        if not keepAnchor then break end
+                                    else
+                                        alpha = math.min(alpha, box.trap and 0.42 or 0.3)
                                     end
-                                    alpha = math.min(alpha, 0.3)
                                 end
                             end
                             if not pointerBlocked and mx >= tree.drawX and mx < right
@@ -1373,6 +1406,7 @@ function game:arriveStoryArea(area, options)
     else
         spawnStoryObjects(self.world, scene.objects)
         spawnStoryActors(self.prototypes, scene.enemies)
+        if generated then spawnForestSnare(self.world, generated.snare) end
         if scene.bossSpawn then
             local bossId = self.prototypes:spawn("mad_blue_wolf", {
                 Position = {x = scene.bossSpawn.x, y = scene.bossSpawn.y},
@@ -1923,6 +1957,7 @@ function initGameWorld(runId, candidate)
         game.initialItemSpawnCount = game:spawnGroundItems(itemSpawns)
     else
         game.churchEntrancePos = candidate.entrance
+        spawnForestSnare(game.world, candidate.snare)
         game.bossSpawn = {
             x = bossSpawn.x,
             y = bossSpawn.y,

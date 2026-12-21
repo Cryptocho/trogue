@@ -9,6 +9,7 @@ local CharacterModal = require("src.ui.character_modal")
 local Names = require("src.ui.names")
 local Coordinates = require("src.core.coordinates")
 local RenderSystem = require("src.systems.render")
+local Trees = require("src.data.skill_trees")
 
 local function assertTrue(value, message)
     if not value then error(message or "expected true", 2) end
@@ -34,34 +35,22 @@ local IMAGE_SIZES = {
     ["assets/ui/socket.png"] = {36, 36},
     ["assets/ui/tex_void.png"] = {128, 128},
     ["assets/ui/insignia_satchel.png"] = {32, 32},
+    ["assets/ui/insignia_helmet.png"] = {32, 32},
     ["assets/ui/insignia_wolf.png"] = {32, 32},
     ["assets/ui/lock.png"] = {16, 16},
     ["assets/ui/victory.png"] = {416, 116},
     ["assets/ui/gameover.png"] = {416, 116},
-    ["assets/icons/skill_basic_attack.png"] = {32, 32},
-    ["assets/icons/skill_step_slash.png"] = {32, 32},
-    ["assets/icons/skill_heavy_cleave.png"] = {32, 32},
-    ["assets/icons/skill_gs_stance.png"] = {32, 32},
-    ["assets/icons/skill_wolf_leap.png"] = {32, 32},
-    ["assets/icons/skill_brutal_training.png"] = {32, 32},
-    ["assets/icons/status_bleed.png"] = {32, 32},
-    ["assets/icons/status_stun.png"] = {32, 32},
-    ["assets/icons/status_confused.png"] = {32, 32},
-    ["assets/icons/status_shield.png"] = {32, 32},
-    ["assets/icons/status_burning.png"] = {32, 32},
-    ["assets/icons/status_strength.png"] = {32, 32},
-    ["assets/icons/status_passive_strength.png"] = {32, 32},
-    ["assets/icons/status_stance.png"] = {32, 32},
-    ["assets/icons/status_stance_heavy.png"] = {32, 32},
-    ["assets/icons/status_stance_light.png"] = {32, 32},
-    ["assets/icons/status_brutal_training.png"] = {32, 32},
+    ["assets/icons/item_weapon_greatsword.png"] = {32, 32},
+    ["assets/icons/item_weapon_dagger.png"] = {32, 32},
 }
+for _, filename in pairs(Names.SKILL_ICONS) do IMAGE_SIZES["assets/icons/" .. filename] = {32, 32} end
 for _, filename in pairs(GameHUD.BUFF_ICONS) do
+    IMAGE_SIZES["assets/icons/" .. filename] = {32, 32}
     IMAGE_SIZES["assets/icons/overhead/" .. filename] = {16, 16}
 end
 
 local function makeGraphics(width, height)
-    local calls = {draws = {}, rects = {}, prints = {}, fonts = {}, images = {}, colors = {}}
+    local calls = {draws = {}, rects = {}, prints = {}, fonts = {}, images = {}, colors = {}, lines = {}}
     local currentFont = {size = 12, getWidth = function() return 40 end,
         getHeight = function() return 24 end}
     local graphics = {
@@ -75,7 +64,7 @@ local function makeGraphics(width, height)
         push = function() end,
         pop = function() end,
         setScissor = function() end,
-        line = function() end,
+        line = function(...) calls.lines[#calls.lines + 1] = {...} end,
         setLineWidth = function() end,
         ellipse = function() end,
         circle = function() end,
@@ -109,7 +98,7 @@ local function makeGraphics(width, height)
                 quad, x, y, sx, sy = nil, a, b, d, e
             end
             calls.draws[#calls.draws + 1] = {path = image and image.path, x = x, y = y,
-                sx = sx or 1, sy = sy or 1}
+                sx = sx or 1, sy = sy or 1, quad = quad}
         end,
         rectangle = function(mode, x, y, w, h)
             calls.rects[#calls.rects + 1] = {mode = mode, x = x, y = y, w = w, h = h}
@@ -126,9 +115,9 @@ local function makeWorld(playerId)
     local components = {
         Player = {level = 2, attributePoints = 1, skillPoints = 1, turnCount = 7},
         Stats = {current = {hp = 61, energy = 32}, max = {hp = 100, energy = 50}},
-        Ability = {abilities = {basic_attack = true, gs_step_slash = true},
-            hotbar = {"basic_attack", "gs_step_slash", "gs_heavy_cleave", "gs_stance", "gs_wolf_leap"},
-            skillPoints = 1},
+        Ability = {abilities = {basic_attack = true, gs_step_slash = true, dg_ambush = true},
+            hotbar = Trees.hotbar("greatsword"), cooldowns = {}, skillPoints = 1},
+        Weapon = {weaponId = "greatsword"},
         Buffs = {activeBuffs = {bleeding = {duration = 3}, stunned = {duration = 1}}},
     }
     return {
@@ -218,6 +207,7 @@ return function(register)
 
             local modal = CharacterModal.create()
             modal:open()
+            modal:setTab("attributes")
             local plus = Layout.attributePlus(1)
             physicalX = fit.x + (plus.x + plus.w / 2) * fit.scale
             physicalY = fit.y + (plus.y + plus.h / 2) * fit.scale
@@ -311,6 +301,41 @@ return function(register)
         end)
     end)
 
+    register("weapon aim respects fog and combat validators, and marks landings rather than attack arcs", function()
+        withLove(function(_, calls)
+            local input, map, fog = {}, {width = 60, height = 60}, {}
+            local world = makeWorld(1)
+            function world:getSystem(name)
+                if name == "FogOfWar" then return fog end
+            end
+            function map:isSolid() return false end
+            function fog:isVisible(x, y) return y == 5 and x >= 6 and x <= 7 end
+            function input:isInAimMode() return true end
+            function input:getPendingAbility() return self.pending end
+            local hooks = {}
+            input.ruleEngine = {
+                getAbilityDef = function(_, id) return require("src.data.definitions.ability").builtin[id] end,
+                abilityHooks = hooks,
+            }
+            local renderer = {world = world, _inputSystem = input, _mapRenderer = map}
+            for _, id in ipairs({"dg_step", "dg_escape", "gs_wolf_leap"}) do
+                hooks[id] = {validate = function(_, context)
+                    assertTrue(fog:isVisible(context.targetX, context.targetY))
+                    return context.targetX == 6
+                end}
+                input.pending, calls.rects = id, {}
+                RenderSystem.drawAimPreview(renderer, 0, 0, 5, 5, 5, Layout.W, Layout.H, 1360, 720)
+                assertTrue(#calls.rects > 4, "a legal landing shows the dotted trajectory")
+                for i = 5, #calls.rects do
+                    assertTrue(calls.rects[i].w == 1 and calls.rects[i].h == 1, "no damage area for a leap")
+                end
+                calls.rects = {}
+                RenderSystem.drawAimPreview(renderer, 0, 0, 5, 5, 5, Layout.W, Layout.H, 1520, 720)
+                assertTrue(#calls.rects == 4, "only one visible legal destination, no path into fog")
+            end
+        end)
+    end)
+
     register("character modal commits delegate once and preserve rejected progression state", function()
         local modal = CharacterModal.create({
             onAttributeSpent = function() error("callback bug") end,
@@ -400,6 +425,81 @@ return function(register)
         end)
     end)
 
+    register("tree links, weapon previews and mutually exclusive unlocks use progression", function()
+        withLove(function(_, calls)
+            local world, modal = makeWorld(1), CharacterModal.create()
+            local progression = require("src.core.progression").create(world)
+            local ability = world:getComponent(1, "Ability")
+            local game = {world = world}
+            local function click(box)
+                assertTrue(modal:handleMouse(box.x + box.w / 2, box.y + box.h / 2, 1, game, progression))
+            end
+            local function draw()
+                calls.lines, calls.prints = {}, {}
+                modal:draw(game, progression)
+                local printed = {}
+                for _, line in ipairs(calls.prints) do printed[line.text] = true end
+                return printed
+            end
+            modal:open()
+            draw()
+            assertTrue(#calls.lines == 14, "every sword prerequisite connects to its child")
+            click(Layout.K.tabs.dagger)
+            click(Layout.K.nodes.dagger[7])
+            local preview = draw()
+            assertTrue(#calls.lines == 11)
+            assertTrue(preview["弱点攻击 · 未学"] and preview["嗜血 · 未学"])
+            click(Layout.K.skillAction)
+            assertTrue(not ability.abilities.dg_parry, "an unavailable preview cannot spend a point")
+            click(Layout.K.tabs.greatsword)
+            for i = 2, 8 do ability.abilities[Trees.greatsword[i]] = true end
+            click(Layout.K.nodes.greatsword[10])
+            local eligible = draw()
+            assertTrue(eligible["替换箭步斩，与「箭步重斩」二选一"] and eligible["学习 · 1 技能点"])
+            assertTrue(not ability.abilities.gs_wolf_slash, "selecting does not buy")
+            click(Layout.K.skillAction)
+            assertTrue(draw()["学习成功"])
+            assertTrue(ability.hotbar[6] == "gs_wolf_slash")
+            click(Layout.K.nodes.greatsword[11])
+            assertTrue(draw()["已选择狼跃斩"])
+            click(Layout.K.skillAction)
+            assertTrue(not ability.abilities.gs_heavy_lunge)
+        end)
+    end)
+
+    register("dagger HUD shows eight slots, dynamic energy and usable partial charges", function()
+        withLove(function(_, calls)
+            local world = makeWorld(1)
+            local ability = world:getComponent(1, "Ability")
+            ability.hotbar, ability.abilities.dg_step = Trees.hotbar("dagger"), true
+            ability.charges, ability.cooldowns.dg_step = {dg_step = 1}, 7
+            local slot = Layout.hotbarSlot(4)
+            love.mouse.getPosition = function() return slot.x + 20, slot.y + 40 end
+            local engine = {
+                getAbilityInfo = function() return {canUse = true} end,
+                getEnergyCost = function() return 3 end,
+            }
+            local function draw()
+                calls.prints = {}
+                GameHUD.draw({world = world, ruleEngine = engine})
+                local printed, count = {}, false
+                for _, entry in ipairs(calls.prints) do
+                    printed[entry.text] = true
+                    if entry.text == "7" and entry.y > slot.y then count = true end
+                end
+                return printed, count
+            end
+            local partial, shaded = draw()
+            assertTrue(partial["8"] and partial["精力 3　冷却 10 回合"])
+            assertTrue(partial["充能 1/2 · 7 回合后恢复"] and not shaded)
+            ability.charges.dg_step = 0
+            local empty, cooling = draw()
+            assertTrue(empty["充能 0/2 · 7 回合后恢复"] and cooling)
+            ability.charges, ability.cooldowns.dg_step = nil, nil
+            assertTrue(draw()["充能 2/2"])
+        end)
+    end)
+
     register("hovered status overflow reveals all timers and distinguishes permanent effects", function()
         withLove(function(_, calls)
             local world = makeWorld(1)
@@ -413,7 +513,8 @@ return function(register)
                 assertTrue(call.text ~= "-1", "permanent sentinel must not appear")
                 printed[call.text] = true
             end
-            assertTrue(printed["+8"] and printed["常驻"], "overflow and passive durations")
+            assertTrue(printed["+" .. (#Names.statuses({activeBuffs = buffs}) - Layout.STATUS_MAX)]
+                and printed["常驻"], "overflow and passive durations")
             local names = require("src.ui.names")
             for id in pairs(GameHUD.BUFF_ICONS) do
                 assertTrue(printed[names.buff(id)], "missing localized hovered status: " .. id)
@@ -475,7 +576,7 @@ return function(register)
                     panelFound = true
                 end
                 if draw.path == "assets/ui/cell.png" then
-                    for index = 1, 5 do
+                    for index = 1, 7 do
                         local slot = Layout.hotbarSlot(index)
                         if draw.x == slot.x and draw.y == slot.y then
                             hotbarCells = hotbarCells + 1
@@ -484,7 +585,7 @@ return function(register)
                 end
             end
             assertTrue(panelFound, "console panel must be drawn at Layout.CONSOLE")
-            assertTrue(hotbarCells >= 5, "five hotbar wells must be drawn at the layout slots")
+            assertTrue(hotbarCells == 7, "all seven sword wells must be drawn at the layout slots")
         end)
     end)
 
@@ -495,9 +596,15 @@ return function(register)
             local modal = CharacterModal.create()
             modal:open()
             modal:draw({world = world})
-            local fixed = {["assets/ui/belt.png"] = Layout.CONSOLE, ["assets/ui/binding.png"] = Layout.DOCK}
+            local fixed = {["assets/ui/binding.png"] = Layout.DOCK}
+            local edge = Layout.CONSOLE.x
             for _, draw in ipairs(calls.draws) do
                 assertTrue(draw.sx == draw.sy, draw.path .. " art must not stretch")
+                if draw.path == "assets/ui/belt.png" then
+                    assertTrue(draw.x == edge and draw.y == Layout.CONSOLE.y)
+                    assertTrue(draw.quad.h * draw.sy == Layout.CONSOLE.h)
+                    edge = edge + draw.quad.w * draw.sx
+                end
                 local box = fixed[draw.path]
                 if box then
                     local size = IMAGE_SIZES[draw.path]
@@ -506,7 +613,8 @@ return function(register)
                     fixed[draw.path] = nil
                 end
             end
-            assertTrue(not next(fixed), "both plates are exercised")
+            assertTrue(not next(fixed) and edge == Layout.CONSOLE.x + Layout.CONSOLE.w,
+                "the binding and all three belt slices cover their hit bounds")
         end)
     end)
 
@@ -543,14 +651,13 @@ return function(register)
             GameHUD.draw({world = makeWorld(1), gameState = "playing"})
             local numbers = 0
             for _, print in ipairs(calls.prints) do
-                if print.text == "1" or print.text == "2" or print.text == "3"
-                    or print.text == "4" or print.text == "5" then
+                if print.text:match("^[1-7]$") then
                     numbers = numbers + 1
                     assertTrue(print.y < Layout.HOTBAR.y,
                         "hotkey number must sit in the label strip above the well")
                 end
             end
-            assertTrue(numbers >= 5, "five hotkey numbers must be drawn")
+            assertTrue(numbers >= 7, "seven hotkey numbers must be drawn")
         end)
     end)
 
@@ -565,7 +672,7 @@ return function(register)
                         draw.path .. " must be drawn at 2x, got " .. tostring(draw.sx))
                 end
             end
-            assertTrue(icons >= 5, "skill icons must be drawn")
+            assertTrue(icons >= 7, "skill icons must be drawn")
         end)
     end)
 

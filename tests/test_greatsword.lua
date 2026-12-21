@@ -1,4 +1,5 @@
 local AbilityDef = require("src.data.definitions.ability")
+local EffectDef = require("src.data.definitions.effect")
 local AbilityComponent = require("src.components.ability")
 local Greatsword = require("src.core.greatsword")
 local ECS = require("src.core.ecs")
@@ -133,10 +134,12 @@ local function copyAbilityComponent()
     return component
 end
 return function(register)
-    register("Greatsword definitions expose six abilities, fixed unlock slots, and exact aim areas", function()
+    register("Greatsword definitions expose the complete tree, fixed slots, and exact aim areas", function()
         local ids = {
             "basic_attack", "gs_step_slash", "gs_heavy_cleave",
-            "gs_stance", "gs_wolf_leap", "gs_brutal_training",
+            "gs_stance", "gs_wolf_leap", "gs_brutal_training", "gs_edge",
+            "gs_lunge", "gs_oath", "gs_unstoppable", "gs_wolf_slash",
+            "gs_heavy_lunge", "gs_grip",
         }
         for _, id in ipairs(ids) do
             assertTrue(AbilityDef.builtin[id] ~= nil, "missing ability " .. id)
@@ -179,22 +182,30 @@ return function(register)
         assertEqual(basic.effects[1], "gs_basic_damage")
         assertEqual(basic.attackMetadata.damageFormula.basePercent, 1.0)
         assertEqual(step.effects[1], "gs_step_slash_damage")
-        assertEqual(step.attackMetadata.damageFormula.basePercent, 1.2)
+        assertEqual(step.attackMetadata.damageFormula.basePercent, 0.2)
+        assertEqual(EffectDef.builtin.gs_step_slash_damage.valueFormula.basePercent, 0.2)
         assertEqual(step.attackMetadata.damageFormula.statScaling[1].multiplier, 2)
         assertEqual(step.attackMetadata.knockbackChance.base, 0.40)
         assertEqual(step.attackMetadata.knockbackChance.multiplier, 0.02)
         assertEqual(heavy.effects[1], "gs_heavy_cleave_damage")
-        assertEqual(heavy.attackMetadata.damageFormula.basePercent, 1.5)
+        assertEqual(heavy.attackMetadata.damageFormula.basePercent, 0.5)
+        assertEqual(AbilityDef.builtin.gs_heavy_cleave.effects[1], "gs_heavy_cleave_damage")
+        assertEqual(EffectDef.builtin.gs_heavy_cleave_damage.valueFormula.basePercent, 0.5)
         assertEqual(heavy.attackMetadata.damageFormula.statScaling[1].multiplier, 3)
         assertEqual(heavy.attackMetadata.bleedDuration, 3)
-        assertEqual(stance.attackMetadata.duration, 10)
+        assertEqual(stance.attackMetadata.duration, 15)
         assertEqual(stance.attackMetadata.armorWeightBonuses.heavy.blockChance, 10)
         assertEqual(stance.attackMetadata.armorWeightBonuses.heavy.blockPower, 12)
         assertEqual(stance.attackMetadata.armorWeightBonuses.light.dodge, 7)
         assertEqual(stance.attackMetadata.armorWeightBonuses.light.critChance, 0.07)
         assertEqual(stance.attackMetadata.thirdAttackEvery, 3)
         assertEqual(stance.attackMetadata.cleaveDamageScale, 0.75)
-        assertEqual(stance.attackMetadata.cleaveTargetLimit, 2)
+        assertEqual(stance.attackMetadata.cleaveTargetLimit, 5)
+        assertEqual(AbilityDef.builtin.gs_lunge.maxRange, 2)
+        assertEqual(AbilityDef.builtin.gs_heavy_lunge.maxRange, 3)
+        assertEqual(AbilityDef.builtin.gs_wolf_slash.hotbarSlot, 6)
+        assertEqual(AbilityDef.builtin.gs_heavy_lunge.hotbarSlot, 6)
+        assertEqual(AbilityDef.builtin.gs_grip.hotbarSlot, 7)
         assertTrue(leap.requiresLineOfSight)
         assertTrue(leap.requiresPassableTarget)
         assertTrue(leap.allowEmptyTargets, "Wolf Leap is a movement cast with no entity target")
@@ -234,13 +245,15 @@ return function(register)
         local second = copyAbilityComponent()
         local player = {skillPoints = 0}
         assertEqual(first.skillPoints, nil, "skill points are owned by Player, not duplicated on Ability")
-        assertEqual(table.concat(first.hotbar, ","), "basic_attack,gs_step_slash,gs_heavy_cleave,gs_stance,gs_wolf_leap")
+        assertEqual(table.concat(first.hotbar, ","),
+            "basic_attack,gs_step_slash,gs_heavy_cleave,gs_stance,gs_wolf_leap,gs_lunge,gs_grip")
         assertTrue(first.abilities.basic_attack)
         assertTrue(first.abilities.gs_step_slash)
         assertFalse(first.abilities.gs_heavy_cleave)
         assertEqual(first.hotbar[3], "gs_heavy_cleave")
         assertEqual(first.hotbar[0], nil)
-        assertEqual(first.hotbar[6], nil)
+        assertEqual(first.hotbar[6], "gs_lunge")
+        assertEqual(first.hotbar[7], "gs_grip")
 
         assertFalse(player.skillPoints >= 1, "Player skill points gate unlocks")
         player.skillPoints = 1
@@ -324,7 +337,7 @@ return function(register)
         local ctx = {source = player, targetX = 4, targetY = 3, abilityId = "gs_heavy_cleave"}
         assertTrue(hooks.validate(engine, ctx))
         assertTrue(hooks.prepare(engine, ctx))
-        assertEqual(ctx.armorPenBonus, 6, "floor(4 + sensing*0.5)")
+        assertEqual(ctx.armorPenPercent, 0.25, "10% + sensing * 3 percentage points")
 
         withRandom(0, function()
             hooks.onHit(engine, {source = player, target = enemy, abilityId = "gs_heavy_cleave"}, {
@@ -390,11 +403,13 @@ return function(register)
         heavyEngine.events:on("BuffApplyRequest", function(data) applied[#applied + 1] = data end)
         local stanceHook = heavyEngine.hooks.gs_stance
         assertEqual(stanceHook.resolveTargets(heavyEngine, {source = player})[1], player)
-        stanceHook.onCastComplete(heavyEngine, {source = player}, {})
+        stanceHook.onCastComplete(heavyEngine, {
+            source = player, abilityId = "gs_stance", ability = AbilityDef.builtin.gs_stance,
+        }, {})
         assertEqual(heavyEngine.removedBuffs[1].buffId, "gs_stance_light_buff")
         assertEqual(#applied, 2)
         assertEqual(applied[1].buffId, "gs_stance_buff")
-        assertEqual(applied[1].duration, 10)
+        assertEqual(applied[1].duration, 15)
         assertEqual(applied[2].buffId, "gs_stance_heavy_buff")
         assertEqual(heavyEngine.world:getComponent(player, "Buffs").activeBuffs.gs_stance_buff.greatswordAttackCount, 0,
             "refreshing the stance starts its every-third-attack counter over")
@@ -403,7 +418,9 @@ return function(register)
         local lightPlayer = spawnPlayer(lightEngine, 3, 3)
         local lightApplied = {}
         lightEngine.events:on("BuffApplyRequest", function(data) lightApplied[#lightApplied + 1] = data end)
-        lightEngine.hooks.gs_stance.onCastComplete(lightEngine, {source = lightPlayer}, {})
+        lightEngine.hooks.gs_stance.onCastComplete(lightEngine, {
+            source = lightPlayer, abilityId = "gs_stance", ability = AbilityDef.builtin.gs_stance,
+        }, {})
         assertEqual(lightEngine.removedBuffs[1].buffId, "gs_stance_heavy_buff")
         assertEqual(lightApplied[2].buffId, "gs_stance_light_buff")
 
@@ -430,7 +447,7 @@ return function(register)
         assertEqual(#attackEngine.effects, 0)
         attackHook.onCastComplete(attackEngine, castCtx, {{target = firstTarget, hit = true}})
         assertEqual(attackEngine.world:getComponent(attacker, "Buffs").activeBuffs.gs_stance_buff.greatswordAttackCount, 0)
-        assertEqual(#attackEngine.effects, 2, "third successful Greatsword cast cleaves at most two additional enemies")
+        assertEqual(#attackEngine.effects, 2, "third successful Greatsword cast cleaves nearby enemies")
         assertEqual(attackEngine.effects[1].effectId, "gs_stance_cleave_damage")
         assertEqual(attackEngine.effects[1].options.damageScale, 0.75)
         assertTrue(attackEngine.effects[1].options.isSecondary)

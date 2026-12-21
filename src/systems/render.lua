@@ -244,24 +244,45 @@ function RenderSystem:_drawGroundItem(item, pos, offsetX, offsetY)
     return false
 end
 
--- Ground loot is drawn after floor tiles and before y-sorted trees/actors, so
--- trees occlude it naturally. Items outside current fog visibility stay hidden.
+-- Ground props stay below feet at every point in a movement tween. Return
+-- the visible footprints to the canopy pass, never the hidden fog cells.
 function RenderSystem:drawGroundItems(world, offsetX, offsetY, fogOfWar)
     local items = world:query({"Position", "InventoryItem"})
-    local drawn = 0
+    local tile = Config.TILE_SIZE
+    local drawn, protected = 0, {}
 
     for _, result in ipairs(items) do
         local pos = result.components.Position
         local item = result.components.InventoryItem
         if pos and item and (not fogOfWar or fogOfWar:isVisible(pos.x, pos.y)) then
             self:_drawGroundItem(item, pos, offsetX, offsetY)
+            local x, y = Coordinates.tileToWorld(pos.x, pos.y)
+            protected[#protected + 1] = {x = x + offsetX, y = y + offsetY, w = tile, h = tile}
             drawn = drawn + 1
+        end
+    end
+    for _, result in ipairs(world:query({"Position", "Trap"})) do
+        local pos = result.components.Position
+        if not result.components.ShouldDespawn and (not fogOfWar or fogOfWar:isVisible(pos.x, pos.y)) then
+            local sprite = self:getSprite("assets/sprites/forest_snare.png")
+            if sprite then
+                -- Two screen pixels per art pixel (32 px across), set just
+                -- below the tile centre rather than upright at its front edge.
+                local scale = 2 / Viewport.WORLD_SCALE
+                local size = 16 * scale
+                local x, y = Coordinates.tileToWorld(pos.x, pos.y)
+                x = x + offsetX + (tile - size) / 2
+                y = y + offsetY + tile * 0.6 - size / 2
+                protected[#protected + 1] = {x = x, y = y, w = size, h = size, trap = true}
+                love.graphics.setColor(1, 1, 1, 1)
+                love.graphics.draw(sprite, x, y, 0, scale, scale)
+            end
         end
     end
 
     love.graphics.setColor(1, 1, 1, 1)
     self.lastGroundItemDrawCount = drawn
-    return drawn
+    return drawn, protected
 end
 
 function RenderSystem:getEntityPositions(world)
@@ -381,6 +402,8 @@ function RenderSystem:drawAimPreview(
     local sx, sy = playerPos.x, playerPos.y
     local rangeTiles = abilityDef.rangeFunc(sx, sy, tileX, tileY, mapRenderer.width, mapRenderer.height)
     local hooks = ruleEngine.abilityHooks and ruleEngine.abilityHooks[abilityId]
+    local fog = self.world:getSystem("FogOfWar")
+    local function visible(x, y) return not fog or fog:isVisible(x, y) end
     local function valid(x, y)
         if mapRenderer:isSolid(x, y) then return false end
         -- The combat validators are read-only. Use the same ones as casting
@@ -400,11 +423,12 @@ function RenderSystem:drawAimPreview(
         love.graphics.rectangle("fill", bx, by + t, t, w - 2 * t)
         love.graphics.rectangle("fill", bx + w - t, by + t, t, w - 2 * t)
     end
-    local leap = abilityId == "gs_wolf_leap"
+    local leap = abilityDef.requiresPassableTarget and abilityDef.allowEmptyTargets
     local targetValid = false
     for _, tile in ipairs(rangeTiles) do
-        local selected = tile.x == tileX and tile.y == tileY
-        local allowed = valid(tile.x, tile.y)
+        local seen = visible(tile.x, tile.y)
+        local selected = seen and tile.x == tileX and tile.y == tileY
+        local allowed = seen and valid(tile.x, tile.y)
         if selected then targetValid = allowed end
         if allowed then
             love.graphics.setColor(0.93, 0.8, 0.48, selected and 1 or 0.76)
@@ -412,7 +436,7 @@ function RenderSystem:drawAimPreview(
         elseif selected then
             love.graphics.setColor(0.87, 0.35, 0.25, 0.82)
             outline(tile.x, tile.y, 2, 2)
-        elseif not leap then
+        elseif seen and not leap and abilityDef.range == 1 then
             love.graphics.setColor(0.83, 0.76, 0.63, 0.36)
             outline(tile.x, tile.y, 2, 2)
         end
@@ -438,10 +462,20 @@ function RenderSystem:drawAimPreview(
             sx, sy, tileX, tileY = tileX, tileY, tileX + dx, tileY + dy
         end
     end
+    local advance = abilityDef.attackMetadata and abilityDef.attackMetadata.advanceTiles
+    if advance then
+        local dx, dy = (tileX - sx) / (advance + 1), (tileY - sy) / (advance + 1)
+        for _ = 1, advance do
+            sx, sy = sx + dx, sy + dy
+            love.graphics.setColor(0.93, 0.8, 0.48, 0.76)
+            outline(sx, sy, 6, 2)
+        end
+    end
     local effectTiles = abilityDef.effectAreaFunc(sx, sy, tileX, tileY, mapRenderer.width, mapRenderer.height)
     local function solid(x, y) return mapRenderer:isSolid(x, y) end
     for _, tile in ipairs(effectTiles) do
-        if not solid(tile.x, tile.y) and Coordinates.hasLineOfSight(sx, sy, tile.x, tile.y, solid) then
+        if visible(tile.x, tile.y) and not solid(tile.x, tile.y)
+            and Coordinates.hasLineOfSight(sx, sy, tile.x, tile.y, solid) then
             love.graphics.setColor(0.99, 0.43, 0.32, 0.95)
             -- Trace the perimeter, never the eyes of a full-sized actor.
             outline(tile.x, tile.y, 0, 2)

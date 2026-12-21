@@ -164,6 +164,30 @@ function MovementSystem:onMoveAttempt(data)
             dy = dy,
             isPlayer = data.isPlayer
         })
+        if data.isPlayer then self:triggerTrap(entity, newX, newY) end
+    end
+end
+
+function MovementSystem:triggerTrap(entity, x, y)
+    local stats = self.world:getComponent(entity, "Stats")
+    if not stats or stats.current.hp <= 0 then return end
+    for _, id in ipairs(self.world:getSpatialHash():getAt(x, y) or {}) do
+        local trap = self.world:getComponent(id, "Trap")
+        if trap and not self.world:hasComponent(id, "ShouldDespawn") then
+            local input = self.world:getSystem("InputSystem")
+            if input then input:stopAutoMove() end
+            self.world:despawn(id, "trap_spent")
+            local trigger = {entity = entity, trap = id, x = x, y = y}
+            self.events:emit("TrapTriggered", trigger)
+            if not trigger.escaped then
+                local hit = {target = entity, effectId = "forest_snare", baseValue = trap.damage or 8,
+                    cannotMiss = true, result = {}}
+                self.events:emit("DamageRequest", hit)
+                trigger.damage = hit.result.actualDamage
+            end
+            self.events:emit("TrapResolved", trigger)
+            return
+        end
     end
 end
 

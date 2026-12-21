@@ -596,6 +596,30 @@ return function(register)
         f.inputSystem:cancelAim()
     end)
 
+    register("number keys six through eight select learned hotbar skills", function()
+        local f = createFixture()
+        local ability = f.world:getComponent(f.playerId, "Ability")
+        ability.hotbar[6] = "gs_lunge"
+        ability.hotbar[7] = "gs_grip"
+        ability.hotbar[8] = "dg_hunt"
+        ability.abilities.gs_lunge = true
+        ability.abilities.gs_grip = true
+        ability.abilities.dg_hunt = true
+        for _, abilityId in ipairs({"gs_lunge", "gs_grip", "dg_hunt"}) do
+            f.engine.definitions[abilityId] = {actionType = "ability", targetType = "single"}
+        end
+
+        for slot = 6, 8 do
+            local expected = ability.hotbar[slot]
+            assertEqual(f.inputSystem.KEY_ABILITIES[tostring(slot)], slot)
+            assertEqual(f.inputSystem:getHotbarAbility(slot), expected)
+            f.inputSystem:handleKey(tostring(slot))
+            assertEqual(f.inputSystem:getPendingAbility(), expected,
+                "number key must select its matching hotbar slot")
+            f.inputSystem:cancelAim()
+        end
+    end)
+
     register("self-target hotbar ability casts immediately", function()
         local f = createFixture({unlockStance = true})
         f.inputSystem:handleKey("4")

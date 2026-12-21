@@ -7,6 +7,7 @@ local modules = {
     "tests.test_controls",
     "tests.test_equipment",
     "tests.test_greatsword",
+    "tests.test_weapon_skills",
     "tests.test_progression",
     "tests.test_run_lifecycle",
     "tests.test_boss_spawn",

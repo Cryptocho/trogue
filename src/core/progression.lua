@@ -1,11 +1,20 @@
 -- Progression rules: XP, levels, attribute allocation, and skill unlocks.
 
 local AbilityDef = require("src.data.definitions.ability")
-local AbilityComponent = require("src.components.ability")
+local SkillTrees = require("src.data.skill_trees")
 
 local ATTRIBUTE_STATS = {"strength", "agility", "sensing", "spirit", "magic"}
 local ATTRIBUTE_SET = {}
 for _, stat in ipairs(ATTRIBUTE_STATS) do ATTRIBUTE_SET[stat] = true end
+-- The normal four-soul + wolf route grants about 182 XP: 30/60/90 thresholds
+-- award the six skill points needed to reach Greatsword node 12 without farming.
+local XP_PER_LEVEL = 30
+local SKILL_POINTS_PER_LEVEL = 2
+local SKILL_TREE_BY_ID = {}
+for treeId, skillIds in pairs({greatsword = SkillTrees.greatsword, dagger = SkillTrees.dagger}) do
+    for _, skillId in ipairs(skillIds) do SKILL_TREE_BY_ID[skillId] = treeId end
+end
+local SKILL_TREE_NAMES = {greatsword = "大剑", dagger = "匕首"}
 
 local FALLBACK_XP_BY_KIND = {
     rat = 10,
@@ -32,7 +41,7 @@ end
 
 local function nextLevelThreshold(level)
     level = math.max(1, math.floor(isFiniteNumber(level) and level or 1))
-    return math.ceil(level * level * 50)
+    return level * XP_PER_LEVEL
 end
 
 local function emit(events, eventName, data)
@@ -108,7 +117,8 @@ local function createProgression(world, eventBus, ruleEngine)
         local newLevel = oldLevel + 1
         player.level = newLevel
         player.attributePoints = (isFiniteNumber(player.attributePoints) and player.attributePoints or 0) + 1
-        player.skillPoints = (isFiniteNumber(player.skillPoints) and player.skillPoints or 0) + 1
+        player.skillPoints = (isFiniteNumber(player.skillPoints) and player.skillPoints or 0)
+            + SKILL_POINTS_PER_LEVEL
 
         local ability = getComponent(world, entityId, "Ability")
         if ability then ability.skillPoints = player.skillPoints end
@@ -193,27 +203,43 @@ local function createProgression(world, eventBus, ruleEngine)
 
     function instance:canUnlockSkill(entityId, abilityId)
         if type(abilityId) ~= "string" or abilityId == "" then
-            return false, "invalid skill"
+            return false, "无效技能"
         end
+        local treeId = SKILL_TREE_BY_ID[abilityId]
+        if not treeId then return false, "该技能不属于武器技能树" end
         local player = getComponent(world, entityId, "Player")
         local ability = getComponent(world, entityId, "Ability")
         if not player or not ability or type(ability.abilities) ~= "table" then
-            return false, "missing player ability data"
+            return false, "缺少玩家技能数据"
         end
+        if ability.abilities[abilityId] then return false, "已习得" end
+
+        local weapon = getComponent(world, entityId, "Weapon")
+        local equippedTree = weapon and SkillTrees.weaponTrees[weapon.weaponId]
+        if equippedTree ~= treeId then
+            return false, "需要装备" .. SKILL_TREE_NAMES[treeId]
+        end
+
         local definition = ruleEngine and ruleEngine.getAbilityDef
             and ruleEngine:getAbilityDef(abilityId) or AbilityDef.builtin[abilityId]
-        if not definition or not isFiniteNumber(definition.skillPointCost) or definition.skillPointCost < 0 then
-            return false, "skill is not unlockable"
+        if not definition then return false, "技能尚未实现" end
+
+        for _, prerequisiteId in ipairs(SkillTrees.requires[abilityId] or {}) do
+            if not ability.abilities[prerequisiteId] then
+                return false, "需要先学习" .. (SkillTrees.names[prerequisiteId] or prerequisiteId)
+            end
         end
-        if ability.abilities[abilityId] then return false, "skill already unlocked" end
-        local cost = definition.skillPointCost
-        if (player.skillPoints or 0) < cost then return false, "not enough skill points" end
-        if definition.hotbarSlot then
-            local hotbar = ability.hotbar or {}
-            local fixedHotbar = AbilityComponent.DEFAULT_HOTBAR or {}
-            local slotValue = hotbar[definition.hotbarSlot] or fixedHotbar[definition.hotbarSlot]
-            if slotValue and slotValue ~= abilityId then return false, "fixed hotbar slot conflict" end
+        local exclusiveGroup = SkillTrees.exclusiveGroups[abilityId]
+        if exclusiveGroup then
+            for otherId, otherGroup in pairs(SkillTrees.exclusiveGroups) do
+                if otherId ~= abilityId and otherGroup == exclusiveGroup and ability.abilities[otherId] then
+                    return false, "已学习互斥升级"
+                end
+            end
         end
+
+        local cost = SkillTrees.costs[abilityId] or 1
+        if (player.skillPoints or 0) < cost then return false, "技能点不足" end
         return true
     end
 
@@ -222,22 +248,28 @@ local function createProgression(world, eventBus, ruleEngine)
         if not allowed then return false, reason end
         local player = getComponent(world, entityId, "Player")
         local ability = getComponent(world, entityId, "Ability")
-        local definition = ruleEngine and ruleEngine.getAbilityDef
-            and ruleEngine:getAbilityDef(abilityId) or AbilityDef.builtin[abilityId]
-        local cost = definition.skillPointCost
+        local cost = SkillTrees.costs[abilityId] or 1
+        local weapon = getComponent(world, entityId, "Weapon")
+        local oldHotbar = ability.hotbar or SkillTrees.hotbar(weapon and weapon.weaponId, ability.abilities) or {}
+        local oldSlotSix = oldHotbar[6]
 
         ability.abilities[abilityId] = true
         player.skillPoints = (player.skillPoints or 0) - cost
         ability.skillPoints = player.skillPoints
-        if definition.hotbarSlot then
-            local fixedHotbar = AbilityComponent.DEFAULT_HOTBAR or {}
-            ability.hotbar = ability.hotbar or copyTable(fixedHotbar)
-            for slot, fixedId in pairs(fixedHotbar) do
-                if ability.hotbar[slot] == nil then ability.hotbar[slot] = fixedId end
+        local newHotbar = SkillTrees.hotbar(weapon and weapon.weaponId, ability.abilities)
+        if newHotbar then
+            local newSlotSix = newHotbar[6]
+            if oldSlotSix and newSlotSix and oldSlotSix ~= newSlotSix
+                and ability.cooldowns and ability.cooldowns[oldSlotSix] ~= nil then
+                ability.cooldowns[newSlotSix] = ability.cooldowns[oldSlotSix]
             end
-            ability.hotbar[definition.hotbarSlot] = abilityId
+            ability.hotbar = newHotbar
         end
-        if definition.mode == AbilityDef.Mode.PASSIVE and ruleEngine and ruleEngine.applyPassiveAbilities then
+
+        local definition = ruleEngine and ruleEngine.getAbilityDef
+            and ruleEngine:getAbilityDef(abilityId) or AbilityDef.builtin[abilityId]
+        if definition and definition.mode == AbilityDef.Mode.PASSIVE
+            and ruleEngine and ruleEngine.applyPassiveAbilities then
             ruleEngine:applyPassiveAbilities(entityId)
         end
         return true
@@ -265,31 +297,37 @@ local function createProgression(world, eventBus, ruleEngine)
     function instance:getSkillOptions(entityId)
         local ability = getComponent(world, entityId, "Ability")
         local options = {}
-        local definitions = ruleEngine and ruleEngine.abilities or AbilityDef.builtin
-        for abilityId, definition in pairs(definitions or {}) do
-            if isFiniteNumber(definition.skillPointCost) and definition.skillPointCost >= 0 then
-                local slot = definition.hotbarSlot
-                local canUnlock = self:canUnlockSkill(entityId, abilityId)
+        for _, treeId in ipairs({"greatsword", "dagger"}) do
+            for _, abilityId in ipairs(SkillTrees[treeId]) do
+                local definition = ruleEngine and ruleEngine.getAbilityDef
+                    and ruleEngine:getAbilityDef(abilityId) or AbilityDef.builtin[abilityId]
+                local canUnlock, reason = self:canUnlockSkill(entityId, abilityId)
+                local cost = SkillTrees.costs[abilityId] or 1
+                local slot
+                for index, slotAbilityId in ipairs(SkillTrees.hotbars[treeId]) do
+                    if slotAbilityId == abilityId then slot = index end
+                end
+                if SkillTrees.exclusiveGroups[abilityId] then slot = 6 end
+                if abilityId == "gs_lunge" then slot = 6 end
                 options[#options + 1] = {
                     id = abilityId,
-                    name = definition.name or abilityId,
-                    description = definition.description or "",
-                    cost = definition.skillPointCost,
+                    name = SkillTrees.names[abilityId] or (definition and definition.name) or abilityId,
+                    description = definition and definition.description or "",
+                    cost = cost,
                     unlocked = ability ~= nil and ability.abilities ~= nil and ability.abilities[abilityId] == true,
+                    reason = reason or "",
                     slot = slot,
-                    mode = definition.mode,
+                    mode = definition and definition.mode or nil,
                     hotbar = slot ~= nil and ability ~= nil and ability.hotbar ~= nil
                         and ability.hotbar[slot] == abilityId or false,
                     available = canUnlock == true,
+                    treeId = treeId,
+                    requires = copyTable(SkillTrees.requires[abilityId]),
+                    exclusiveGroup = SkillTrees.exclusiveGroups[abilityId],
+                    exclusiveWith = copyTable(SkillTrees.exclusiveWith[abilityId]),
                 }
             end
         end
-        table.sort(options, function(left, right)
-            local leftSlot = left.slot or math.huge
-            local rightSlot = right.slot or math.huge
-            if leftSlot ~= rightSlot then return leftSlot < rightSlot end
-            return left.id < right.id
-        end)
         return options
     end
 

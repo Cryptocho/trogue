@@ -33,7 +33,7 @@ function Areas.findSafePosition(area, mapData, scene, state, preferred)
                 local pos = components.Position
                 if pos and pos.x == x and pos.y == y
                     and not components.InventoryItem
-                    and (components.Solid or components.Actor or components.Player) then
+                    and (components.Solid or components.Actor or components.Player or components.Trap) then
                     return true
                 end
             end

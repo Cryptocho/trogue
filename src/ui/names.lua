@@ -1,5 +1,6 @@
 -- Player-facing vocabulary shared by the HUD, combat feed and right docks.
 local WeaponDef = require("src.data.definitions.weapon")
+local Trees = require("src.data.skill_trees")
 local Names = {}
 
 Names.ITEM = {
@@ -20,6 +21,14 @@ Names.BUFF = {
     strength = "强健", passive_strength_buff = "力量", gs_stance_buff = "大剑架势",
     gs_stance_heavy_buff = "重装架势", gs_stance_light_buff = "轻装架势",
     gs_brutal_training_buff = "残酷训练",
+    gs_edge_passive_buff = "锐锋之势", gs_edge_buff = "锐锋", gs_edge_kill_buff = "锐锋守势",
+    gs_lunge_charge = "箭步蓄势", gs_heavy_lunge_charge = "重斩蓄势",
+    gs_oath_buff = "无畏誓言", gs_unstoppable_passive_buff = "所向披靡",
+    heroic = "英勇",
+    gs_wolf_slash_buff = "狼跃余势", gs_grip_buff = "重持",
+    dg_mastery_buff = "匕首掌握", dg_bloodlust_buff = "嗜血", dg_stance_buff = "刺客架势",
+    dg_escape_buff = "转危为安", dg_footwork_passive_buff = "刺客步伐", dg_footwork_buff = "碎步余势",
+    dg_bleed_weakness_buff = "创口", dg_parry_buff = "挡反",
 }
 Names.BUFF_ICONS = {
     bleeding = "status_bleed.png", stunned = "status_stun.png", confused = "status_confused.png",
@@ -27,6 +36,17 @@ Names.BUFF_ICONS = {
     passive_strength_buff = "status_passive_strength.png", gs_stance_buff = "status_stance.png",
     gs_stance_heavy_buff = "status_stance_heavy.png", gs_stance_light_buff = "status_stance_light.png",
     gs_brutal_training_buff = "status_brutal_training.png",
+    gs_edge_passive_buff = "status_edge_passive.png", gs_unstoppable_passive_buff = "status_unstoppable.png",
+    gs_edge_buff = "status_edge.png", gs_edge_kill_buff = "status_edge_kill.png",
+    gs_lunge_charge = "status_lunge.png",
+    gs_heavy_lunge_charge = "status_heavy_lunge.png",
+    gs_oath_buff = "status_oath.png", gs_wolf_slash_buff = "status_wolf_slash.png",
+    heroic = "status_heroic.png",
+    gs_grip_buff = "status_grip.png", dg_mastery_buff = "status_mastery.png",
+    dg_bloodlust_buff = "status_bloodlust.png", dg_stance_buff = "status_assassin.png",
+    dg_escape_buff = "status_escape.png", dg_footwork_buff = "status_footwork.png",
+    dg_footwork_passive_buff = "status_footwork_passive.png",
+    dg_bleed_weakness_buff = "status_exposed.png", dg_parry_buff = "status_parry.png",
 }
 Names.BUFF_DESC = {
     bleeding = "每回合损失生命。绷带可立即止血。",
@@ -36,30 +56,46 @@ Names.BUFF_DESC = {
     burning = "每回合受到火焰伤害。",
     strength = "每层增加 3 点物理伤害。",
     passive_strength_buff = "额外增加 3 点物理伤害。",
-    gs_stance_buff = "韧性 +5。每第三次大剑攻击追加顺劈。",
-    gs_stance_heavy_buff = "格挡率 +10%，格挡值 +12。",
-    gs_stance_light_buff = "闪避 +7，暴击率 +7%。",
-    gs_brutal_training_buff = "暴击率 +4%，精力上限与韧性各 +5。",
+    gs_stance_buff = "坚忍 +5。大剑每第三击横扫前方五格。",
+    gs_stance_heavy_buff = "格挡率 +10%，格挡值 +12，反击率 +5%。",
+    gs_stance_light_buff = "闪避、暴击率、反击率各 +7%。",
+    gs_brutal_training_buff = "暴击率 +4%，精力上限与坚忍各 +5。",
+    gs_edge_passive_buff = "施技叠加锐锋，击杀另行叠加锐锋守势。",
+    gs_edge_buff = "每层大剑技能能耗 -5%，最多 3 层。",
+    gs_edge_kill_buff = "每层闪避与格挡率各 +3%，最多 3 层。",
+    gs_lunge_charge = "冲锋减伤 33%，无法行动；斩击附加所受伤害。",
+    gs_heavy_lunge_charge = "冲锋减伤 50%，蓄力后发动重斩。",
+    gs_oath_buff = "坚忍与三种抗性各 +5，英勇几率 +10%。",
+    heroic = "受到的伤害降低 25%。",
+    gs_unstoppable_passive_buff = "持大剑击杀敌人恢复 5 点精力。",
+    gs_wolf_slash_buff = "闪避率与反击率各 +15%。",
+    gs_grip_buff = "眩晕几率 +10%，击退几率 +5%。",
+    dg_mastery_buff = "提升暴击、格挡与命中，偷袭伤害提高。",
+    dg_bloodlust_buff = "每层使暴击率和兵器伤害各提高 2%。",
+    dg_stance_buff = "依护甲强化战斗能力，闪避或格挡时续时。",
+    dg_escape_buff = "提升闪避，落点附近有敌人时强化格挡。",
+    dg_footwork_passive_buff = "碎步后闪避率 +10%，持续 2 回合。",
+    dg_footwork_buff = "闪避率 +10%。",
+    dg_bleed_weakness_buff = "闪避与格挡率各降低 7%，格挡值降低 5。",
+    dg_parry_buff = "提升格挡几率，成功格挡后反击。",
 }
-Names.SKILL = {
-    basic_attack = "斩击", gs_step_slash = "前踏斩", gs_heavy_cleave = "狠劈",
-    gs_stance = "大剑架势", gs_wolf_leap = "狼跃", gs_brutal_training = "残酷训练",
-}
+Names.SKILL = {basic_attack = "普通攻击"}
+Names.LIMB = {head = "头部", leftArm = "左臂", rightArm = "右臂", leftLeg = "左腿", rightLeg = "右腿"}
 Names.SKILL_ICONS = {
     basic_attack = "skill_basic_attack.png", gs_step_slash = "skill_step_slash.png",
     gs_heavy_cleave = "skill_heavy_cleave.png", gs_stance = "skill_gs_stance.png",
     gs_wolf_leap = "skill_wolf_leap.png", gs_brutal_training = "skill_brutal_training.png",
 }
--- Two authored lines fit the 320 px skill column without breaking Chinese
--- words or putting punctuation, percentages or turn units on a line alone.
-Names.SKILL_DESC = {
-    basic_attack = {"攻击一名相邻敌人。", "向敌人所在格移动也能发动。"},
-    gs_step_slash = {"扫击前方三格，有机会击退敌人。", "选中空格时先向前踏一步。"},
-    gs_heavy_cleave = {"劈砍相邻敌人，额外穿透护甲。", "有机会使其流血 3 回合。"},
-    gs_stance = {"持续 10 回合，效果随护甲变化。", "每三次大剑攻击追加一次顺劈。"},
-    gs_wolf_leap = {"跃至视线内两格以内的空地。", "敏捷达到 20 时可跃至三格。"},
-    gs_brutal_training = {"使用双手剑时，暴击率 +4%。", "精力上限与韧性各 +5。"},
-}
+for id, name in pairs(Trees.names) do
+    Names.SKILL[id] = name
+    Names.SKILL_ICONS[id] = Names.SKILL_ICONS[id] or "skill_" .. id .. ".png"
+end
+
+function Names.skillCost(engine, playerId, def)
+    if engine and engine.getEnergyCost then return engine:getEnergyCost(playerId, def.id) end
+    return def.cost and def.cost.energy or 0
+end
+
 Names.ATTRIBUTE = {strength = "力量", agility = "敏捷", sensing = "感知", spirit = "体魄", magic = "魔力"}
 Names.DERIVED = {
     hp = "生命", energy = "精力", damage = "伤害", defense = "防御", hitRate = "命中",
@@ -73,13 +109,16 @@ function Names.buff(id) return Names.BUFF[id] or "状态" end
 
 -- Immediate threats precede stance companions and permanent passives. Preserve
 -- the permanent flag instead of leaking the rules engine's -1 sentinel.
-local PRIORITY = {stunned = 1, bleeding = 2, confused = 3, burning = 4, gs_stance_buff = 5}
+local PRIORITY = {stunned = 1, gs_lunge_charge = 2, gs_heavy_lunge_charge = 2,
+    bleeding = 2, confused = 3, burning = 4, gs_stance_buff = 5, dg_stance_buff = 5}
 function Names.statuses(buffs)
     local active = {}
     for id, data in pairs(buffs and buffs.activeBuffs or {}) do
-        local permanent = data.permanent or data.duration == -1 or data.duration == nil
-        if permanent or data.duration > 0 then
-            local turns = permanent and "常驻" or tostring(math.floor(data.duration))
+        -- Charges own their countdown; the generic buff timer is suspended.
+        local remaining = data.turnsRemaining or data.duration
+        local permanent = not data.turnsRemaining and (data.permanent or remaining == -1 or remaining == nil)
+        if permanent or remaining > 0 then
+            local turns = permanent and "常驻" or tostring(math.floor(remaining))
             active[#active + 1] = {id = id, name = Names.buff(id), icon = Names.BUFF_ICONS[id],
                 duration = turns, stacks = data.stacks or 1, permanent = permanent,
                 priority = permanent and 10 or PRIORITY[id] or 6}

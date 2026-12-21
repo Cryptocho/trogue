@@ -2,6 +2,9 @@
 -- grids: give each an integer screen enlargement and keep the opaque bounds
 -- separate from transparent padding for shadow and overhead placement.
 local worldScale = require("src.ui.viewport").WORLD_SCALE
+local SkillTrees = require("src.data.skill_trees")
+local starterAbilities = {basic_attack = true, gs_step_slash = true, dg_ambush = true}
+
 local function sprite(index, name, canvas, scale, inkW, inkH)
     local units = scale / worldScale
     return {
@@ -17,7 +20,7 @@ return {
         Player = {
             level = 1,
             currentXP = 0,
-            nextLevelXP = 50,
+            nextLevelXP = 30,
             attributePoints = 0,
             skillPoints = 0,
         },
@@ -55,21 +58,24 @@ return {
             modifiers = {},
         },
         Ability = {
-            abilities = {basic_attack = true, gs_step_slash = true},
-            hotbar = {"basic_attack", "gs_step_slash", "gs_heavy_cleave", "gs_stance", "gs_wolf_leap"},
+            abilities = starterAbilities,
+            hotbar = SkillTrees.hotbar("greatsword", starterAbilities),
             cooldowns = {},
+            charges = {},
+            skillPoints = 0,
         },
         Buffs = {activeBuffs = {}},
         Inventory = {
             gridCols = 10, gridRows = 8,
-            slots = {[1] = {[2] = 2, [3] = 3, [4] = 4}},
+            slots = {[1] = {[1] = 5, [2] = 2, [3] = 3, [4] = 4}},
             items = {
                 [1] = {itemId = "weapon_greatsword", row = 0, col = 0},
                 [2] = {itemId = "consumable_health_potion", row = 1, col = 2},
                 [3] = {itemId = "consumable_bandage", row = 1, col = 3},
                 [4] = {itemId = "consumable_bandage", row = 1, col = 4},
+                [5] = {itemId = "weapon_dagger", row = 1, col = 1},
             },
-            nextKey = 5, _starterLoadoutInitialized = true,
+            nextKey = 6, _starterLoadoutInitialized = true,
         },
         Equipment = {slots = {main_hand = 1, off_hand = nil, armor = nil, helmet = nil}},
     },

@@ -79,6 +79,7 @@ local builtin = {
         id = "weapon_greatsword", name = "Greatsword",
         type = ItemType.WEAPON, gridWidth = 2, gridHeight = 1,
         weaponId = "greatsword", equipSlot = EquipSlot.MAIN_HAND,
+        tags = {"weapon", "greatsword", "two-handed"},
         rarity = Rarity.UNCOMMON, description = "A heavy two-handed sword",
     }),
     weapon_shortsword = createItemDef({
@@ -97,6 +98,7 @@ local builtin = {
         id = "weapon_dagger", name = "Dagger",
         type = ItemType.WEAPON, gridWidth = 1, gridHeight = 1,
         weaponId = "dagger", equipSlot = EquipSlot.MAIN_HAND,
+        tags = {"weapon", "dagger", "one-handed"},
         rarity = Rarity.COMMON, description = "A fast, lightweight stabbing weapon",
     }),
     weapon_spear = createItemDef({
@@ -166,6 +168,7 @@ local builtin = {
         type = ItemType.EQUIPMENT, gridWidth = 2, gridHeight = 2,
         equipSlot = EquipSlot.ARMOR, armorWeight = "light",
         statModifiers = {defense = 4, dodge = 3},
+        tags = {"equipment", "armor", "light"},
         rarity = Rarity.COMMON, description = "Basic leather protection",
     }),
     equipment_iron_helmet = createItemDef({
@@ -173,6 +176,7 @@ local builtin = {
         type = ItemType.EQUIPMENT, gridWidth = 2, gridHeight = 2,
         equipSlot = EquipSlot.HELMET, armorWeight = "heavy",
         statModifiers = {defense = 3, blockPower = 2},
+        tags = {"equipment", "helmet", "heavy"},
         rarity = Rarity.COMMON, description = "A sturdy iron helmet",
     }),
     equipment_chainmail = createItemDef({
@@ -180,6 +184,7 @@ local builtin = {
         type = ItemType.EQUIPMENT, gridWidth = 2, gridHeight = 2,
         equipSlot = EquipSlot.ARMOR, armorWeight = "heavy",
         statModifiers = {defense = 7, dodge = -2, damageReduction = 0.05},
+        tags = {"equipment", "armor", "heavy"},
         rarity = Rarity.COMMON, description = "Heavy interlocking chain armor",
     }),
 }

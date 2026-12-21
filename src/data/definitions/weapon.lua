@@ -143,7 +143,7 @@ local builtin = {
         critChance        = 0.05,
         critDamageBonus   = 0.30,
         limbDamage        = 3,
-        tags        = {"melee", "sword", "two-handed"},
+        tags        = {"melee", "sword", "two-handed", "greatsword"},
     }),
 
     longsword = createWeaponDef({
@@ -267,6 +267,7 @@ local builtin = {
         critChance        = 0.12,
         critDamageBonus   = 0.40,
         hitRate           = 5,
+        limbDamage        = 4,
         poisonChance      = 0.10,
         tags        = {"melee", "dagger", "one-handed", "fast"},
     }),

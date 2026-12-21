@@ -29,15 +29,15 @@ Layout.BAND_BOTTOM = rect(0, 1320, 2560, 120)
 
 -- ---------------------------------------------------------------- persistent HUD
 -- No persistent rect may intersect Layout.FOG.
-Layout.CONSOLE = rect(508, 1320, 1544, 112)
-Layout.BADGE = rect(592, 1338, 156, 80)
-Layout.VITALS = rect(770, 1342, 288, 72)
-Layout.HP_BAR = rect(770, 1342, 288, 32)
-Layout.MP_BAR = rect(770, 1382, 288, 32)
-Layout.HOTBAR = rect(1084, 1350, 392, 72)
-Layout.HOTBAR_LABEL = rect(1084, 1330, 392, 20)
-Layout.STATUS = rect(1502, 1330, 312, 92)
-Layout.BAG_HINT = rect(1836, 1338, 132, 80)
+Layout.CONSOLE = rect(388, 1320, 1784, 112)
+Layout.BADGE = rect(472, 1338, 156, 80)
+Layout.VITALS = rect(650, 1342, 288, 72)
+Layout.HP_BAR = rect(650, 1342, 288, 32)
+Layout.MP_BAR = rect(650, 1382, 288, 32)
+Layout.HOTBAR = rect(964, 1350, 632, 72)
+Layout.HOTBAR_LABEL = rect(964, 1330, 632, 20)
+Layout.STATUS = rect(1622, 1330, 312, 92)
+Layout.BAG_HINT = rect(1956, 1338, 132, 80)
 -- A wolf at the top edge extends 40 px above the visible field.
 Layout.BOSS = rect(880, 4, 800, 76)
 Layout.OBJECTIVE = rect(40, 36, 540, 88)
@@ -57,26 +57,47 @@ Layout.DOCK_TITLE_H = 64
 Layout.DOCK_PAD = 24
 Layout.END_CARD = rect(856, 460, 848, 520)
 
--- K panel (single page: attributes left, all six skills right, no scrolling)
+-- K: a full page per weapon; the character sheet shares the same binding.
 Layout.K = {
     body = rect(1736, 112, 784, 1136),
-    attrColumn = rect(1736, 112, 336, 1136),
-    attrHeader = rect(1736, 112, 336, 32),
-    attrRow0 = rect(1736, 152, 336, 64),
-    attrPlus = rect(2016, 152, 44, 44),
-    derivedHeader = rect(1736, 496, 336, 32),
-    derivedRow0 = rect(1736, 536, 336, 44),
-    statusHeader = rect(1736, 736, 336, 32),
-    statusRow0 = rect(1736, 776, 336, 40),
-    equipHeader = rect(1736, 1032, 336, 32),
-    equipRow0 = rect(1736, 1072, 336, 40),
-    skillColumn = rect(2100, 112, 420, 1136),
-    skillHeader = rect(2100, 112, 420, 32),
-    skillRow0 = rect(2100, 152, 420, 180),
-    skillIcon = rect(2112, 164, 72, 72),
-    skillAction = rect(2360, 164, 136, 36),
-    footer = rect(1736, 1256, 784, 40),
+    tabs = {
+        greatsword = rect(1740, 108, 236, 68),
+        dagger = rect(2000, 108, 236, 68),
+        attributes = rect(2260, 108, 236, 68),
+    },
+    attrHeader = rect(1748, 240, 336, 32),
+    attrRow0 = rect(1748, 300, 336, 64),
+    derivedHeader = rect(2140, 240, 360, 32),
+    derivedRow0 = rect(2140, 310, 360, 66),
+    statusHeader = rect(1748, 950, 740, 32),
+    statusRow0 = rect(1748, 1004, 740, 42),
+    equipHeader = rect(1748, 670, 740, 32),
+    equipRow0 = rect(1748, 734, 740, 46),
+    skillAction = rect(2212, 1152, 276, 68),
+    footer = rect(1736, 1256, 764, 40),
 }
+
+-- Screen centres in original diagram order. The dagger's right branch
+-- bypasses tier three; the greatsword forks into four nodes on that tier.
+local positions = {
+    greatsword = {
+        {1818, 1}, {2118, 1}, {2418, 1}, {1968, 2}, {2268, 2},
+        {2018, 3}, {1818, 3}, {2218, 3}, {2418, 3},
+        {1868, 4}, {2118, 4}, {2368, 4},
+    },
+    dagger = {
+        {1998, 1}, {2218, 1}, {1858, 2}, {2138, 2}, {2418, 2},
+        {1858, 3}, {2098, 3}, {1798, 4}, {2098, 4}, {2418, 4},
+    },
+}
+Layout.K.nodes = {}
+for weapon, points in pairs(positions) do
+    local nodes = {}
+    for index, point in ipairs(points) do
+        nodes[index] = rect(point[1] - 68, 218 + (point[2] - 1) * 166, 136, 108)
+    end
+    Layout.K.nodes[weapon] = nodes
+end
 
 -- Backpack (same dock)
 Layout.BAG = {
@@ -95,7 +116,7 @@ Layout.BAG = {
 
 -- ---------------------------------------------------------------- accessors
 function Layout.hotbarSlot(index)
-    index = math.max(1, math.min(5, math.floor(index or 1)))
+    index = math.max(1, math.min(8, math.floor(index or 1)))
     return rect(Layout.HOTBAR.x + (index - 1) * (Layout.CELL + 8), Layout.HOTBAR.y,
         Layout.CELL, Layout.CELL)
 end
@@ -136,17 +157,6 @@ function Layout.attributePlus(index)
     return rect(row.x + 280, row.y + 10, 44, 44)
 end
 
-function Layout.skillRow(index)
-    index = math.max(1, math.min(6, math.floor(index or 1)))
-    local base = Layout.K.skillRow0
-    return rect(base.x, base.y + (index - 1) * base.h, base.w, base.h)
-end
-
-function Layout.skillAction(index)
-    local row = Layout.skillRow(index)
-    return rect(row.x + 260, row.y + 12, 136, 36)
-end
-
 function Layout.derivedRow(index)
     index = math.max(1, math.min(8, math.floor(index or 1)))
     local base = Layout.K.derivedRow0
@@ -163,7 +173,7 @@ end
 Layout.inside = inside
 
 -- state: "hud" | "k" | "bag" | "end"
-function Layout.hitTest(x, y, state)
+function Layout.hitTest(x, y, state, page)
     state = state or "hud"
     if state == "end" then
         return inside(Layout.END_CARD, x, y) and "end_card" or nil
@@ -171,12 +181,18 @@ function Layout.hitTest(x, y, state)
     if state == "k" or state == "bag" then
         if not inside(Layout.DOCK, x, y) then return nil end
         if state == "k" then
-            for index = 1, 6 do
-                if inside(Layout.skillAction(index), x, y) then return "skill_action", index end
-                if inside(Layout.skillRow(index), x, y) then return "skill_row", index end
+            for id, tab in pairs(Layout.K.tabs) do
+                if inside(tab, x, y) then return "tab", id end
             end
-            for index = 1, 5 do
-                if inside(Layout.attributePlus(index), x, y) then return "attr_plus", index end
+            if page == "attributes" then
+                for index = 1, 5 do
+                    if inside(Layout.attributePlus(index), x, y) then return "attr_plus", index end
+                end
+            else
+                if inside(Layout.K.skillAction, x, y) then return "skill_action" end
+                for index, node in ipairs(Layout.K.nodes[page or "greatsword"]) do
+                    if inside(node, x, y) then return "skill_node", index end
+                end
             end
             if inside(Layout.K.footer, x, y) then return "k_footer" end
             return "dock"
@@ -194,7 +210,7 @@ function Layout.hitTest(x, y, state)
     end
     if inside(Layout.CONSOLE, x, y) then
         if inside(Layout.HOTBAR, x, y) or inside(Layout.HOTBAR_LABEL, x, y) then
-            for index = 1, 5 do
+            for index = 1, 8 do
                 local slot = Layout.hotbarSlot(index)
                 if x >= slot.x and x < slot.x + slot.w then return "hotbar", index end
             end

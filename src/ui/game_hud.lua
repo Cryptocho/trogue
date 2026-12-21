@@ -6,16 +6,10 @@ local Names = require("src.ui.names")
 local Viewport = require("src.ui.viewport")
 local Ability = require("src.data.definitions.ability")
 local Items = require("src.data.definitions.item")
+local LimbDamage = require("src.components.limb_damage")
 local P, text = Skin.PAL, Skin.text
 
-local GameHUD = {
-    BUFF_ICONS = Names.BUFF_ICONS,
-    HOTBAR_IDS = {"basic_attack", "gs_step_slash", "gs_heavy_cleave", "gs_stance", "gs_wolf_leap"},
-    SKILLS = {},
-}
-for id, icon in pairs(Names.SKILL_ICONS) do
-    GameHUD.SKILLS[id] = {label = Names.SKILL[id], icon = icon}
-end
+local GameHUD = {BUFF_ICONS = Names.BUFF_ICONS}
 
 local function fill(g, x, y, w, h, color, alpha)
     if w <= 0 or h <= 0 then return end
@@ -85,7 +79,8 @@ local function drawStatusList(g, active, x, y, w)
         local sx, sy = x + col * (w / 2), y + row * 41
         if entry.icon then Skin.icon("overhead/" .. entry.icon, sx, sy, 2) end
         local suffix = entry.permanent and "常驻" or entry.duration .. " 回合"
-        text(g, entry.name, sx + 42, sy + 5, 112, 21, P.text)
+        local label = entry.name .. (entry.stacks > 1 and " ×" .. entry.stacks or "")
+        text(g, label, sx + 42, sy + 5, 112, 21, P.text)
         text(g, suffix, sx + 140, sy + 6, w / 2 - 158, 20, P.brassHi, "right")
     end
 end
@@ -154,7 +149,14 @@ local function drawInspect(g, game, playerId)
     local active = Names.statuses(world:getComponent(id, "Buffs"))
     local stats = Names.combatStats(world, id, game.weaponSystem)
     local boss = actor.isBoss or (game.visibleBoss and game.visibleBoss.id == id)
-    marginalia(box.x, box.y, box.w, 136 + math.ceil(#active / 2) * 41)
+    local limbs, injured = world:getComponent(id, "LimbDamage"), {}
+    if limbs then
+        for _, part in ipairs(LimbDamage.parts) do
+            local state = limbs.parts[part]
+            if state and state.crippled then injured[#injured + 1] = Names.LIMB[part] end
+        end
+    end
+    marginalia(box.x, box.y, box.w, 136 + math.ceil(#active / 2) * 41 + (#injured > 0 and 36 or 0))
     text(g, Names.actor(actor.prototypeId), x, y, 228, 26, P.text)
     text(g, boss and "首领" or "生命  " .. stats.hp, x + 220, y + 3, w - 220, 22, P.brassHi, "right")
     Skin.drawArt("sprig", x, y + 31, 1, 0.60)
@@ -164,6 +166,10 @@ local function drawInspect(g, game, playerId)
         (stats.weaponBonus ~= 0 and string.format(" %+d", stats.weaponBonus) or "")
     text(g, string.format("武器威力  %s　　防御  %d　　闪避  %d", power, stats.defense, stats.dodge),
         x, y + 64, w, 22, P.text)
+    if #injured > 0 then
+        text(g, "致残　" .. table.concat(injured, "、"), x, y + 98, w, 21, P.danger)
+        y = y + 36
+    end
     drawStatusList(g, active, x, y + 98, w)
 end
 
@@ -207,50 +213,76 @@ local function drawStatusArea(g, active, mx, my)
     drawStatusList(g, active, x + 22, y + 85, hint.w - 44)
 end
 
-local function drawSkillHint(g, id, index, unlocked, cooldown)
+local function drawSkillHint(g, engine, playerId, id, index, unlocked, cooldown, charges, reason)
     local b = Layout.SKILL_HINT
     local def = Ability.builtin[id]
     if not def then return end
-    local cost = def.cost and def.cost.energy or 0
-    local note = not unlocked and "尚未解锁 · 按 K 查看" or
-        (cooldown > 0 and ("还需 " .. cooldown .. " 回合") or ("快捷键 " .. index))
-    marginalia(b.x, b.y, b.w, b.h)
-    text(g, Names.SKILL[id], b.x + 26, b.y + 22, 230, 26, P.text)
-    text(g, note, b.x + 236, b.y + 26, b.w - 262, 20, P.brassHi, "right")
+    local cost = Names.skillCost(engine, playerId, def)
+    local note = "快捷键 " .. index
+    if not unlocked then note = "尚未解锁 · 按 K 查看"
+    elseif charges then
+        note = "充能 " .. charges .. "/" .. def.maxCharges ..
+            (cooldown > 0 and (" · " .. cooldown .. " 回合后恢复") or "")
+    elseif cooldown > 0 then note = "还需 " .. cooldown .. " 回合"
+    elseif reason == "Not enough energy" then note = "精力不足" end
+    local lines = Skin.wrap(def.description, b.w - 52, 21)
+    local height = math.max(b.h, 136 + #lines * 32)
+    local y = b.y + b.h - height
+    marginalia(b.x, y, b.w, height)
+    text(g, Names.SKILL[id], b.x + 26, y + 22, 230, 26, P.text)
+    text(g, note, b.x + 236, y + 26, b.w - 262, 20, P.brassHi, "right")
     text(g, string.format("精力 %d　冷却 %d 回合", cost, def.cooldown or 0),
-        b.x + 26, b.y + 69, b.w - 52, 21, P.info)
-    for n, line in ipairs(Names.SKILL_DESC[id]) do
-        text(g, line, b.x + 26, b.y + 111 + (n - 1) * 32, b.w - 52, 21, P.text)
+        b.x + 26, y + 69, b.w - 52, 21, P.info)
+    for n, line in ipairs(lines) do
+        text(g, line, b.x + 26, y + 111 + (n - 1) * 32, b.w - 52, 21, P.text)
     end
 end
 
 local function drawHotbar(g, game, ability, playerId, mx, my)
     local selected = game.inputSystem and game.inputSystem:getPendingAbility() or game.selectedAbility
-    for index = 1, 5 do
-        local id = (ability.hotbar or GameHUD.HOTBAR_IDS)[index]
-        local skill = GameHUD.SKILLS[id]
+    local buffs = game.world:getComponent(playerId, "Buffs")
+    local grip = buffs and buffs.activeBuffs and buffs.activeBuffs.gs_grip_buff
+    for index, id in ipairs(ability.hotbar or {}) do
+        local icon = Names.SKILL_ICONS[id]
         local slot = Layout.hotbarSlot(index)
         local unlocked = ability.abilities and ability.abilities[id] == true
         local info = unlocked and game.ruleEngine and game.ruleEngine:getAbilityInfo(playerId, id) or nil
         local cd = (info and info.currentCooldown) or (ability.cooldowns and ability.cooldowns[id]) or 0
-        local hovered = Layout.inside(slot, mx, my)
-        local active = id and selected == id
+        local def = Ability.builtin[id]
+        local maxCharges = def and def.maxCharges
+        local charges = maxCharges and maxCharges > 0 and ((ability.charges and ability.charges[id]) or maxCharges)
+        local hovered = mx >= slot.x and mx < slot.x + slot.w and my >= Layout.HOTBAR_LABEL.y and my < slot.y + slot.h
+        local active = selected == id
         Skin.drawCell(slot.x, slot.y, slot.w)
-        if skill then
-            Skin.icon(skill.icon, slot.x + 4, slot.y + 4, 2, unlocked and 1 or 0.43)
+        if icon then
+            Skin.icon(icon, slot.x + 4, slot.y + 4, 2, unlocked and 1 or 0.43)
             if not unlocked then
                 fill(g, slot.x + 38, slot.y + 38, 30, 30, P.outline, 0.85)
                 Skin.drawArt("lock", slot.x + 36, slot.y + 36)
-            elseif cd > 0 then
-                local duration = math.max(1, (Ability.builtin[id] or {}).cooldown or 1)
+            elseif cd > 0 and (not charges or charges == 0) then
                 fill(g, slot.x + 4, slot.y + 4, 64, 64, P.outline, 0.56)
-                fill(g, slot.x + 6, slot.y + 62, math.floor(60 * fraction(cd, duration)), 4, P.brassHi)
+                if not charges then
+                    fill(g, slot.x + 6, slot.y + 62, math.floor(60 * fraction(cd, def.cooldown)), 4, P.brassHi)
+                end
                 text(g, tostring(cd), slot.x, slot.y + 21, slot.w, 28, P.text, "center", true)
             elseif info and not info.canUse then
                 fill(g, slot.x + 4, slot.y + 4, 64, 64, P.danger, 0.15)
             end
+            if unlocked and charges then
+                local stride = math.floor(60 / maxCharges)
+                for i = 1, maxCharges do
+                    local x = slot.x + 8 + (i - 1) * stride
+                    fill(g, x, slot.y + 57, stride - 4, 10, P.outline)
+                    fill(g, x + 2, slot.y + 59, stride - 8, 6, i <= charges and P.focus or P.mp)
+                end
+            end
+            if id == "gs_grip" and grip then
+                fill(g, slot.x + 11, slot.y + 60, 50, 5, P.good)
+            end
             if active or hovered then Skin.drawFocusRing(slot.x, slot.y, slot.w, active and "cursor" or "hover") end
-            if hovered then drawSkillHint(g, id, index, unlocked, cd) end
+            if hovered then
+                drawSkillHint(g, game.ruleEngine, playerId, id, index, unlocked, cd, charges, info and info.reason)
+            end
         end
         text(g, tostring(index), slot.x, Layout.HOTBAR_LABEL.y, slot.w, 20,
             (active or hovered) and P.focus or P.textDim, "center")
@@ -259,9 +291,7 @@ end
 
 local function drawConsole(g, game, id, mx, my)
     local box = Layout.CONSOLE
-    if not Skin.drawArt("belt", box.x, box.y) then
-        Skin.drawSoftPlate(box.x, box.y, box.w, box.h)
-    end
+    Skin.drawBelt(box)
     local stats = game.world:getComponent(id, "Stats") or {}
     local player = game.world:getComponent(id, "Player") or {}
     local ability = game.world:getComponent(id, "Ability") or {}

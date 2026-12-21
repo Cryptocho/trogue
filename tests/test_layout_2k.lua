@@ -1,6 +1,7 @@
 -- Fixed 2560x1440 geometry and headless LÖVE callback tests.
 local Layout = require("src.ui.layout_2k")
 local Viewport = require("src.ui.viewport")
+local Trees = require("src.data.skill_trees")
 
 local function assertTrue(value, message)
     if not value then error(message or "expected true", 2) end
@@ -118,8 +119,8 @@ return function(register)
     end)
 
     register("hotbar cells and their label strip never share pixels", function()
-        assertEqual(Layout.HOTBAR.w, 5 * Layout.CELL + 4 * 8, "hotbar width")
-        for index = 1, 5 do
+        assertEqual(Layout.HOTBAR.w, 8 * Layout.CELL + 7 * 8, "hotbar width")
+        for index = 1, 8 do
             local slot = Layout.hotbarSlot(index)
             assertEqual(slot.w, Layout.CELL, "slot size")
             assertTrue(slot.x >= Layout.HOTBAR.x, "slot inside hotbar")
@@ -146,18 +147,24 @@ return function(register)
         assertTrue(insideCanvas(Layout.END_CARD), "end card inside the canvas")
     end)
 
-    register("all six skills fit the K page without scrolling", function()
-        local last = Layout.skillRow(6)
-        assertTrue(last.y + last.h <= Layout.K.footer.y,
-            "sixth skill row must end above the footer")
-        for index = 1, 6 do
-            local row = Layout.skillRow(index)
-            local action = Layout.skillAction(index)
-            assertTrue(action.x >= row.x and action.x + action.w <= row.x + row.w,
-                "skill action inside its row")
-            assertTrue(row.x >= Layout.DOCK.x and row.y >= Layout.DOCK.y
-                and row.x + row.w <= Layout.DOCK.x + Layout.DOCK.w
-                and row.y + row.h <= Layout.DOCK.y + Layout.DOCK.h, "row inside the dock")
+    register("both weapon trees fit without scrolling and every prerequisite is above its child", function()
+        for page, count in pairs({greatsword = 12, dagger = 10}) do
+            local nodes, byId = Layout.K.nodes[page], {}
+            assertEqual(#nodes, count)
+            for i, node in ipairs(nodes) do
+                local id = Trees[page][i]
+                assertTrue(node.x >= Layout.DOCK.x and node.y >= Layout.DOCK.y
+                    and node.x + node.w <= Layout.DOCK.x + Layout.DOCK.w
+                    and node.y + node.h < Layout.K.skillAction.y, id .. " fits the dock")
+                for j = 1, i - 1 do assertTrue(not overlaps(node, nodes[j]), id) end
+                local kind, index = Layout.hitTest(node.x + node.w / 2, node.y + 30, "k", page)
+                assertEqual(kind, "skill_node", id)
+                assertEqual(index, i, id)
+                for _, parent in ipairs(Trees.requires[id]) do
+                    assertTrue(byId[parent].y + byId[parent].h < node.y, id .. " above its parent")
+                end
+                byId[id] = node
+            end
         end
     end)
 
@@ -186,36 +193,43 @@ return function(register)
         local hotbarKind, index = Layout.hitTest(slot.x + 10, slot.y + 10, "hud")
         assertEqual(hotbarKind, "hotbar", "hotbar hit kind")
         assertEqual(index, 2, "hotbar hit index")
-        local action = Layout.skillAction(5)
-        local skillKind, skillIndex = Layout.hitTest(action.x + 5, action.y + 5, "k")
-        assertEqual(skillKind, "skill_action", "skill hit kind")
-        assertEqual(skillIndex, 5, "skill hit index")
+        local action = Layout.K.skillAction
+        assertEqual(Layout.hitTest(action.x + 5, action.y + 5, "k", "dagger"), "skill_action")
+        assertEqual(Layout.hitTest(action.x + 5, action.y + 5, "k", "attributes"), "dock")
         assertEqual(Layout.hitTest(1280, 720, "hud"), nil, "world centre is not a HUD target")
     end)
 
     register("console wells and number labels use the same key dispatch without world clicks", function()
         local game, callbacks, click, _, trace = makeHud()
         local ability = game.world:getComponent(game.playerId, "Ability")
-        for index, id in ipairs(ability.hotbar) do
-            ability.abilities[id] = true
-            local slot = Layout.hotbarSlot(index)
-            click(slot)
-            assertEqual(trace.keys[#trace.keys], tostring(index))
-            if id == "gs_stance" then
-                assertEqual(trace.casts, 1, "self-cast must fire once without entering aim")
-                assertEqual(game.selectedAbility, nil)
-            else
-                assertEqual(game.selectedAbility, id)
+        local casts = 0
+        for _, weapon in ipairs({"dagger", "greatsword"}) do
+            ability.hotbar = Trees.hotbar(weapon)
+            trace.keys = {}
+            for index, id in ipairs(ability.hotbar) do
+                ability.abilities[id] = true
+                local slot = Layout.hotbarSlot(index)
+                click(slot)
+                assertEqual(trace.keys[#trace.keys], tostring(index))
+                local selfCast = require("src.data.definitions.ability").builtin[id].targetType == "self"
+                if selfCast then
+                    casts = casts + 1
+                    assertEqual(trace.casts, casts, "self-cast must fire once without entering aim")
+                    assertEqual(game.selectedAbility, nil)
+                else
+                    assertEqual(game.selectedAbility, id)
+                end
+                callbacks.mousepressed(slot.x + slot.w / 2, Layout.HOTBAR_LABEL.y + 10, 1)
+                if selfCast then casts = casts + 1 end
+                assertEqual(game.selectedAbility, nil, "the same number toggles aim off")
+                assertEqual(#trace.keys, 2 * index)
+                assertEqual(trace.keys[#trace.keys], tostring(index))
+                callbacks.mousepressed(slot.x + slot.w, Layout.HOTBAR_LABEL.y, 1)
+                callbacks.mousepressed(slot.x + slot.w, slot.y, 1)
+                assertEqual(#trace.keys, 2 * index, "gutters are not skill buttons")
             end
-            callbacks.mousepressed(slot.x + slot.w / 2, Layout.HOTBAR_LABEL.y + 10, 1)
-            assertEqual(game.selectedAbility, nil, "the same number toggles aim off")
-            assertEqual(#trace.keys, 2 * index)
-            assertEqual(trace.keys[#trace.keys], tostring(index))
-            callbacks.mousepressed(slot.x + slot.w, Layout.HOTBAR_LABEL.y, 1)
-            callbacks.mousepressed(slot.x + slot.w, slot.y, 1)
-            assertEqual(#trace.keys, 2 * index, "gutters are not skill buttons")
         end
-        assertEqual(trace.casts, 2)
+        assertEqual(trace.casts, casts)
         callbacks.keypressed("1")
         ability.abilities.gs_heavy_cleave = nil
         click(Layout.hotbarSlot(3))
@@ -334,10 +348,10 @@ return function(register)
             allocated = allocated + 1
             return true, "allocated"
         end}
-        game.characterModal._buttons = {
-            {kind = "attr_plus", id = "strength", x = 1980, y = 240, w = 44, h = 44, enabled = true},
-        }
-        local mx, my = physical(2000, 260)
+        game.characterModal:setTab("attributes")
+        game.world:getComponent(game.playerId, "Player").attributePoints = 1
+        local plus = Layout.attributePlus(1)
+        local mx, my = physical(plus.x + 20, plus.y + 20)
         callbacks.mousepressed(800, 100, 1)
         assertEqual(allocated, 0, "bar click cannot activate a modal button")
         callbacks.mousepressed(mx, my, 1)

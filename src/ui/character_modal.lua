@@ -1,421 +1,315 @@
--- Trogue M4 character panel: one fixed 2560x1440 page inside the right dock.
---
--- Attributes on the left, all six Greatsword skills on the right, always
--- visible without scrolling. Legacy abilities that have no hotbar slot are
--- never listed here.
+-- Three leaves in the inventory binding: two weapon diagrams and the character sheet.
 local Layout = require("src.ui.layout_2k")
+local Viewport = require("src.ui.viewport")
 local Skin = require("src.ui.skin")
 local Names = require("src.ui.names")
-local Viewport = require("src.ui.viewport")
-
+local Trees = require("src.data.skill_trees")
+local Ability = require("src.data.definitions.ability")
+local K, P, text = Layout.K, Skin.PAL, Skin.text
 local CharacterModal = {}
 
-local ATTRIBUTE_IDS = {"strength", "agility", "sensing", "spirit", "magic"}
-local DERIVED_IDS = {"hp", "energy", "damage", "defense", "hitRate", "dodge", "critChance", "blockChance"}
-local SKILL_ORDER = {
-    "basic_attack",
-    "gs_step_slash",
-    "gs_heavy_cleave",
-    "gs_stance",
-    "gs_wolf_leap",
-    "gs_brutal_training",
-}
-local AbilityDef = require("src.data.definitions.ability")
-local SKILL_SLOT_LABEL = {
-    basic_attack = "1", gs_step_slash = "2", gs_heavy_cleave = "3",
-    gs_stance = "4", gs_wolf_leap = "5", gs_brutal_training = "被动",
-}
-local SLOT_ORDER = {"main_hand", "off_hand", "armor", "helmet"}
+local ATTRIBUTES = {"strength", "agility", "sensing", "spirit", "magic"}
+local DERIVED = {"hp", "energy", "damage", "defense", "hitRate", "dodge", "critChance", "blockChance"}
+local SLOTS = {"main_hand", "off_hand", "armor", "helmet"}
+local PAGES = {"greatsword", "dagger", "attributes"}
+local TITLES = {greatsword = "大剑", dagger = "匕首", attributes = "属性与装备"}
 
-CharacterModal.SKILL_ORDER = SKILL_ORDER
-
-local lastButtons = {}
-
-local function graphicsApi()
-    local loveApi = rawget(_G, "love")
-    if type(loveApi) ~= "table" or type(loveApi.graphics) ~= "table" then return nil end
-    return loveApi.graphics
+local function playerId(game)
+    if game.getPlayerId then return game:getPlayerId() end
+    local first = game.world:query({"Player", "Position"})[1]
+    return first and first.id
 end
 
-local function finiteNumber(value, fallback)
-    if type(value) == "number" and value == value
-        and value ~= math.huge and value ~= -math.huge then
-        return value
-    end
-    return fallback or 0
-end
-
-local drawText = Skin.text
-
-local function hovered(rect)
-    local loveApi = rawget(_G, "love")
-    if type(loveApi) ~= "table" or type(loveApi.mouse) ~= "table"
-        or type(loveApi.mouse.getPosition) ~= "function" then
-        return false
-    end
-    local mouseX, mouseY = loveApi.mouse.getPosition()
-    local x, y = Viewport.mouseToLogical(mouseX, mouseY, loveApi.graphics)
-    return x ~= nil and Layout.inside(rect, x, y)
-end
-
-local function getComponent(world, entityId, name)
-    if world and type(world.getComponent) == "function" and entityId ~= nil then
-        return world:getComponent(entityId, name)
-    end
-    return nil
-end
-
-local function getPlayerId(game, world)
-    if type(game) == "table" and type(game.getPlayerId) == "function" then
-        local id = game:getPlayerId()
-        if id ~= nil then return id end
-    end
-    if world and type(world.query) == "function" then
-        local players = world:query({"Player", "Position"})
-        if type(players) == "table" and players[1] then
-            return players[1].id or players[1].entityId
-        end
-    end
-    return nil
-end
-
-local function getSkillOptions(progression, playerId, ability)
-    local byId = {}
-    if progression and type(progression.getSkillOptions) == "function" then
-        local options = progression:getSkillOptions(playerId)
-        if type(options) == "table" then
-            for _, option in ipairs(options) do
-                if type(option) == "table" and type(option.id) == "string" then
-                    byId[option.id] = option
-                end
-            end
-        end
-    end
-    local result = {}
-    for _, id in ipairs(SKILL_ORDER) do
-        local option = byId[id] or {}
-        local unlocked = option.unlocked
-        if unlocked == nil then
-            unlocked = type(ability) == "table" and type(ability.abilities) == "table"
-                and ability.abilities[id] == true
-        end
-        result[#result + 1] = {
-            id = id,
-            name = Names.SKILL[id] or id,
-            description = Names.SKILL_DESC[id],
-            cost = finiteNumber(option.cost, 1),
-            unlocked = unlocked == true,
-            available = option.available ~= false,
-        }
-    end
-    return result
-end
-
-local function getState(world, playerId, progression)
-    if progression and type(progression.getState) == "function" then
-        local state = progression:getState(playerId)
-        if type(state) == "table" then return state end
-    end
-    return {}
-end
-
-local function attributeValue(state, statId)
-    local attributes = state.attributes or state.stats or {}
-    return finiteNumber(attributes[statId], 0)
-end
-
-local function callCallback(callbacks, name, ...)
-    if type(callbacks) ~= "table" or type(callbacks[name]) ~= "function" then return end
-    callbacks[name](...)
-end
-
--- ---------------------------------------------------------------- drawing
-local function addButton(self, button)
-    self._buttons[#self._buttons + 1] = button
-    lastButtons = self._buttons
-end
-
-local function drawAttributeRows(graphics, self, state, canAllocate)
-    local pal = Skin.PAL
-    local header = Layout.K.attrHeader
-    drawText(graphics, "基础属性", header.x, header.y + 4, header.w, 24, pal.brassHi, "left")
-    drawText(graphics, string.format("经验 %d / %d", state.currentXP or 0, state.nextLevelXP or 50),
-        header.x, header.y + 6, header.w - 10, 20, pal.textDim, "right")
-    for index, statId in ipairs(ATTRIBUTE_IDS) do
-        local row = Layout.attributeRow(index)
-        drawText(graphics, Names.ATTRIBUTE[statId], row.x, row.y + 18, 160, 24, pal.text, "left")
-        drawText(graphics, tostring(math.floor(attributeValue(state, statId) + 0.5)),
-            row.x + 180, row.y + 18, 80, 24, pal.text, "right")
-        local plus = Layout.attributePlus(index)
-        if canAllocate then Skin.drawSocket(plus.x, plus.y, plus.w) end
-        if canAllocate and hovered(plus) then Skin.drawFocusRing(plus.x, plus.y, plus.w, "hover") end
-        drawText(graphics, "+", plus.x, plus.y + 8, plus.w, 24,
-            canAllocate and pal.brassHi or pal.textDim, "center")
-        addButton(self, {kind = "attr_plus", id = statId, index = index,
-            x = plus.x, y = plus.y, w = plus.w, h = plus.h, enabled = canAllocate == true})
-    end
-end
-
-local function drawDerivedRows(graphics, world, playerId)
-    local pal = Skin.PAL
-    local header = Layout.K.derivedHeader
-    local values = Names.combatStats(world, playerId)
-    drawText(graphics, "战斗属性", header.x, header.y + 4, header.w, 24, pal.brassHi, "left")
-    for index, id in ipairs(DERIVED_IDS) do
-        local row = Layout.derivedRow(index)
-        drawText(graphics, Names.DERIVED[id], row.x, row.y + 8, 90, 22, pal.textDim, "left")
-        drawText(graphics, values[id], row.x + 50, row.y + 8, 100, 21,
-            pal.text, "right")
-    end
-end
-
-local function drawStatusBlock(graphics, world, playerId)
-    local pal = Skin.PAL
-    local header = Layout.K.statusHeader
-    drawText(graphics, "当前状态", header.x, header.y + 4, header.w, 24, pal.brassHi, "left")
-    local buffs = getComponent(world, playerId, "Buffs")
-    local rows = Names.statuses(buffs)
-    if #rows == 0 then
-        drawText(graphics, "无", Layout.K.statusRow0.x, Layout.K.statusRow0.y + 6, 200, 22,
-            pal.textDim, "left")
-        return
-    end
-    local compact = #rows > 6
-    for index, entry in ipairs(rows) do
-        local row = Layout.K.statusRow0
-        local line = compact and math.floor((index - 1) / 2) or (index - 1)
-        local x = row.x + (compact and (index - 1) % 2 * 170 or 0)
-        local y = row.y + line * row.h
-        if entry.icon then Skin.icon("overhead/" .. entry.icon, x, y + 2) end
-        drawText(graphics, entry.name, x + 38, y + 6, 100, 20, pal.text)
-        local suffix = entry.duration .. ((compact or entry.permanent) and "" or " 回合")
-        drawText(graphics, suffix, x + 120, y + 6, compact and 42 or 200, 20, pal.textDim, "right")
-    end
-end
-
-local function drawEquipmentBlock(graphics, world, playerId)
-    local pal = Skin.PAL
-    local header = Layout.K.equipHeader
-    drawText(graphics, "已装备", header.x, header.y + 4, header.w, 24, pal.brassHi, "left")
-    local equip = getComponent(world, playerId, "Equipment")
-    local inventory = getComponent(world, playerId, "Inventory")
-    local slots = equip and equip.slots or {}
-    for index, slotId in ipairs(SLOT_ORDER) do
-        local row = Layout.K.equipRow0
-        local y = row.y + (index - 1) * row.h
-        drawText(graphics, Names.SLOT[slotId], row.x, y + 6, 120, 22, pal.textDim, "left")
-        local key = slots[slotId]
-        local item = key and inventory and inventory.items and inventory.items[key]
-        drawText(graphics, item and Names.item(item.itemId) or "空", row.x + 120, y + 6,
-            row.w - 120, 22, item and pal.text or pal.textDim, "right")
-    end
-end
-
-local function drawSkillRows(graphics, self, options, canUnlock)
-    local pal = Skin.PAL
-    local header = Layout.K.skillHeader
-    drawText(graphics, "大剑战技", header.x, header.y + 4, header.w, 24, pal.brassHi, "left")
-    for index, option in ipairs(options) do
-        local row = Layout.skillRow(index)
-        if hovered(row) then Skin.drawSoftPlate(row.x, row.y, row.w, row.h, 0.43) end
-        if option.unlocked then Skin.drawSocket(row.x + 4, row.y + 12, 72)
-        else Skin.drawCell(row.x + 4, row.y + 12, 72) end
-        Skin.icon(Names.SKILL_ICONS[option.id], row.x + 8, row.y + 16, 2,
-            (option.unlocked or hovered(row)) and 1 or 0.66)
-        drawText(graphics, SKILL_SLOT_LABEL[option.id], row.x + 4, row.y + 94,
-            72, 20, pal.brassHi, "center")
-        drawText(graphics, option.name, row.x + 94, row.y + 16, 158, 26, pal.text, "left")
-        local def = AbilityDef.builtin[option.id]
-        local meta = option.id == "gs_brutal_training" and "被动效果" or
-            string.format("精力 %d　冷却 %d 回合", def.cost.energy or 0, def.cooldown)
-        drawText(graphics, meta, row.x + 94, row.y + 57, row.w - 108, 20, pal.info)
-        for lineIndex, line in ipairs(option.description) do
-            drawText(graphics, line, row.x + 94, row.y + 90 + (lineIndex - 1) * 30,
-                row.w - 100, 20, pal.textDim)
-        end
-        local action = Layout.skillAction(index)
-        local label, colour
-        if option.unlocked then
-            label, colour = "已学", pal.good
-        elseif option.available and canUnlock then
-            label, colour = "解锁 · " .. tostring(math.floor(option.cost)) .. "点", pal.brassHi
+local function drawTabs(g, page, equipped, hover)
+    for _, id in ipairs(PAGES) do
+        local tab = K.tabs[id]
+        local active = page == id
+        local color = active and P.focus or hover == id and P.text or P.textDim
+        if active then Skin.drawSoftPlate(tab.x, tab.y, tab.w, tab.h, 0.92) end
+        if id == "attributes" then
+            Skin.drawArt("insignia_helmet", tab.x + 28, tab.y + 18, 1)
         else
-            label, colour = "解锁 · " .. tostring(math.floor(option.cost)) .. "点", pal.textDim
+            Skin.icon("item_weapon_" .. id .. ".png", tab.x + 28, tab.y + 18, 1)
         end
-        local enabled = not option.unlocked and option.available and canUnlock
-        if enabled then
-            Skin.drawSoftPlate(action.x, action.y, action.w, action.h, 0.89)
-            if hovered(action) then
-                Skin.drawArt("dart", action.x - 24, action.y + 2, 1)
-                colour = pal.focus
-            end
-        end
-        drawText(graphics, label, action.x, action.y + 6, action.w, 20, colour, "center")
-        addButton(self, {kind = "skill_action", id = option.id, index = index,
-            x = action.x, y = action.y, w = action.w, h = action.h,
-            enabled = enabled})
+        text(g, TITLES[id], tab.x + 74, tab.y + 20, 156, 26, color)
+        if id == equipped then text(g, "已装备", tab.x + 142, tab.y + 24, 80, 20, P.brassHi) end
+        if active then Skin.drawArt("dart", tab.x - 8, tab.y + 18, 1) end
     end
 end
 
-local function drawModal(self, context, progression)
-    local graphics = graphicsApi()
-    if not graphics then return false end
-    local world = type(context) == "table" and context.world or nil
-    local playerId = getPlayerId(context, world)
-    local state = getState(world, playerId, progression)
-    local ability = getComponent(world, playerId, "Ability") or {}
-    local player = getComponent(world, playerId, "Player") or {}
-    self._buttons = {}
-    local dock = Layout.DOCK
-    local points, sp = player.attributePoints or 0, player.skillPoints or 0
-    Skin.drawBinding(dock, "角色与战技", string.format("Lv.%d　属性点 %d　技能点 %d",
-        player.level or 1, points, sp))
-    Skin.drawArt("blade", Layout.K.skillHeader.x, Layout.K.skillHeader.y - 10, 1, 0.28)
-    drawAttributeRows(graphics, self, state, points > 0)
-    drawDerivedRows(graphics, world, playerId)
-    drawStatusBlock(graphics, world, playerId)
-    drawEquipmentBlock(graphics, world, playerId)
-    drawSkillRows(graphics, self, getSkillOptions(progression, playerId, ability), sp > 0)
-    local footer = Layout.K.footer
-    drawText(graphics, "点击 + 分配属性　·　点击解锁学习战技", footer.x, footer.y + 12,
-        footer.w, 21, Skin.PAL.textDim, "left")
-    drawText(graphics, "K / Esc 关闭", footer.x, footer.y + 12, footer.w, 21, Skin.PAL.text, "right")
-    self._panel = {x = Layout.DOCK.x, y = Layout.DOCK.y, w = Layout.DOCK.w, h = Layout.DOCK.h}
-    self._layout = Layout.K
+local function drawSheet(g, world, id, state, points, hoveredPlus)
+    local a = K.attrHeader
+    text(g, "基础属性", a.x, a.y, a.w, 26, P.brassHi)
+    text(g, string.format("经验 %d / %d", state.currentXP or 0, state.nextLevelXP or 50),
+        a.x, a.y + 4, a.w - 10, 20, P.textDim, "right")
+    for i, key in ipairs(ATTRIBUTES) do
+        local row, plus = Layout.attributeRow(i), Layout.attributePlus(i)
+        text(g, Names.ATTRIBUTE[key], row.x, row.y + 18, 160, 24, P.text)
+        text(g, (state.attributes or {})[key] or 0, row.x + 180, row.y + 18, 80, 24, P.text, "right")
+        if points > 0 then
+            Skin.drawSocket(plus.x, plus.y, plus.w)
+            if i == hoveredPlus then Skin.drawFocusRing(plus.x, plus.y, plus.w, "hover") end
+        end
+        text(g, "+", plus.x, plus.y + 8, plus.w, 24, points > 0 and P.brassHi or P.textDim, "center")
+    end
+    local values = Names.combatStats(world, id)
+    text(g, "战斗属性", K.derivedHeader.x, K.derivedHeader.y, 300, 26, P.brassHi)
+    for i, key in ipairs(DERIVED) do
+        local row = Layout.derivedRow(i)
+        text(g, Names.DERIVED[key], row.x, row.y + 8, 90, 22, P.textDim)
+        text(g, values[key], row.x + 50, row.y + 8, 100, 21, P.text, "right")
+    end
+    local equipment = world:getComponent(id, "Equipment")
+    local inventory = world:getComponent(id, "Inventory")
+    text(g, "已装备", K.equipHeader.x, K.equipHeader.y, 300, 26, P.brassHi)
+    for i, slot in ipairs(SLOTS) do
+        local row = K.equipRow0
+        local y = row.y + (i - 1) * row.h
+        local key = equipment and equipment.slots[slot]
+        local item = key and inventory and inventory.items[key]
+        text(g, Names.SLOT[slot], row.x, y, 120, 22, P.textDim)
+        if item then Skin.icon("item_" .. item.itemId .. ".png", row.x + 142, y - 5, 1) end
+        text(g, item and Names.item(item.itemId) or "空", row.x + 194, y, row.w - 194, 22,
+            item and P.text or P.textDim)
+    end
+    local statuses = Names.statuses(world:getComponent(id, "Buffs"))
+    text(g, "当前状态", K.statusHeader.x, K.statusHeader.y, 300, 26, P.brassHi)
+    local row = K.statusRow0
+    if #statuses == 0 then text(g, "无", row.x, row.y, 200, 22, P.textDim) end
+    for i = 1, math.min(#statuses, 15) do
+        local entry = statuses[i]
+        local x, y = row.x + (i - 1) % 3 * 250, row.y + math.floor((i - 1) / 3) * row.h
+        if entry.icon then Skin.icon("overhead/" .. entry.icon, x, y, 2) end
+        text(g, entry.name, x + 38, y + 6, 100, 20, P.text)
+        text(g, entry.duration .. (entry.permanent and "" or " 回合"), x + 134, y + 6, 82, 20, P.textDim, "right")
+    end
+end
+
+-- Edges end above the socket, never behind a name. Split the tips of
+-- converging arrows so each prerequisite retains its own colour.
+local function drawLink(g, from, to, shift, learned, focus)
+    local x, y = from.x + from.w / 2, from.y + from.h + 4
+    local tx, ty = to.x + to.w / 2 + shift, to.y - 10
+    local c = learned and P.brassHi or P.textDim
+    g.setColor(c[1], c[2], c[3], focus and 1 or learned and 0.78 or 0.42)
+    g.setLineWidth(focus and 4 or 2)
+    g.line(x, y, tx, ty - 10, tx, ty)
+    for i = 0, 3 do g.rectangle("fill", tx - 1 - i * 2, ty - 2 * i, 2 + i * 4, 2) end
+end
+
+local function drawTree(g, page, options, selection, hover)
+    local nodes, ids, positions = K.nodes[page], Trees[page], {}
+    for i, id in ipairs(ids) do positions[id] = nodes[i] end
+    g.push("all")
+    for i, id in ipairs(ids) do
+        local parents = Trees.requires[id]
+        for j, parent in ipairs(parents) do
+            local shift = 0
+            if #parents == 2 then
+                shift = positions[parent].x < positions[parents[3 - j]].x and -18 or 18
+            end
+            drawLink(g, positions[parent], nodes[i], shift, options[parent].unlocked, i == selection)
+        end
+    end
+    g.pop()
+    for i, id in ipairs(ids) do
+        local node, option = nodes[i], options[id]
+        local x, y = node.x + 32, node.y
+        local selected = i == selection
+        local known, available = option.unlocked, option.available
+        if known then Skin.drawSocket(x, y, 72) else Skin.drawCell(x, y, 72) end
+        Skin.icon(Names.SKILL_ICONS[id], x + 4, y + 4, 2,
+            (known or selected or i == hover) and 1 or available and 0.88 or 0.54)
+        if selected or i == hover then Skin.drawFocusRing(x, y, 72, selected and "cursor" or "hover") end
+        if available then
+            text(g, "+", x + 74, y + 26, 30, 26, P.focus, "center", true)
+        elseif not known then
+            Skin.drawArt("lock", x + 74, y + 20)
+        end
+        local color = selected and P.focus or known and P.good or available and P.text or P.textDim
+        text(g, Names.SKILL[id], node.x, y + 82, node.w, 23, color, "center", true)
+    end
+end
+
+local function reasonText(reason)
+    if reason == "not enough skill points" then return "技能点不足" end
+    if reason and reason:find("[\128-\255]") then return reason end
+    return "暂不可学习"
+end
+
+local function useHint(def)
+    if def.mode == Ability.Mode.PASSIVE then return "装备对应武器后自动生效，无需施放。" end
+    if def.id == "gs_grip" then return "再次按下快捷键可恢复原本的握持方式。" end
+    if def.targetType == "self" then return "按下快捷键立即施放，无需选择目标。" end
+    if def.requiresPassableTarget then return "选择金色标记的空地落脚，右键取消。" end
+    if def.id == "gs_step_slash" then return "选择相邻敌人直接斩击，或选择空地先踏进一步。" end
+    if def.targetType == "area" then return "点选敌人所在格，红色轮廓标出斩击范围。" end
+    return "点选相邻敌人发动攻击，右键取消。"
+end
+
+local function drawDetails(g, game, entity, options, id, hovered, message)
+    local x, w = 1750, 736
+    local option, def = options[id], Ability.builtin[id]
+    Skin.drawArt("blade", 1908, 838, 1, 0.82)
+    text(g, Names.SKILL[id], x, 896, 240, 31, P.text)
+    local meta = "被动"
+    if def.hotbarSlot then
+        meta = string.format("快捷键 %d　精力 %d　冷却 %d 回合", def.hotbarSlot,
+            Names.skillCost(game.ruleEngine, entity, def), def.cooldown)
+    end
+    text(g, meta, x, 902, w, 22, P.info, "right")
+    local lines = Skin.wrap(def.description, w, 23)
+    for i, line in ipairs(lines) do text(g, line, x, 948 + (i - 1) * 32, w, 23, P.text) end
+    text(g, useHint(def), x, 1058, w, 21, P.textDim)
+    local parents = Trees.requires[id]
+    if #parents == 0 then
+        text(g, "起始战技 · 无前置", x, 1114, w, 22, P.textDim)
+    else
+        text(g, "需全部习得", x, 1114, w, 22, P.textDim)
+        for i, parent in ipairs(parents) do
+            local known = options[parent].unlocked
+            text(g, Names.SKILL[parent] .. (known and " · 已学" or " · 未学"),
+                x + 150 + (i - 1) * 222, 1114, 220, 22, known and P.good or P.brassHi)
+        end
+    end
+    local alternate = Trees.exclusiveWith[id] and Trees.exclusiveWith[id][1]
+    local blocked = alternate and options[alternate].unlocked
+    local warning, color
+    if alternate then
+        warning = "替换箭步斩，与「" .. Names.SKILL[alternate] .. "」二选一"
+        color = P.brassHi
+    elseif id == "gs_lunge" and option.unlocked and not option.hotbar then
+        local upgrade = options.gs_wolf_slash.unlocked and "gs_wolf_slash" or "gs_heavy_lunge"
+        if options[upgrade].unlocked then warning = "已被「" .. Names.SKILL[upgrade] .. "」替换" end
+    end
+    if warning then text(g, warning, x, 1174, 456, 21, color or P.textDim) end
+    local action = K.skillAction
+    local label, ink = reasonText(option.reason), P.textDim
+    if blocked then label, ink = "已选择" .. Names.SKILL[alternate], P.danger
+    elseif option.unlocked then label, ink = "已习得", P.good
+    elseif option.available then
+        label, ink = "学习 · " .. option.cost .. " 技能点", hovered and P.focus or P.text
+        Skin.drawArt("vermilion", action.x - 18, action.y + 18, 1, hovered and 1 or 0.8)
+        if hovered then Skin.drawArt("dart", action.x, action.y + 18, 1) end
+    end
+    text(g, message or label, action.x, action.y + 21, action.w, 24, ink, "center", true)
+end
+
+local function drawModal(self, game, progression)
+    local g = love and love.graphics
+    if not g then return false end
+    local world, id = game.world, playerId(game)
+    local state = progression and progression.getState and progression:getState(id) or {}
+    local player = world:getComponent(id, "Player") or {}
+    local weapon = world:getComponent(id, "Weapon")
+    local equipped = weapon and Trees.weaponTrees[weapon.weaponId]
+    local points = player.attributePoints or 0
+    if not self.activeTab then self:setTab(equipped or "greatsword") end
+    local page = self.activeTab
+    local hover, index
+    if love.mouse and love.mouse.getPosition then
+        local mx, my = love.mouse.getPosition()
+        local x, y = Viewport.mouseToLogical(mx, my, g)
+        if x then hover, index = Layout.hitTest(x, y, "k", page) end
+    end
+    Skin.drawBinding(Layout.DOCK, "角色与战技", string.format("Lv.%d　属性点 %d　技能点 %d",
+        player.level or 1, points, player.skillPoints or 0))
+    drawTabs(g, page, equipped, hover == "tab" and index)
+    local footer = K.footer
+    local hint = "点选战技查看详情　·　+ 表示可学习"
+    if page == "attributes" then
+        drawSheet(g, world, id, state, points, hover == "attr_plus" and index)
+        hint = "点击 + 分配属性点"
+    else
+        local options = {}
+        if progression and progression.getSkillOptions then
+            for _, option in ipairs(progression:getSkillOptions(id)) do options[option.id] = option end
+        end
+        for _, skill in ipairs(Trees[page]) do options[skill] = options[skill] or {} end
+        local selected = Trees[page][self.selection]
+        drawTree(g, page, options, self.selection, hover == "skill_node" and index)
+        drawDetails(g, game, id, options, selected, hover == "skill_action", self.message)
+        self.learnable = options[selected].available and selected or nil
+        if equipped ~= page then hint = "当前仅预览　·　关闭后按 I 切换武器" end
+    end
+    text(g, hint, footer.x, footer.y + 12, footer.w, 21, P.textDim)
+    text(g, "K / Esc 关闭", footer.x, footer.y + 12, footer.w, 21, P.text, "right")
     return true
 end
 
--- ---------------------------------------------------------------- instance
 local function createModal(callbacks)
-    local modal = {
-        visible = false,
-        activeTab = "attributes",
-        scrollOffset = 0,
-        maxScroll = 0,
-        _buttons = {},
-        _panel = nil,
-        _layout = nil,
-        callbacks = callbacks or {},
-    }
-
+    callbacks = callbacks or {}
+    local modal = {visible = false}
     function modal:open()
-        self.visible = true
-        self.scrollOffset = 0
-        self.maxScroll = 0
-        self._buttons = {}
-        callCallback(self.callbacks, "onOpen", self)
+        self.visible, self.activeTab, self.learnable = true, nil, nil
+        if callbacks.onOpen then callbacks.onOpen(self) end
         return true
     end
-
     function modal:close()
         if not self.visible then return false end
         self.visible = false
-        self._buttons = {}
-        callCallback(self.callbacks, "onClose", self)
+        if callbacks.onClose then callbacks.onClose(self) end
         return true
     end
-
     function modal:reset()
         self.visible = false
-        self.scrollOffset = 0
-        self.maxScroll = 0
-        self._buttons = {}
-        self._panel = nil
-        callCallback(self.callbacks, "onReset", self)
+        if callbacks.onReset then callbacks.onReset(self) end
     end
-
-    function modal:isOpen()
-        return self.visible == true
+    function modal:isOpen() return self.visible end
+    function modal:setTab(page)
+        self.activeTab = page
+        self.selection = page == "dagger" and 2 or 1
+        self.learnable, self.message = nil, nil
     end
-
-    -- The panel is a single page now; these stay for API compatibility.
-    function modal:setTab()
-        return true
+    function modal:spendAttribute(id, progression, stat)
+        local ok, detail = progression:allocateAttribute(id, stat)
+        if ok and callbacks.onAttributeSpent then callbacks.onAttributeSpent(id, stat, detail) end
+        return ok, detail
     end
-
-    function modal:scrollBy()
-        return false
+    function modal:unlockSkill(id, progression, skill)
+        local ok, detail = progression:unlockSkill(id, skill)
+        if ok and callbacks.onSkillUnlocked then callbacks.onSkillUnlocked(id, skill, detail) end
+        return ok, detail
     end
-
-    function modal:getButtons()
-        return self._buttons
-    end
-
-    function modal:spendAttribute(playerId, progression, stat)
-        if type(progression) ~= "table" or type(progression.allocateAttribute) ~= "function" then
-            return false, "invalid attribute allocation"
-        end
-        local result, detail = progression:allocateAttribute(playerId, stat)
-        if result then callCallback(self.callbacks, "onAttributeSpent", playerId, stat, detail) end
-        return result == true, detail
-    end
-
-    function modal:unlockSkill(playerId, progression, abilityId)
-        if type(abilityId) ~= "string" or type(progression) ~= "table"
-            or type(progression.unlockSkill) ~= "function" then
-            return false, "invalid skill unlock"
-        end
-        local result, detail = progression:unlockSkill(playerId, abilityId)
-        if result then callCallback(self.callbacks, "onSkillUnlocked", playerId, abilityId, detail) end
-        return result == true, detail
-    end
-
     function modal:handleKey(key)
         if not self.visible then return false end
-        if key == "escape" or key == "k" or key == "tab" then
-            self:close()
-            return true
-        end
-        return false
-    end
-
-    function modal:handleMouse(x, y, button, context, progression)
-        if not self.visible then return false end
-        if button ~= 1 then return false end
-        local world = type(context) == "table" and context.world or nil
-        local playerId = getPlayerId(context, world)
-        for _, entry in ipairs(self._buttons) do
-            if x >= entry.x and x < entry.x + entry.w and y >= entry.y and y < entry.y + entry.h then
-                if entry.kind == "attr_plus" then
-                    if entry.enabled then self:spendAttribute(playerId, progression, entry.id) end
-                    return true
-                elseif entry.kind == "skill_action" then
-                    if entry.enabled then self:unlockSkill(playerId, progression, entry.id) end
+        if key == "escape" or key == "k" or key == "tab" then return self:close() end
+        if key == "left" or key == "right" then
+            for i, page in ipairs(PAGES) do
+                if page == self.activeTab then
+                    self:setTab(PAGES[(i - 1 + (key == "left" and -1 or 1)) % #PAGES + 1])
                     return true
                 end
             end
         end
         return false
     end
-
-    function modal:handleWheel()
-        return false
+    function modal:handleMouse(x, y, button, game, progression)
+        if not self.visible or button ~= 1 then return false end
+        local kind, index = Layout.hitTest(x, y, "k", self.activeTab)
+        if kind == "tab" then
+            self:setTab(index)
+        elseif kind == "attr_plus" and progression then
+            self:spendAttribute(playerId(game), progression, ATTRIBUTES[index])
+        elseif kind == "skill_node" then
+            self.selection, self.message, self.learnable = index, nil, nil
+        elseif kind == "skill_action" and self.learnable then
+            local ok, reason = self:unlockSkill(playerId(game), progression, self.learnable)
+            self.message, self.learnable = ok and "学习成功" or reasonText(reason), nil
+        end
+        return kind ~= nil
     end
-
-    function modal:draw(context, progression)
+    function modal:handleWheel() return false end
+    function modal:draw(game, progression)
         if not self.visible then return false end
-        return drawModal(self, context, progression)
+        return drawModal(self, game, progression)
     end
-
     return modal
 end
 
 CharacterModal.create = createModal
-CharacterModal.createModal = createModal
-
-function CharacterModal.getButtons()
-    return lastButtons
-end
-
 function CharacterModal.getLayoutBounds()
-    return {
-        scale = Layout.UI_ART,
-        panel = {x = Layout.DOCK.x, y = Layout.DOCK.y, w = Layout.DOCK.w, h = Layout.DOCK.h},
-        body = Layout.K.body,
-        skillColumn = Layout.K.skillColumn,
-        attrColumn = Layout.K.attrColumn,
-        footer = Layout.K.footer,
-    }
+    return {scale = Layout.UI_ART, panel = Layout.DOCK, body = K.body, footer = K.footer}
 end
 
 return CharacterModal

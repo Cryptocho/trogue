@@ -30,6 +30,9 @@ local InputSystem = {
         ["3"] = 3,
         ["4"] = 4,
         ["5"] = 5,
+        ["6"] = 6,
+        ["7"] = 7,
+        ["8"] = 8,
     },
 
     enabled = true,
@@ -75,7 +78,7 @@ function InputSystem:init(world, config)
         end)
 
         self.events:on("AbilityUsed", function(data)
-            if data and data.entity and self.world:hasComponent(data.entity, "Player") then
+            if data and data.entity and not data.isReaction and self.world:hasComponent(data.entity, "Player") then
                 self:_requestPlayerTurnEnd()
             end
         end)
@@ -363,10 +366,11 @@ function InputSystem:handleAbility(abilityId)
 end
 
 -- Waiting and picking up share the non-movement control check.
-function InputSystem:_checkWaitControl(playerId)
+-- Waiting and picking up both attempt a non-movement action.
+function InputSystem:_checkWaitControl(playerId, actionType)
     if self.ruleEngine and playerId and self.ruleEngine.checkActionControl then
         local allowed, _, result = self.ruleEngine:checkActionControl(
-            playerId, "wait", {isPlayerTurn = true}
+            playerId, actionType or "wait", {isPlayerTurn = true}
         )
         if not allowed then
             if result and result.consumesTurn then
@@ -787,7 +791,7 @@ function InputSystem:handlePickup()
     if hasItem and self.events then
         self:flushKeyBuffer()
         if self.autoMoveActive then self:stopAutoMove() end
-        if not self:_checkWaitControl(playerId) then return end
+        if not self:_checkWaitControl(playerId, "pickup") then return end
         self.events:emit("PickupRequest", {
             entity = playerId,
             targetX = playerPos.x,

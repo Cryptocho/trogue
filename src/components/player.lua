@@ -5,7 +5,7 @@
 local PlayerComponent = {
     level = 1,
     currentXP = 0,
-    nextLevelXP = 50,
+    nextLevelXP = 30,
     attributePoints = 0,
     skillPoints = 0,
 }
