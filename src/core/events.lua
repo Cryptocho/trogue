@@ -52,11 +52,18 @@ local function createEventBus()
         end
 
         local sorted = {}
+        local originalOrder = {}
         for i, entry in ipairs(raw) do
             sorted[i] = entry
+            originalOrder[entry] = i
         end
 
-        table.sort(sorted, function(a, b) return a.priority < b.priority end)
+        table.sort(sorted, function(a, b)
+            if a.priority == b.priority then
+                return originalOrder[a] < originalOrder[b]
+            end
+            return a.priority < b.priority
+        end)
 
         self.sortedHandlers[eventName] = sorted
         self.dirty[eventName] = false

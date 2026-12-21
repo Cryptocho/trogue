@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 稳定事件派发顺序与自动发现测试
+
+- 影响的文件: `CHANGELOG.md`, `src/core/events.lua`, `tests/run_tests.lua`, `tests/test_event_order.lua` (新建)
+- 同一事件内优先级相同的监听器按注册顺序调用；回归覆盖取消订阅后重新注册、目标过滤和子总线先于父总线派发。
+- LuaJIT 测试入口自动查找 `tests/test_*.lua`，按文件名字母顺序加载，无需手动维护测试模块列表。
+
 ### 有肉身的游魂与橡木洞地宫
 
 - 影响的文件: `CHANGELOG.md`, `SPEC.md`, `src/assets/story/map_oak_hollow.png` (新建), `src/assets/story/oak_bundle.png` (新建), `src/assets/story/oak_ground.png` (新建), `src/assets/story/oak_hatchet.png` (新建), `src/assets/story/soul.png`, `src/assets/story/soul_ring.png` (删除), `src/assets/story/soul_wisp.png` (删除), `src/main.lua`, `src/story/audio.lua`, `src/story/intro_cutscene.lua`, `src/story/oak_hollow.lua` (新建), `src/story/prologue.lua`, `src/ui/story_art.lua`, `src/ui/story_cutscene.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `tests/run_tests.lua`, `tests/test_intro_cutscene.lua`, `tests/test_oak_hollow.lua` (新建), `tests/test_story_audio.lua`

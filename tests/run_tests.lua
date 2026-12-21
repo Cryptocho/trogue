@@ -1,37 +1,28 @@
 -- Headless test runner.
--- Each tests/test_*.lua module returns a function that accepts register(name, fn).
--- Add future test modules to this list; tests need no external test framework.
-local modules = {
-    "tests.test_preflight",
-    "tests.test_combat",
-    "tests.test_controls",
-    "tests.test_equipment",
-    "tests.test_greatsword",
-    "tests.test_weapon_skills",
-    "tests.test_progression",
-    "tests.test_run_lifecycle",
-    "tests.test_boss_spawn",
-    "tests.test_forest_generation",
-    "tests.test_forest_visuals",
-    "tests.test_wolf_abilities",
-    "tests.test_combat_feedback",
-    "tests.test_sprite_render",
-    "tests.test_viewport_ui",
-    "tests.test_inventory_view",
-    "tests.test_hud_art",
-    "tests.test_layout_2k",
-    "tests.test_escape_exit",
-    "tests.test_icon_registry",
-    "tests.test_story_audio",
-    "tests.test_story_areas",
-    "tests.test_prologue",
-    "tests.test_bandit_camp",
-    "tests.test_oak_hollow",
-    "tests.test_story_controls",
-    "tests.test_story_runtime_callbacks",
-    "tests.test_thorsby",
-    "tests.test_intro_cutscene",
-}
+-- Every tests/test_*.lua module returns a function that accepts register(name, fn).
+local function discoverTests()
+    -- LuaJIT's pipe:close() does not report the subprocess exit status.
+    local completeMarker = "__TEST_DISCOVERY_COMPLETE__"
+    local command = "find tests -maxdepth 1 -type f -name 'test_*.lua' -print"
+        .. " && printf '%s\\n' " .. completeMarker
+    local pipe, openError = io.popen(command, "r")
+    assert(pipe, "cannot discover tests: " .. tostring(openError))
+    local paths = {}
+    for path in pipe:lines() do paths[#paths + 1] = path end
+    pipe:close()
+    assert(paths[#paths] == completeMarker, "test discovery failed: find did not complete")
+    paths[#paths] = nil
+    table.sort(paths)
+    assert(#paths > 0, "test discovery found no tests/test_*.lua modules")
+    return paths
+end
+
+local modules = {}
+for _, path in ipairs(discoverTests()) do
+    local moduleName = path:match("^tests/(test_[^/]+)%.lua$")
+    assert(moduleName, "unexpected test path: " .. path)
+    modules[#modules + 1] = "tests." .. moduleName
+end
 
 local registered = {}
 local names = {}
