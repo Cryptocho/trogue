@@ -6,6 +6,8 @@ local Content = require('src.core.content')
 local SCALE = Viewport.WORLD_SCALE
 local Art = {}
 local floor, sin, pi = math.floor, math.sin, math.pi
+-- The nine 32px guard cels have boots centered at this source-pixel x.
+local GUARD_FOOT_PIVOT_X = 13.5
 
 local function feet(tx, ty, ox, oy)
     return (tx - 0.5) * TILE + ox, ty * TILE + oy
@@ -22,13 +24,14 @@ end
 
 -- A source pixel occupies an integer number of *screen* pixels even though
 -- these functions run under the world transform. Anchor all poses at the feet.
-local function stamp(name, x, y, size, frame, alpha, flip, light)
+local function stamp(name, x, y, size, frame, alpha, flip, light, pivotX)
     local image = Images.get(name)
     local w = frame and image:getHeight() or image:getWidth()
     local s = size / SCALE
     light = light or 1
     love.graphics.setColor(light, light, light, alpha or 1)
-    Images.draw(name, x, y, flip and -s or s, s, frame, nil, w / 2, image:getHeight())
+    Images.draw(name, x, y, flip and -s or s, s, frame, nil,
+        pivotX or w / 2, image:getHeight())
 end
 
 local function effect(name, x, y, width, height, alpha, angle)
@@ -343,11 +346,12 @@ local function wolf(game, x, y, ox, oy, action, p)
     stamp(name, x, y + 16 / SCALE, 2, frame, 1, flip)
 end
 
-function Art.drawActor(game, id, tx, ty, ox, oy, action, progress, soulVariant)
+function Art.drawActor(game, id, tx, ty, ox, oy, action, progress, soulVariant, flip)
     local x, y = feet(tx, ty, ox, oy)
     if id == 'guard' then
         shade(x, y - 1, 35, 10, 0.92)
-        stamp('guard', x, y, 3, floor(game.storyClock * 5) % 9)
+        stamp('guard', x, y, 3, floor(game.storyClock * 5) % 9,
+            nil, flip, nil, GUARD_FOOT_PIVOT_X)
     elseif id == 'soul' then
         if intro(game) then return true end
         local player = game.playerId and game.world:getComponent(game.playerId, 'Position')

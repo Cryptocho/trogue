@@ -17,6 +17,7 @@ local RenderSystem = {
     playerImage = nil,
     quads = {},
     spriteCache = {},
+    playerFlipX = false,
 }
 
 RenderSystem.MISSING_SPRITE = MISSING_SPRITE
@@ -24,6 +25,7 @@ RenderSystem.MISSING_SPRITE = MISSING_SPRITE
 function RenderSystem:init(world)
     self.world = world
     self.spriteCache = {}
+    self.playerFlipX = false
     self._inputSystem, self._mapRenderer = nil, nil
     local okTileset, tileset = pcall(love.graphics.newImage, "assets/tileset.png")
     self.tileset = okTileset and tileset or nil
@@ -61,6 +63,16 @@ function RenderSystem:init(world)
             self.quads[i] = love.graphics.newQuad(tx, ty, Config.TILE_SIZE, Config.TILE_SIZE,
                                                   self.tileset:getDimensions())
         end
+    end
+
+    if self.world.eventBus then
+        self.world.eventBus:on("MoveSucceeded", function(data)
+            if not data or not data.isPlayer or data.entity == nil
+                or type(data.dx) ~= "number" or data.dx == 0 then
+                return
+            end
+            self.playerFlipX = data.dx > 0
+        end, 0)
     end
 end
 
@@ -133,13 +145,20 @@ function RenderSystem.getSpriteDrawPosition(tileX, tileY, drawWidth, drawHeight)
         worldY + Config.TILE_SIZE - drawHeight
 end
 
-function RenderSystem:drawSpriteAtTile(image, tileX, tileY, drawWidth, drawHeight, offsetX, offsetY)
+function RenderSystem:drawSpriteAtTile(
+    image, tileX, tileY, drawWidth, drawHeight, offsetX, offsetY, flipX
+)
     local width, height, imageWidth, imageHeight =
         spriteDimensions(image, drawWidth, drawHeight)
     local x, y = RenderSystem.getSpriteDrawPosition(tileX, tileY, width, height)
     love.graphics.setColor(1, 1, 1, 1)
+    local scaleX = width / imageWidth
+    if flipX then
+        x = x + width
+        scaleX = -scaleX
+    end
     love.graphics.draw(image, x + (offsetX or 0), y + (offsetY or 0), 0,
-        width / imageWidth, height / imageHeight)
+        scaleX, height / imageHeight)
     return width, height
 end
 
@@ -166,7 +185,7 @@ function RenderSystem:_drawEntityGraphic(tileX, tileY, offsetX, offsetY, rendera
     if sprite then
         self:_drawContactShadow(tileX, tileY, offsetX, offsetY, renderable)
         self:drawSpriteAtTile(sprite, tileX, tileY, renderable.drawWidth,
-            renderable.drawHeight, offsetX, offsetY)
+            renderable.drawHeight, offsetX, offsetY, isPlayer and renderable.flipX)
         return
     end
 
@@ -183,7 +202,7 @@ function RenderSystem:_drawEntityGraphic(tileX, tileY, offsetX, offsetY, rendera
     end
     if isPlayer and self.playerImage then
         self:drawSpriteAtTile(self.playerImage, tileX, tileY,
-            self.playerDrawW, self.playerDrawH, offsetX, offsetY)
+            self.playerDrawW, self.playerDrawH, offsetX, offsetY, renderable.flipX)
     elseif self.tileset and self.quads[renderable.tileIndex] then
         local worldX, worldY = Coordinates.tileToWorld(tileX, tileY)
         love.graphics.setColor(1, 1, 1, 1)
@@ -310,6 +329,7 @@ function RenderSystem:getEntityPositions(world)
                 logicY = pos.y,
                 isPlayer = result.components.Player ~= nil,
                 isNpc = result.components.Npc ~= nil,
+                flipX = result.components.Player ~= nil and self.playerFlipX or false,
                 tileIndex = renderable.tileIndex,
                 sprite = renderable.sprite,
                 drawWidth = renderable.drawWidth,

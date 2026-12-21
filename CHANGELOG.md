@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 玩家移动朝向
+
+- 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/systems/render.lua`, `src/ui/story_art.lua`, `tests/test_player_facing.lua` (新建)
+- 玩家成功向左或向右（含斜向）移动时更新水平朝向；纯纵向移动、原地等待和受阻移动保留朝向。大剑沿底部中心镜像，守卫按素材靴底中心校准镜像锚点；其他实体不受影响。
+- 新增针对移动状态、两个玩家绘制路径和脚底锚点的回归测试。
+
 ### 自动行走与追击记忆
 
 - 影响的文件: `CHANGELOG.md`, `src/core/coordinates.lua`, `src/core/rule_engine.lua`, `src/main.lua`, `src/systems/ai.lua`, `src/systems/input.lua`, `tests/test_auto_navigation.lua` (新建), `tests/test_chase_memory.lua` (新建), `tests/test_path_cost.lua` (新建), `tests/test_weapon_skills.lua`
