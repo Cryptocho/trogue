@@ -108,6 +108,7 @@ end
 return function(register)
     register("Dagger mastery and Ambush apply equipment-bound stats, bleeding weakness, and aggro", function()
         local world, _, engine, actor = fixture()
+        addSystem(world, AISystem)
         local player = actor({
             player = true, weapon = "dagger",
             abilities = {basic_attack = true, dg_mastery = true, dg_ambush = true},

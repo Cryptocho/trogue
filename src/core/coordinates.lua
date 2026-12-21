@@ -91,7 +91,6 @@ local function canDiagonalMove(x, y, dx, dy, isObstacle)
 end
 
 local function diagonalCost(dx, dy)
-    if dx ~= 0 and dy ~= 0 then return 1.414 end
     return 1
 end
 

@@ -730,24 +730,7 @@ function love.update(dt)
             game.visibleBoss = nil
         end
         game:updateStoryFocus()
-        local pendingId = game.pendingStoryInteraction
-        if pendingId then
-            local playerId = game:getPlayerId()
-            local position = playerId and game.world:getComponent(playerId, "Position")
-            local object
-            for _, candidate in ipairs(game.storyScene and game.storyScene.objects or {}) do
-                if candidate.id == pendingId then object = candidate; break end
-            end
-            if position and object and math.max(math.abs(position.x - object.x),
-                math.abs(position.y - object.y)) <= 1 and
-                (not game.turnSystem or game.turnSystem:isInputAllowed()) then
-                game:interactStoryObject(pendingId)
-            elseif not position or not object or
-                (game.inputSystem and not game.inputSystem.autoMoveActive
-                    and game.turnSystem and game.turnSystem:isInputAllowed()) then
-                game.pendingStoryInteraction = nil
-            end
-        end
+        game:updatePendingStoryInteraction()
     end
 
     if not isGameplayAllowed() then
@@ -1600,6 +1583,39 @@ function game:approachStoryObject(id)
     self.pendingStoryInteraction = id
     self.inputSystem:startAutoMove(path, playerId)
     return true
+end
+
+function game:updatePendingStoryInteraction()
+    local pendingId = self.pendingStoryInteraction
+    if not pendingId then return false end
+
+    local input = self.inputSystem
+    if input and not input.autoMoveActive and input.autoMoveStopReason ~= "arrived" then
+        self.pendingStoryInteraction = nil
+        return false
+    end
+
+    local playerId = self:getPlayerId()
+    local position = playerId and self.world:getComponent(playerId, "Position")
+    local object
+    for _, candidate in ipairs(self.storyScene and self.storyScene.objects or {}) do
+        if candidate.id == pendingId then object = candidate; break end
+    end
+    if not position or not object then
+        self.pendingStoryInteraction = nil
+        return false
+    end
+    if input and input.autoMoveActive then return false end
+
+    if math.max(math.abs(position.x - object.x), math.abs(position.y - object.y)) <= 1
+        and (not self.turnSystem or self.turnSystem:isInputAllowed()) then
+        local interacted = self:interactStoryObject(pendingId)
+        if not interacted then self.pendingStoryInteraction = nil end
+        return interacted
+    end
+
+    self.pendingStoryInteraction = nil
+    return false
 end
 
 function game:openStoryMap()

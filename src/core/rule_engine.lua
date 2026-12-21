@@ -1273,14 +1273,6 @@ function _ruleEngineProcessDamage(self, data)
         else _ruleEngineProcessBuffApply(self, request) end
     end
 
-    local targetAI = self.world.components.AIState and self.world.components.AIState[data.target]
-    local sourceIsPlayer = data.source and self.world.components.Player and self.world.components.Player[data.source]
-    local sourcePos = data.source and self.world.components.Position and self.world.components.Position[data.source]
-    if targetAI and sourceIsPlayer and sourcePos then
-        targetAI.state = "chasing"
-        targetAI.targetX = sourcePos.x
-        targetAI.targetY = sourcePos.y
-    end
     local blockEvent
     if self.events then
         self.events:emit("DamageDealt", {

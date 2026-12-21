@@ -53,12 +53,50 @@ local InputSystem = {
     autoMovePlayerId = nil,
 }
 
+local function isPathBlocked(world, terrain, movementSystem, tileX, tileY)
+    if not Coordinates.isInBounds(tileX, tileY, terrain.width, terrain.height) then
+        return true
+    end
+    if movementSystem and movementSystem.isBlocked then
+        return movementSystem:isBlocked(tileX, tileY)
+    end
+    if terrain:isSolid(tileX, tileY) then return true end
+    local entities = world:getSpatialHash():getAt(tileX, tileY)
+    if entities then
+        for _, entityId in ipairs(entities) do
+            if world:hasComponent(entityId, "Solid") then return true end
+        end
+    end
+    return false
+end
+
+local function getPathBlockingEntity(world, tileX, tileY, excludeEntity)
+    local entities = world:getSpatialHash():getAt(tileX, tileY)
+    if not entities then return nil end
+    for _, entityId in ipairs(entities) do
+        if entityId ~= excludeEntity
+            and (world:hasComponent(entityId, "Actor")
+                or world:hasComponent(entityId, "Player")
+                or world:hasComponent(entityId, "Solid")) then
+            return entityId
+        end
+    end
+    return nil
+end
+
 function InputSystem:init(world, config)
     self.world = world
     self.events = world.eventBus
     self.turnSystem = nil
     self.ruleEngine = nil
     self.recovery = nil
+    self.autoMoveActive = false
+    self.autoMovePath = nil
+    self.autoMoveTarget = nil
+    self.autoMoveIndex = 1
+    self.autoMovePlayerId = nil
+    self.autoMoveStopReason = nil
+    self._pendingAutoMove = false
     self.pendingAbilityId = nil
     self.aimMode = false
     self.keyBuffer = {}
@@ -74,6 +112,13 @@ function InputSystem:init(world, config)
                 self._pendingAutoMove = true
             end
         end, 200)
+
+        self.events:on("KnockbackApplied", function(data)
+            if data and data.target and data.target == self.autoMovePlayerId
+                and self.autoMoveActive then
+                self:stopAutoMove("displaced")
+            end
+        end, 100)
     end
 end
 
@@ -537,25 +582,14 @@ end
 function InputSystem:findPath(startX, startY, goalX, goalY, excludeEntity)
     local terrain = Terrain.get(self.world)
     if not terrain then return nil end
+
+    local movementSystem = self.world:getSystem("MovementSystem")
     local function isPassable(tx, ty)
-        if not Coordinates.isInBounds(tx, ty, terrain.width, terrain.height) then
-            return false
-        end
-        return not terrain:isSolid(tx, ty)
+        return not isPathBlocked(self.world, terrain, movementSystem, tx, ty)
     end
 
     local function getBlockingEntity(tx, ty)
-        local entities = self.world:getSpatialHash():getAt(tx, ty)
-        if not entities then return nil end
-        for _, entityId in ipairs(entities) do
-            if entityId ~= excludeEntity
-                and (self.world:hasComponent(entityId, "Actor")
-                    or self.world:hasComponent(entityId, "Player")
-                    or self.world:hasComponent(entityId, "Solid")) then
-                return entityId
-            end
-        end
-        return nil
+        return getPathBlockingEntity(self.world, tx, ty, excludeEntity)
     end
 
     return Coordinates.findPath(startX, startY, goalX, goalY, isPassable, getBlockingEntity)
@@ -771,11 +805,17 @@ end
 
 -- 开始自动移动
 function InputSystem:startAutoMove(path, playerId)
+    if not path or #path < 2 then
+        self:stopAutoMove("blocked")
+        return
+    end
+
     self.autoMoveActive = true
     self.autoMovePath = path
     self.autoMoveTarget = {x = path[#path].x, y = path[#path].y}
     self.autoMoveIndex = 2  -- 从第二个节点开始（第一个是当前位置）
     self.autoMovePlayerId = playerId
+    self.autoMoveStopReason = nil
 
     -- 立即移动第一步
     self:autoMoveStep()
@@ -790,34 +830,88 @@ function InputSystem:autoMoveStep()
         return
     end
 
-    -- 检查是否已到达目标
     local players = self.world:query({"Player", "Position"})
-    if #players > 0 then
-        local playerPos = players[1].components.Position
-        if playerPos.x == self.autoMoveTarget.x and playerPos.y == self.autoMoveTarget.y then
-            self:stopAutoMove()
-            return
-        end
+    if #players == 0 then
+        self:stopAutoMove("displaced")
+        return
     end
+    local playerPos = players[1].components.Position
 
-    if self.autoMoveIndex > #self.autoMovePath then
-        self:stopAutoMove()
+    -- FogOfWar updates after InputSystem in the normal system order, and enemy
+    -- AI can move after that update. Refresh here before deciding whether the
+    -- player's current view contains a threat.
+    local fog = self.world:getSystem("FogOfWar")
+    if fog and fog.update then fog:update(self.world, 0) end
+
+    -- Interrupt only for enemies that are actually visible to the player.
+    if self:hasEnemyInSight() then
+        self:stopAutoMove("enemy")
         return
     end
 
-    -- 检查是否有敌人在视野内，如果有则中断自动移动
-    if self:hasEnemyInSight() then
-        self:stopAutoMove()
+    if playerPos.x == self.autoMoveTarget.x and playerPos.y == self.autoMoveTarget.y then
+        self:stopAutoMove("arrived")
         return
     end
 
     local current = self.autoMovePath[self.autoMoveIndex - 1]
     local nextNode = self.autoMovePath[self.autoMoveIndex]
+    if self.autoMoveIndex > #self.autoMovePath then
+        self:stopAutoMove("blocked")
+        return
+    end
+    if not current or not nextNode
+        or playerPos.x ~= current.x or playerPos.y ~= current.y then
+        self:stopAutoMove("displaced")
+        return
+    end
 
-    local dx = nextNode.x - current.x
-    local dy = nextNode.y - current.y
+    local terrain = Terrain.get(self.world)
+    if not terrain then
+        self:stopAutoMove("blocked")
+        return
+    end
+    local movementSystem = self.world:getSystem("MovementSystem")
+    local dx, dy = nextNode.x - current.x, nextNode.y - current.y
+    local blocked = false
+    if dx ~= 0 and dy ~= 0 then
+        local sideXBlocked = isPathBlocked(
+            self.world, terrain, movementSystem, current.x + dx, current.y)
+        local sideYBlocked = isPathBlocked(
+            self.world, terrain, movementSystem, current.x, current.y + dy)
+        blocked = sideXBlocked and sideYBlocked
+    end
+    blocked = blocked or isPathBlocked(
+        self.world, terrain, movementSystem, nextNode.x, nextNode.y)
 
-    -- 发射移动事件
+    local occupant = getPathBlockingEntity(
+        self.world, nextNode.x, nextNode.y, self.autoMovePlayerId)
+    if occupant then
+        if self.world:hasComponent(occupant, "Actor")
+            and not self.world:hasComponent(occupant, "Player") then
+            self:stopAutoMove("tactical")
+            return
+        end
+        blocked = true
+    end
+
+    if blocked then
+        local replacement = self:findPath(
+            playerPos.x, playerPos.y,
+            self.autoMoveTarget.x, self.autoMoveTarget.y,
+            self.autoMovePlayerId
+        )
+        local replacementStep = replacement and replacement[2]
+        if not replacementStep then
+            self:stopAutoMove("blocked")
+            return
+        end
+        self.autoMovePath = replacement
+        self.autoMoveIndex = 2
+        current, nextNode = replacement[1], replacementStep
+        dx, dy = nextNode.x - current.x, nextNode.y - current.y
+    end
+
     if self.events then
         self.events:emit("MoveAttempt", {
             entity = self.autoMovePlayerId,
@@ -826,8 +920,17 @@ function InputSystem:autoMoveStep()
             isPlayer = true
         })
     end
+    if not self.autoMoveActive then return end
 
-    self.autoMoveIndex = self.autoMoveIndex + 1
+    local newPosition = self.world:getComponent(self.autoMovePlayerId, "Position")
+    if newPosition and newPosition.x == nextNode.x and newPosition.y == nextNode.y then
+        self.autoMoveIndex = self.autoMoveIndex + 1
+        return
+    end
+
+    -- A control effect or any other failed move is tactical, not a new route
+    -- obstacle. Do not retry it automatically.
+    self:stopAutoMove("tactical")
 end
 
 -- 检查是否有敌人在视野内
@@ -836,31 +939,17 @@ function InputSystem:hasEnemyInSight()
     if #players == 0 then return false end
 
     local playerPos = players[1].components.Position
-    local terrain = Terrain.get(self.world)
-    if not terrain then return false end
-
-    local viewRange = 6  -- 视野范围：13x13 区域，以人物为中心左右上下各 6 格
+    local fog = self.world:getSystem("FogOfWar")
 
     local actors = self.world:query({"Actor", "Position"})
     for _, actor in ipairs(actors) do
         if not actor.components.Player then
             local actorPos = actor.components.Position
-            local dist = Coordinates.chebyshevDistance(
-                playerPos.x, playerPos.y,
-                actorPos.x, actorPos.y
-            )
-
-            if dist <= viewRange then
-                -- 检查是否有视线
-                local hasLOS = Coordinates.hasLineOfSight(
-                    playerPos.x, playerPos.y,
-                    actorPos.x, actorPos.y,
-                    function(x, y) return terrain:isSolid(x, y) end
-                )
-
-                if hasLOS then
-                    return true
-                end
+            if fog then
+                if fog:isVisible(actorPos.x, actorPos.y) then return true end
+            else
+                -- Without fog, click handling treats all actor tiles as visible.
+                return true
             end
         end
     end
@@ -869,12 +958,14 @@ function InputSystem:hasEnemyInSight()
 end
 
 -- 停止自动移动
-function InputSystem:stopAutoMove()
+function InputSystem:stopAutoMove(reason)
+    local wasActive = self.autoMoveActive
     self.autoMoveActive = false
     self.autoMovePath = nil
     self.autoMoveTarget = nil
     self.autoMoveIndex = 1
     self.autoMovePlayerId = nil
+    self.autoMoveStopReason = reason or (wasActive and "cancelled" or nil)
     self._pendingAutoMove = false
 end
 

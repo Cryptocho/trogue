@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 自动行走与追击记忆
+
+- 影响的文件: `CHANGELOG.md`, `src/core/coordinates.lua`, `src/core/rule_engine.lua`, `src/main.lua`, `src/systems/ai.lua`, `src/systems/input.lua`, `tests/test_auto_navigation.lua` (新建), `tests/test_chase_memory.lua` (新建), `tests/test_path_cost.lua` (新建), `tests/test_weapon_skills.lua`
+- 自动行走按当前迷雾可见敌情中断，遇到新障碍时重新寻路，并在陷阱、位移等战术中断后停止；故事交互只在正常到达后触发。敌人失去视野后追踪最后目击位置，所有方向移动按一回合计。
+- 新增自动导航、追击记忆与路径成本回归测试。
+
 ### 插件装配校验与区域选项
 
 - 影响的文件: `AGENTS.md`, `CHANGELOG.md`, `src/core/content.lua`, `src/core/definition_copy.lua` (新建), `src/core/rule_engine.lua`, `src/data/skill_trees.lua`, `src/story/prologue.lua`, `tests/test_area_plugins.lua`, `tests/test_content.lua`, `tests/test_skill_trees.lua`

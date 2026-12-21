@@ -18,6 +18,26 @@ function AISystem:init(world)
     self.world = world
     self.events = world.eventBus
     self.ruleEngine = nil
+    if self.events then
+        self.events:on("DamageDealt", function(data)
+            local sourceIsPlayer = data.source and self.world.components.Player
+                and self.world.components.Player[data.source]
+            local targetAI = data.target and self.world.components.AIState
+                and self.world.components.AIState[data.target]
+            local sourcePos = data.source and self.world.components.Position
+                and self.world.components.Position[data.source]
+            local targetPos = data.target and self.world.components.Position
+                and self.world.components.Position[data.target]
+            if sourceIsPlayer and targetAI and sourcePos and targetPos
+                and self:_canSeePlayer(
+                    targetPos.x, targetPos.y, sourcePos.x, sourcePos.y, data.target
+                ) then
+                targetAI.state = "chasing"
+                targetAI.targetX = sourcePos.x
+                targetAI.targetY = sourcePos.y
+            end
+        end, 0)
+    end
 end
 
 function AISystem:setRuleEngine(ruleEngine)
@@ -69,8 +89,6 @@ function AISystem:update(world, dt)
             goto continue
         end
         local canSee = self:_canSeePlayer(pos.x, pos.y, playerPos.x, playerPos.y, entity)
-        local dist = Coordinates.chebyshevDistance(pos.x, pos.y, playerPos.x, playerPos.y)
-
         -- State transitions
         if aiState.state == "idle" then
             if canSee then
@@ -93,10 +111,14 @@ function AISystem:update(world, dt)
                 aiState.targetY = playerPos.y
             end
             -- If lost sight and reached last known position, go idle
-            if not canSee and pos.x == aiState.targetX and pos.y == aiState.targetY then
+            if not canSee and aiState.targetX ~= nil and aiState.targetY ~= nil
+                and pos.x == aiState.targetX and pos.y == aiState.targetY then
                 aiState.state = "idle"
                 aiState.targetX = nil
                 aiState.targetY = nil
+                -- Reaching the remembered location completes this chase turn. Do
+                -- not immediately replace it with an unrelated idle wander.
+                goto continue
             end
         end
 
@@ -106,7 +128,12 @@ function AISystem:update(world, dt)
         elseif aiState.state == "alerted" then
             -- Wait one turn (do nothing)
         elseif aiState.state == "chasing" then
-            self:_chaseAndAttack(entity, pos, playerPos, dist)
+            local targetX, targetY = aiState.targetX, aiState.targetY
+            if targetX ~= nil and targetY ~= nil then
+                local target = {x = targetX, y = targetY}
+                local dist = Coordinates.chebyshevDistance(pos.x, pos.y, targetX, targetY)
+                self:_chaseAndAttack(entity, pos, target, dist, canSee)
+            end
         end
 
         ::continue::
@@ -150,38 +177,46 @@ function AISystem:_randomMove(entity)
     end
 end
 
-function AISystem:_chaseAndAttack(entity, pos, playerPos, dist)
+function AISystem:_chaseAndAttack(entity, pos, targetPos, dist, canSeePlayer)
     -- Try prioritized, ranged abilities at any active range. Selection checks
     -- range, RuleEngine usability, and hook validation without spending a turn.
-    if self.ruleEngine and self.events then
+    if canSeePlayer and self.ruleEngine and self.events then
         local abilityId = AIAbilities.select(
-            self.ruleEngine, entity, playerPos.x, playerPos.y
+            self.ruleEngine, entity, targetPos.x, targetPos.y
         )
         if abilityId then
             self.events:emit("AbilityUse", {
                 entity = entity,
                 abilityId = abilityId,
-                targetX = playerPos.x,
-                targetY = playerPos.y,
+                targetX = targetPos.x,
+                targetY = targetPos.y,
             })
             return
         end
     end
 
     -- Preserve legacy adjacent attacks (for example, the existing punch ability).
-    if dist <= 1 and self:_tryAttack(entity, playerPos) then
+    if canSeePlayer and dist <= 1 and self:_tryAttack(entity, targetPos) then
         return
     end
-    -- Use A* to move toward player
+    -- Follow the current visible position or the last position seen, never the
+    -- player's current coordinates when they are out of sight.
     local terrain = Terrain.get(self.world)
     if not terrain then return end
+    local movementSystem = self.world:getSystem("MovementSystem")
 
     local function isPassable(x, y)
         if not Coordinates.isInBounds(x, y, terrain.width, terrain.height) then
             return false
         end
-        if terrain:isSolid(x, y) then
-            return false
+        if movementSystem and type(movementSystem.isBlocked) == "function" then
+            return not movementSystem:isBlocked(x, y)
+        end
+        if terrain:isSolid(x, y) then return false end
+        for _, blockingId in ipairs(self.world:getSpatialHash():getAt(x, y) or {}) do
+            if blockingId ~= entity and self.world:hasComponent(blockingId, "Solid") then
+                return false
+            end
         end
         return true
     end
@@ -200,7 +235,7 @@ function AISystem:_chaseAndAttack(entity, pos, playerPos, dist)
         return nil
     end
 
-    local path = Coordinates.findPath(pos.x, pos.y, playerPos.x, playerPos.y, isPassable, getBlockingEntity)
+    local path = Coordinates.findPath(pos.x, pos.y, targetPos.x, targetPos.y, isPassable, getBlockingEntity)
     if path and #path >= 2 then
         local nextTile = path[2]
         local dx = nextTile.x - pos.x
