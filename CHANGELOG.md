@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 世界地图与索尔比周边行程
+
+- 影响的文件: `CHANGELOG.md`, `doc/worldmap.drawio` (恢复), `src/assets/ui/world_atlas.png` (新建), `src/assets/story/world_marks.png` (新建), `src/ui/world_map.lua` (新建), `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `src/core/story_controls.lua`, `src/main.lua`, `src/story/prologue.lua`, `tests/test_world_map.lua` (新建)
+- M 或点击地图打开世界全图，按 WASD、方向键或点击地标查阅 28 处地点。七座矮人营地、三座精灵营地和两座人类城镇可分别查阅；「初始村」是索尔比的注记。
+- Tab 或点击「索尔比周边」切换到行程图。全图地标不自行开放路线，旅行仍由剧情和区域插件决定。木匠直接标出通往红林前哨的旧路，行程确认时按 Esc 取消并返回周边图。
+- 新增全图地标与热区、键盘可达性、插件旅行取消及教堂通行条件测试。
+
 ### K 面板战技树布局
 
 - 影响的文件: `CHANGELOG.md`, `src/content/weapons/dagger/tree.lua`, `src/content/weapons/greatsword/tree.lua`, `src/ui/character_modal.lua`, `tests/test_hud_art.lua`

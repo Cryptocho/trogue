@@ -287,7 +287,7 @@ local function markTimberRoute(story)
     if story.jobStatus == "not_started" then requestTimberJob(story) end
     if story.jobStatus ~= "requested" then return false end
     story.jobStatus = "marked"
-    appendJournal(story, "timber-route", "木匠在地图上标出索尔比外三格、通往罗森福斯的旧路。")
+    appendJournal(story, "timber-route", "木匠在地图上标出索尔比外三格、通往红林前哨的旧路。")
     return true
 end
 
@@ -481,7 +481,7 @@ local function mapChoice(story, destination)
     else
         local route
         if destination == "convoy" and story.area == "village" then
-            route = "罗森福斯方向"
+            route = "红林前哨方向"
         elseif destination == "convoy" and story.area == "forest" then
             route = "回木料旧路"
         elseif destination == "forest" and story.area == "convoy" then
@@ -1233,6 +1233,10 @@ end
 
 function Story:back()
     if not self.panel then return false end
+    if self.panel.kind == "map" and self.panel.context == "travel_confirm" then
+        self:choose("travel_cancel")
+        return true
+    end
     if self.panel.kind == "ending" then return false end
     if self.panel.kind == "intro" then return false end
     if self.panel.kind == "selection" then

@@ -1,6 +1,7 @@
 local Skin = require('src.ui.skin')
 local Images = require('src.ui.story_images')
 local Layout = require('src.ui.story_layout')
+local WorldMap = require('src.ui.world_map')
 local Viewport = require('src.ui.viewport')
 local Names = require('src.ui.names')
 local CutsceneView = require('src.ui.story_cutscene')
@@ -359,6 +360,21 @@ local location = {
 }
 for id, area in pairs(Content.get().areas) do location[id] = area.name end
 
+-- Trace the available side roads, not every landmark we happen to know.
+-- The main road below still uses equal cells, and the church is an inset.
+local function sideRoad(from, to, active)
+    local id = from == 'village' and to or to == 'village' and from
+    local node = Layout.nodes[id]
+    if not node or node.style ~= 'landmark' or id == 'church' then return end
+    local dx, dy = node.x + node.w / 2 - 390, node.y - 664
+    local steps = math.ceil(math.sqrt(dx * dx + dy * dy) / 16)
+    for i = 1, steps - 1 do
+        local t = i / steps
+        local x, y = 390 + dx * t, 664 + dy * t * t
+        fill(floor(x) - 3, floor(y) - 3, 6, 6, P.brassHi, active and 1 or 0.68)
+    end
+end
+
 local function atlas(v)
     local panel, story = v.panel, v.story
     local known = {village = true, [story.area] = true}
@@ -379,9 +395,16 @@ local function atlas(v)
         if not area.isKnown or area.isKnown(story) then known[id] = true end
     end
     if not art('atlas', 196, 236) then image('atlas', 196, 236, 2) end
+    if panel.destination then
+        sideRoad(story.area, panel.destination, true)
+    else
+        for _, route in ipairs(panel.choices) do
+            sideRoad(story.area, route.destination, route.destination == target)
+        end
+    end
     local routeLength = known.forest and 4 or known.convoy and 3 or 0
     if routeLength > 0 then
-        text('罗森福斯方向', 524, 582, 482, 25, P.brassHi, 'center', true)
+        text('红林前哨方向', 524, 582, 482, 25, P.brassHi, 'center', true)
         for i = 1, routeLength do
             local x = 390 + (i - 1) * 260
             for dash = 1, 12 do fill(x + 20 * dash, 662, 12, 4, P.brassHi) end
@@ -425,9 +448,65 @@ local function atlas(v)
     end
 end
 
+local function engraving(site, x, y, size)
+    if type(site.icon) == 'string' then
+        centered(site.icon, x, y, size / 64)
+    else
+        centered('world_marks', x, y, size / 192, site.icon)
+    end
+end
+
+local function worldAtlas(v, summary)
+    art('world_atlas', 0, 37, 1)
+    local panel, here = v.panel, WorldMap.home(v.story.area)
+    for i, site in ipairs(WorldMap.sites) do
+        local selected = i == panel.worldSite
+        local x, y = site.cx, site.cy + site.size / 2 + 6
+        if site.size > 0 then engraving(site, x, site.cy, site.size) end
+        local size = site.size == 0 and 30 or site.size >= 120 and 32 or 25
+        local width = Skin.getFont(size):getWidth(site.name)
+        local ink = selected and P.focus or v.hover == i and P.brassHi or P.text
+        Skin.drawSoftPlate(x - width / 2 - 24, y - 8, width + 48, size + 16,
+            selected and 0.98 or v.hover == i and 0.88 or 0.64)
+        if selected then
+            art('vermilion', x - 76, y + size - 11, 0.5)
+            art('dart', x - width / 2 - 34, y + floor((size - 32) / 2), 1)
+        end
+        text(site.name, x - 114, y, 228, size, ink, 'center', true)
+        if i == here then
+            local label = site.area == v.story.area and '当前位置' or '所在区域'
+            art('compass', x - 74, site.y - 46, 0.75)
+            text(label, x - 100, site.y - 38, 240, 22, P.focus, 'center', true)
+        end
+    end
+
+    local x, w = 1996, 500
+    local site = WorldMap.sites[panel.worldSite]
+    text('世界地图', x, 124, w, 52, P.brassHi, 'center', true)
+    art('sprig', x, 200, 1)
+    text(Skin.fit(Skin.getFont(30), '当前位置  ·  ' .. summary.location, w),
+        x, 256, w, 30, P.text, 'center', true)
+    text(summary.time, x, 314, w, 24, P.textDim, 'center')
+    text(summary.deadline, x, 356, w, 24, P.brassHi, 'center')
+    engraving(site, x + w / 2, 556, 192)
+    text(site.name, x, 698, w, 44, P.focus, 'center', true)
+    text(site.caption, x, 770, w, 25, P.brassHi, 'center')
+    paragraph(site.note, x + 16, 844, w - 32, 122, 25, P.text, 14)
+    local route = WorldMap.route(panel)
+    text(route and 'Enter  查看当地路线' or '尚无前往此地的路线', x, 978, w, 23, P.textDim, 'center')
+    button(v.controls.switchMap, 'Tab   索尔比周边', '查看路线与行程耗时',
+        true, v.hover == 'switchMap', false, true)
+    text('W A S D  或点击地标查阅', x, 1210, w, 23, P.textDim, 'center')
+    button(v.controls.back, 'Esc  合上', nil, false, v.hover == 'back', false, true)
+end
+
 local function map(v)
     local summary, p = v.story:summary(), v.panel
+    if p.worldSite then return worldAtlas(v, summary) end
     atlas(v)
+    if v.controls.switchMap then
+        button(v.controls.switchMap, 'Tab   世界地图', nil, false, v.hover == 'switchMap')
+    end
     text(p.title, 1704, 246, 620, 43, P.brassHi)
     text(summary.time, 1704, 320, 620, 26, P.text)
     text(summary.deadline, 1704, 365, 620, 24, P.brassHi)
@@ -520,7 +599,7 @@ function View.draw(game)
     g.push('all')
     if panel then
         local draw = views[panel.kind]
-        fill(0, 0, 2560, 1440, P.void, draw and 0.90 or 0.09)
+        fill(0, 0, 2560, 1440, P.void, panel.worldSite and 1 or draw and 0.90 or 0.09)
         if draw then draw(v) else conversation(v) end
     else
         hud(v)

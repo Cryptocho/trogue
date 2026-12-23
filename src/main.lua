@@ -1619,14 +1619,6 @@ function game:updatePendingStoryInteraction()
     return false
 end
 
-function game:openStoryMap()
-    if self.currentMapType == "thorsby" then return false end
-    if not self.story or not self.story.openMap then return false end
-    self:cancelWorldInput()
-    self.story:openMap()
-    return true
-end
-
 function game:openStoryJournal()
     if not self.story or not self.story.openJournal then return false end
     self:cancelWorldInput()

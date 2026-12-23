@@ -1,5 +1,6 @@
 local Layout = {}
 local Content = require("src.core.content")
+local WorldMap = require("src.ui.world_map")
 
 local function rect(x, y, w, h)
     return {x = x, y = y, w = w, h = h}
@@ -129,6 +130,12 @@ function Layout.controls(game)
         if game.storyFocus and not Layout.aiming(game) then controls.interact = hud.interact end
         return controls
     end
+    if panel.worldSite then
+        return {switchMap = rect(1984, 1048, 524, 112), back = rect(2148, 1260, 196, 72)}
+    end
+    if panel.kind == 'map' and not panel.destination then
+        controls.switchMap = rect(1704, 124, 396, 84)
+    end
     local first, last = Layout.visibleChoiceRange(panel)
     for i = first, last do
         if panel.choices[i] then controls[i] = choice(panel, panel.kind == 'map' and i - first + 1 or i) end
@@ -157,7 +164,12 @@ function Layout.hitTest(game, x, y)
         end
     end
     local panel = game.story and game.story.panel
-    if panel and panel.kind == 'map' and not panel.destination then
+    if not next(controls) then return end
+    if panel and panel.worldSite then
+        for i, site in ipairs(WorldMap.sites) do
+            if Layout.contains(site, x, y) then return 'site', i end
+        end
+    elseif panel and panel.kind == 'map' and not panel.destination then
         for i, route in ipairs(panel.choices) do
             if Layout.contains(Layout.nodes[route.destination], x, y) then return 'choice', i end
         end
