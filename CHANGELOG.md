@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### K 面板战技树布局
 
 - 影响的文件: `CHANGELOG.md`, `src/content/weapons/dagger/tree.lua`, `src/content/weapons/greatsword/tree.lua`, `src/ui/character_modal.lua`, `tests/test_hud_art.lua`
+- 移除战技树和技能详情之间的装饰剑，改用留白分隔。
 - 按两张 drawio 的相对位置重排大剑和匕首战技，行间为中文名称留出空间。前置连线改为共享的直角分支，同一战技的多个前置汇入一个居中箭头。
 - 连线保持 2 像素宽，选中只提亮，不再加粗。新增回归测试，检查线宽、箭头位置和分支交接处的重复绘制。
 

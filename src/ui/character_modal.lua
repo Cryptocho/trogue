@@ -187,7 +187,6 @@ local function drawDetails(g, game, entity, options, id, hovered, message)
     local option = options[id]
     local def = abilityDefinition(game, id) or {id = id}
     local skillName = Names.SKILL[id] or id
-    Skin.drawArt("blade", 1908, 838, 1, 0.82)
     text(g, skillName, x, 896, 240, 31, P.text)
     local meta = "被动"
     local slot = option.slot or def.hotbarSlot
