@@ -91,6 +91,10 @@ local function village(story, scene, block, place)
     place('packs', 'supplies', 27, 16, true)
     place('lamp', 'torch', 21, 18, true)
     place('pots', 'pot', 18, 13)
+    -- The village well stands clear of the awning and worksite; its footing
+    -- blocks the stone rim while leaving the whole south side open to approach.
+    place('well', 'well', 26, 13, true, '水井')
+    block(25, 12, 27, 13)
 end
 
 local function convoy(story, scene, block, place)

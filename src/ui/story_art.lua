@@ -154,7 +154,7 @@ local scale = {
     tent1 = 5, tent2 = 5, tent3 = 5, tent4 = 5, torch = 3,
     stump = 3, stump2 = 4, oak = 4, table = 4, pine = 5, spruce = 5, birch = 5,
     supplies = 3, bedding = 3, forge = 3, cart = 3, wheel = 3, logs = 3,
-    pot = 2, cinders = 3, trough = 3, cellar = 3,
+    pot = 2, cinders = 3, trough = 3, cellar = 3, well = 3,
     btent_big = 5, btent_a = 5, btent_b = 5, bshelter = 4, bspikes = 4,
     bpalisade = 4, bracket = 4, bloot = 4, bbanner = 4, bpot = 4,
     oak_hatchet = 2, oak_bundle = 2,

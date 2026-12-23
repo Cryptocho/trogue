@@ -5,6 +5,8 @@ local Viewport = require('src.ui.viewport')
 local Names = require('src.ui.names')
 local CutsceneView = require('src.ui.story_cutscene')
 local Content = require('src.core.content')
+local Config = require('src.config')
+local Layout2K = require('src.ui.layout_2k')
 local P = Skin.PAL
 local View = {hitTest = Layout.hitTest, target = Layout.target}
 local floor = math.floor
@@ -114,19 +116,27 @@ local function plate(game, obj)
     return {x = floor(x - w / 2), y = y - 8, w = w, h = 45}
 end
 
+-- Larger and taller interactive props accept clicks on their visible body,
+-- not just the one-tile anchor or the nameplate above it.
+local function pointInObject(game, obj, x, y)
+    if not x or not y or not game.lastCameraX or not game.lastCameraY then return false end
+    local cx = floor(1280 + (obj.x - game.lastCameraX) * 80)
+    local cy = floor(720 + (obj.y - game.lastCameraY) * 80)
+    if obj.id == 'cart' then
+        return x >= cx - 120 and x < cx + 120 and y >= cy - 120 and y < cy + 40
+    elseif obj.id == 'well' then
+        return x >= cx - 80 and x < cx + 80 and y >= cy - 155 and y < cy + 44
+    end
+    return false
+end
+
 -- Additional click surfaces. Ordinary actors and bodies still use the
--- combat grid. Only the cart has a larger, already impassable footprint.
+-- combat grid. The cart and the stone well use their full impassable art.
 function View.pickObject(game, x, y)
     if not game.storyScene or not game.lastCameraX or not game.lastCameraY or Layout.aiming(game) then return end
     for _, obj in ipairs(game.storyScene.objects) do
         if Layout.contains(plate(game, obj), x, y) then return obj.id end
-        if obj.id == 'cart' then
-            local cx = 1280 + (obj.x - game.lastCameraX) * 80
-            local cy = 720 + (obj.y - game.lastCameraY) * 80
-            if x >= cx - 120 and x < cx + 120 and y >= cy - 120 and y < cy + 40 then
-                return obj.id
-            end
-        end
+        if pointInObject(game, obj, x, y) then return obj.id end
     end
 end
 
@@ -150,7 +160,7 @@ local function nameplates(v)
         local r = plate(game, obj)
         if r then
             local close = game.storyFocus and game.storyFocus.id == obj.id
-            local hover = Layout.contains(r, v.mx, v.my)
+            local hover = Layout.contains(r, v.mx, v.my) or pointInObject(game, obj, v.mx, v.my)
             Skin.drawSoftPlate(r.x, r.y, r.w, r.h, hover and 1 or 0.81)
             if hover or close then art('dart', r.x - 17, r.y + 6, 1) end
             text(obj.label, r.x, r.y + 10, r.w, 21, (hover or close) and P.focus or P.text, 'center', true)
@@ -206,6 +216,8 @@ local function inspectArt(v, x, y)
         centered(id, x + 192, y + 192, 6)
     elseif p.context == 'oak_hatchet' or p.context == 'oak_bundle' then
         centered(p.context, x + 192, y + 192, 10)
+    elseif p.context == 'well' then
+        centered('well', x + 192, y + 192, 4)
     elseif p.kind == 'inspect' then
         centered('cart', x + 192, y + 194, 3)
     else
@@ -502,6 +514,100 @@ local function ending(v)
 end
 
 local views = {selection = selection, map = map, journal = journal, note = note, ending = ending}
+
+local function tileScreenCenter(game, tx, ty)
+    local scale = game.lastWorldScale or Viewport.worldScale()
+    local step = Config.TILE_SIZE * scale
+    return floor(Viewport.WIDTH / 2 + (tx - game.lastCameraX) * step),
+        floor(Viewport.HEIGHT / 2 + (ty - game.lastCameraY) * step)
+end
+
+local function brackets(cx, cy, half, inset, arm, thick, color, alpha)
+    local g = love.graphics
+    g.setColor(color[1], color[2], color[3], alpha)
+    local l, r = cx - half + inset, cx + half - inset
+    local t, b = cy - half + inset, cy + half - inset
+    g.rectangle('fill', l, t, arm, thick)
+    g.rectangle('fill', l, t, thick, arm)
+    g.rectangle('fill', r - arm, t, arm, thick)
+    g.rectangle('fill', r - thick, t, thick, arm)
+    g.rectangle('fill', l, b - thick, arm, thick)
+    g.rectangle('fill', l, b - arm, thick, arm)
+    g.rectangle('fill', r - arm, b - thick, arm, thick)
+    g.rectangle('fill', r - thick, b - arm, thick, arm)
+end
+
+local function moveTag(cx, cy, label, color, alpha)
+    local font = Skin.getFont(22)
+    local width = font and font:getWidth(label) or (#label * 22)
+    local w, h = floor(width + 36), 44
+    local x, y = floor(cx - w / 2), floor(cy + 52)
+    Skin.drawSoftPlate(x, y, w, h, 0.92 * alpha)
+    text(label, x, y + 9, w, 22, {color[1], color[2], color[3], alpha}, 'center', true)
+end
+
+-- Hover brackets plus a small “点击移动” tag make clickable ground obvious;
+-- a click leaves a pulsing target at its tile and reports when it cannot go.
+function View.drawMoveHints(game, mouseX, mouseY, pointerBlocked)
+    if not game or not game.story or game.story.panel then return end
+    if game.inventoryVisible or (game.characterModal and game.characterModal:isOpen()) then return end
+    if game.gameState and game.gameState ~= 'playing' then return end
+    if game.storyIntro and game.storyIntro.phase ~= 'ready' then return end
+    if Layout.aiming(game) then return end
+    if not game.lastCameraX or not game.lastCameraY then return end
+    local input = game.inputSystem
+    if not input then return end
+    local playerId = game.getPlayerId and game:getPlayerId()
+    if not playerId then return end
+
+    local g = love.graphics
+    g.push('all')
+    local marker = input.moveMarker
+    if marker then
+        local cx, cy = tileScreenCenter(game, marker.x, marker.y)
+        local life = marker.life or 1
+        local fade = math.max(0, math.min(1, (marker.ttl or 0) / life))
+        local age = marker.age or 0
+        if marker.kind == 'blocked' then
+            brackets(cx, cy, 34, 6, 15, 4, P.danger, 0.88 * fade)
+            moveTag(cx, cy, '无法到达', P.danger, fade)
+        else
+            local pulse = 0.5 + 0.5 * math.sin(age * 10)
+            brackets(cx, cy, 34 + 3 * pulse, 5, 16, 4, P.focus, math.min(1, fade * 1.8))
+            g.setColor(P.focus[1], P.focus[2], P.focus[3], 0.92 * fade)
+            g.circle('fill', cx, cy, 5)
+            local ripple = (age * 1.5) % 1
+            g.setLineWidth(3)
+            g.setColor(P.brassHi[1], P.brassHi[2], P.brassHi[3], (1 - ripple) * 0.55 * fade)
+            g.circle('line', cx, cy, 10 + ripple * 27)
+            g.setLineWidth(1)
+            moveTag(cx, cy, input.autoMoveActive and '移动中' or '移动', P.focus, fade)
+        end
+    end
+
+    local hovered = game.hoveredTile
+    if hovered and not pointerBlocked and mouseX and mouseY
+        and not (marker and marker.x == hovered.x and marker.y == hovered.y) then
+        local overUi = Layout.hitTest(game, mouseX, mouseY) ~= nil
+            or Layout2K.hitTest(mouseX, mouseY, 'hud') ~= nil
+            or View.pickObject(game, mouseX, mouseY) ~= nil
+            or (mouseX >= 8 and mouseX <= 594 and mouseY >= 10 and mouseY <= 332)
+        if not overUi and input.canMoveTo
+            and input:canMoveTo(hovered.x, hovered.y, playerId) then
+            local cx, cy = tileScreenCenter(game, hovered.x, hovered.y)
+            local pulse = 0.5 + 0.5 * math.sin((game.storyClock or 0) * 6)
+            g.setColor(P.brassHi[1], P.brassHi[2], P.brassHi[3], 0.07 + 0.05 * pulse)
+            g.rectangle('fill', cx - 35, cy - 35, 70, 70)
+            brackets(cx, cy, 35, 4, 15, 4, P.focus, 0.58 + 0.32 * pulse)
+            local tw = 146
+            local tx = math.max(18, math.min(Viewport.WIDTH - tw - 18, floor(mouseX + 24)))
+            local ty = math.max(18, math.min(Viewport.HEIGHT - 62, floor(mouseY + 26)))
+            Skin.drawSoftPlate(tx, ty, tw, 44, 0.93)
+            text('点击移动', tx, ty + 9, tw, 22, P.focus, 'center', true)
+        end
+    end
+    g.pop()
+end
 
 function View.draw(game)
     if game.storyIntro and game.storyIntro.phase == 'dispatch' then

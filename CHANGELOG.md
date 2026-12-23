@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 索尔比水井、铁匠铺与移动点击提示
+
+- 影响的文件: `src/story/scenes.lua`, `src/assets/story/well.png` (新建), `src/story/prologue.lua`, `src/ui/story_art.lua`, `src/ui/story_view.lua`, `src/ui/story_layout.lua`, `src/main.lua`, `src/systems/input.lua`, `tests/test_village_services.lua` (新建), `AGENTS.md`, `CHANGELOG.md`
+- 索尔比村新增石井（(26,13)，3×2 阻挡脚位，水井本体与名牌均可点击）：`Story:interact("well")` 返回 `drink_well` 命令，`main.lua:drinkStoryWell()` 通过 RuleEngine 的 `HealRequest`/`EnergyRestoreRequest` 恢复 4 点生命与 8 点精力，并把实际恢复量写回「水井」检视面板（满值显示“本已充盈”）；冷却 240 分钟内再点只提示“不久前才喝过”。`StoryArt` 绘制石井（scale 3，贴图 `src/assets/story/well.png`，来源为既有 Thorsby 井图），`StoryView` 为井身提供整图点击热区、名牌悬停高亮和 `well` 检视美术。
+- 铁匠对话扩展为「购买武器 / 打造武器 / 告辞」：`smith_buy` 打开 `shop` 型「铁匠的存货」面板，按当前金币启用或置灰四件旧兵器（短剑 35 G、长矛 40 G、钉锤 50 G、铁剑 70 G；附伤害、破甲、物理加成与特性）；选中返回 `buy_weapon` 命令，`game:purchaseStoryWeapon()` 校验金币与背包格后扣款并交给 `InventorySystem` 放入背包，刷新商店文案；满包或金币不足时不扣钱并说明原因。`smith_forge` 只进入 `smith_forge_refusal` 拒绝面板（铁匠铺早被烧毁、铁料和木炭凑不出、物资匮乏，连一把新刀都打不了），Esc/返回键从商店或拒绝面板回到铁匠主对话。
+- 鼠标移动提示：`InputSystem` 新增 `canMoveTo` 与 `moveMarker`；`StoryView.drawMoveHints` 在世界之上、UI 之下绘制：悬停可到达地面显示四角高亮与「点击移动」，点击后目标格显示脉冲四角、中心点、扩散环与「移动中/移动」（停下后淡出），点击墙体或不可达格显示「无法到达」且不消耗回合；面板、瞄准、背包/角色面板、HUD 区域与过场阶段自动隐藏。
+- 商店面板在 2K 对话暗带内重排五行选项与返回键，互不重叠；`tests/test_village_services.lua` 覆盖水井脚位/连通/素材尺寸、喝水恢复与冷却、铁匠拒绝打造、金币禁用与真实武器数据、商店布局、真实游戏入包/满包/金币不足/水井结算，以及点击标记和 A* 可达性。全量 **364 tests, 0 failures**；2560×1440 隔离烟测及隔离实机检查水井喝水、悬停/点击提示、铁匠对话、商店与拒绝面板通过。
+
 ### 技能钩子冲突诊断
 
 - 影响的文件: `CHANGELOG.md`, `src/core/content.lua`, `tests/test_content.lua`

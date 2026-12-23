@@ -51,6 +51,8 @@ local InputSystem = {
     autoMoveTarget = nil,
     autoMoveIndex = 1,
     autoMovePlayerId = nil,
+    moveMarker = nil,
+    _moveHintCache = nil,
 }
 
 local function isPathBlocked(world, terrain, movementSystem, tileX, tileY)
@@ -102,6 +104,8 @@ function InputSystem:init(world, config)
     self.keyBuffer = {}
     self.keyBufferTimer = 0
     self.renderedCamera = nil
+    self.moveMarker = nil
+    self._moveHintCache = nil
 
     -- Enable system
     self.enabled = true
@@ -123,6 +127,7 @@ function InputSystem:init(world, config)
 end
 
 function InputSystem:update(world, dt)
+    self:updateMoveMarker(dt)
     if self.turnSystem and not self.turnSystem:isInputAllowed() then
         self:flushKeyBuffer()
         return
@@ -445,7 +450,12 @@ function InputSystem:handleClick(x, y)
     local playerPos = players[1].components.Position
 
     local terrain = Terrain.get(self.world)
-    if not terrain or terrain:isSolid(worldX, worldY) then return end
+    if not terrain then return end
+    if not Coordinates.isInBounds(worldX, worldY, terrain.width, terrain.height) then return end
+    if terrain:isSolid(worldX, worldY) then
+        self:setMoveMarker(worldX, worldY, "blocked", 0.9)
+        return
+    end
     local dx = worldX - playerPos.x
     local dy = worldY - playerPos.y
     local distance = math.max(math.abs(dx), math.abs(dy))
@@ -454,6 +464,7 @@ function InputSystem:handleClick(x, y)
     if self.autoMoveActive then
         self:stopAutoMove()
     end
+    self.moveMarker = nil
 
     if targetEntity then
         local isHostile = self.world:hasComponent(targetEntity, "Actor")
@@ -489,26 +500,37 @@ function InputSystem:handleClick(x, y)
     local isDiagonalMove = (dx ~= 0 and dy ~= 0)
     if distance > 1 then
         local path = self:findPath(playerPos.x, playerPos.y, worldX, worldY, playerId)
-        if not path or #path <= 1 then return end
+        if not path or #path <= 1 then
+            self:setMoveMarker(worldX, worldY, "blocked", 0.9)
+            return
+        end
         if self:hasEnemyInSight() then
             local firstStep = path[2]
             moveDx = firstStep.x - playerPos.x
             moveDy = firstStep.y - playerPos.y
+            self:setMoveMarker(worldX, worldY, "move", 1.1)
         else
+            self:setMoveMarker(worldX, worldY, "move", 1.1)
             self:startAutoMove(path, playerId)
             return
         end
     elseif isDiagonalMove then
-        if self:getEntityAt(worldX, worldY, playerId) then return end
+        if self:getEntityAt(worldX, worldY, playerId) then
+            self:setMoveMarker(worldX, worldY, "blocked", 0.9)
+            return
+        end
         if not Coordinates.canDiagonalMove(playerPos.x, playerPos.y, dx, dy, function(tx, ty)
             local movementSystem = self.world:getSystem("MovementSystem")
             return movementSystem and movementSystem:isBlocked(tx, ty)
         end) then
+            self:setMoveMarker(worldX, worldY, "blocked", 0.9)
             return
         end
         moveDx, moveDy = dx, dy
+        self:setMoveMarker(worldX, worldY, "move", 1.1)
     else
         moveDx, moveDy = dx, dy
+        self:setMoveMarker(worldX, worldY, "move", 1.1)
     end
 
     if self.events then
@@ -576,6 +598,50 @@ function InputSystem:getHoveredTarget(screenX, screenY, fogOfWar)
         return nil, nil
     end
     return {x = tileX, y = tileY}, self:getHoveredEntityAt(tileX, tileY)
+end
+
+-- Screen-space hover feedback asks this before showing “click to move”.
+-- The A* result is cached for the current player cell and target tile so a
+-- stationary pointer does not repath every frame.
+function InputSystem:canMoveTo(tileX, tileY, playerId)
+    if self.turnSystem and not self.turnSystem:isInputAllowed() then return false end
+    local terrain = Terrain.get(self.world)
+    if not terrain or type(tileX) ~= "number" or type(tileY) ~= "number"
+        or not Coordinates.isInBounds(tileX, tileY, terrain.width, terrain.height) then
+        return false
+    end
+    if terrain:isSolid(tileX, tileY) then return false end
+    local players = self.world:query({"Player", "Position"})
+    if #players == 0 then return false end
+    playerId = playerId or players[1].id
+    local pos = players[1].components.Position
+    if not pos or (pos.x == tileX and pos.y == tileY) then return false end
+    if getPathBlockingEntity(self.world, tileX, tileY, playerId) then return false end
+    local key = tostring(terrain) .. "|" .. tostring(playerId) .. "|"
+        .. tostring(pos.x) .. "," .. tostring(pos.y) .. "|" .. tileX .. "," .. tileY
+    local cache = self._moveHintCache
+    if cache and cache.key == key then return cache.ok end
+    local path = self:findPath(pos.x, pos.y, tileX, tileY, playerId)
+    local ok = path ~= nil and #path > 1
+    self._moveHintCache = {key = key, ok = ok}
+    return ok
+end
+
+function InputSystem:setMoveMarker(x, y, kind, life)
+    life = life or 1.1
+    self.moveMarker = {x = x, y = y, kind = kind or "move", ttl = life, life = life, age = 0}
+end
+
+function InputSystem:updateMoveMarker(dt)
+    local marker = self.moveMarker
+    if not marker then return end
+    marker.age = (marker.age or 0) + (dt or 0)
+    if self.autoMoveActive and marker.kind == "move" then
+        marker.ttl = marker.life or 1.1
+    else
+        marker.ttl = (marker.ttl or 0) - (dt or 0)
+    end
+    if marker.ttl <= 0 then self.moveMarker = nil end
 end
 
 -- A* pathfinding. Actors and solid entities block the route.
