@@ -448,55 +448,39 @@ local function atlas(v)
     end
 end
 
-local function engraving(site, x, y, size)
-    if type(site.icon) == 'string' then
-        centered(site.icon, x, y, size / 64)
-    else
-        centered('world_marks', x, y, size / 192, site.icon)
-    end
+local function worldLabel(site, selected)
+    local w = Skin.getFont(25):getWidth(site.name)
+    local x, y = site.cx - floor(w / 2), site.cy + (site.cy < 720 and -72 or 42)
+    Skin.drawSoftPlate(x - 23, y - 12, w + 46, 49, 0.84)
+    text(site.name, x, y, w, 25, selected and P.focus or P.text, 'center', true)
+    if selected then art('dart', site.cx - 68, site.cy - 16, 1) end
 end
 
 local function worldAtlas(v, summary)
-    art('world_atlas', 0, 37, 1)
+    art('world_atlas', 0, 0)
     local panel, here = v.panel, WorldMap.home(v.story.area)
-    for i, site in ipairs(WorldMap.sites) do
-        local selected = i == panel.worldSite
-        local x, y = site.cx, site.cy + site.size / 2 + 6
-        if site.size > 0 then engraving(site, x, site.cy, site.size) end
-        local size = site.size == 0 and 30 or site.size >= 120 and 32 or 25
-        local width = Skin.getFont(size):getWidth(site.name)
-        local ink = selected and P.focus or v.hover == i and P.brassHi or P.text
-        Skin.drawSoftPlate(x - width / 2 - 24, y - 8, width + 48, size + 16,
-            selected and 0.98 or v.hover == i and 0.88 or 0.64)
-        if selected then
-            art('vermilion', x - 76, y + size - 11, 0.5)
-            art('dart', x - width / 2 - 34, y + floor((size - 32) / 2), 1)
-        end
-        text(site.name, x - 114, y, 228, size, ink, 'center', true)
-        if i == here then
-            local label = site.area == v.story.area and '当前位置' or '所在区域'
-            art('compass', x - 74, site.y - 46, 0.75)
-            text(label, x - 100, site.y - 38, 240, 22, P.focus, 'center', true)
-        end
-    end
+    local site, home = WorldMap.sites[panel.worldSite], WorldMap.sites[here]
+    local hovered = WorldMap.sites[v.hover]
+    art('world_ink', 0, 0)
+    art('world_banner', home.cx + 22, home.cy - 36)
+    worldLabel(site, true)
+    if hovered and hovered ~= site then worldLabel(hovered, false) end
 
-    local x, w = 1996, 500
-    local site = WorldMap.sites[panel.worldSite]
-    text('世界地图', x, 124, w, 52, P.brassHi, 'center', true)
-    art('sprig', x, 200, 1)
-    text(Skin.fit(Skin.getFont(30), '当前位置  ·  ' .. summary.location, w),
-        x, 256, w, 30, P.text, 'center', true)
-    text(summary.time, x, 314, w, 24, P.textDim, 'center')
-    text(summary.deadline, x, 356, w, 24, P.brassHi, 'center')
-    engraving(site, x + w / 2, 556, 192)
-    text(site.name, x, 698, w, 44, P.focus, 'center', true)
-    text(site.caption, x, 770, w, 25, P.brassHi, 'center')
-    paragraph(site.note, x + 16, 844, w - 32, 122, 25, P.text, 14)
+    art('compass', 40, 26, 1)
+    text('世界地图', 110, 32, 180, 38, P.brassHi, 'left', true)
+    text(Skin.fit(Skin.getFont(24), '所在位置  ·  ' .. summary.location, 262),
+        292, 46, 262, 24, P.text, 'left', true)
+    text(summary.time .. '    ' .. summary.deadline, 44, 94, 520, 23, P.text, 'left', true)
+
+    text(site.name, 42, 1220, 240, 36, P.focus, 'left', true)
+    text(site.caption, 70 + Skin.getFont(36):getWidth(site.name), 1231, 312, 23, P.brassHi, 'left', true)
+    paragraph(site.note, 44, 1280, 540, 74, 24, P.text, 10)
     local route = WorldMap.route(panel)
-    text(route and 'Enter  查看当地路线' or '尚无前往此地的路线', x, 978, w, 23, P.textDim, 'center')
-    button(v.controls.switchMap, 'Tab   索尔比周边', '查看路线与行程耗时',
-        true, v.hover == 'switchMap', false, true)
-    text('W A S D  或点击地标查阅', x, 1210, w, 23, P.textDim, 'center')
+    text(route and 'Enter  查看当地路线' or '尚无前往此地的路线',
+        44, 1370, 550, 23, route and P.focus or P.textDim, 'left', true)
+
+    text('W A S D  或点击地标查阅', 1810, 1370, 290, 23, P.text, 'left', true)
+    button(v.controls.switchMap, 'Tab   索尔比周边', nil, false, v.hover == 'switchMap', false, true)
     button(v.controls.back, 'Esc  合上', nil, false, v.hover == 'back', false, true)
 end
 

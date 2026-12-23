@@ -46,8 +46,8 @@ return function(register)
             end
             click(game, site.cx, site.cy)
             assert(story.panel.worldSite == i)
-            click(game, site.cx, site.cy + site.size / 2 + 18)
-            assert(story.panel.worldSite == i, 'label must also be clickable')
+            local kind, index = Layout.hitTest(game, site.x + 1, site.y + site.h - 1)
+            assert(kind == 'site' and index == i, 'hit area extends beyond the miniature')
             if site.area ~= 'village' then
                 game:handleStoryPanelKey('return')
                 assert(story.panel.worldSite == i, 'unavailable site must not select a local route')
@@ -63,6 +63,27 @@ return function(register)
         end
         for name, count in pairs(expected) do assert(count == 0, name) end
         assert(story.timeMinutes == 0 and story.area == 'village' and not game.command)
+    end)
+
+    register('painted 2K landmarks match the selection targets, including the four court districts', function()
+        local game, story = inCamp()
+        -- Sample the actual art, independently of the hit rectangles.
+        local function at(x, y, name)
+            click(game, x, y)
+            assert(Map.sites[story.panel.worldSite].name == name, name)
+        end
+        at(1076, 617, '教廷')
+        at(1171, 720, '王廷')
+        at(1314, 572, '魔法学院')
+        at(1237, 775, '刺客公会')
+        at(1890, 880, '高塔-黑龙')
+        at(1800, 982, '风暴山')
+        at(790, 1230, '血森林')
+        at(1150, 1190, '精灵森林')
+        at(1490, 1300, '黑暗森林')
+        at(312, 676, '索尔比') -- player banner
+        click(game, Layout.target(game, 'back'))
+        assert(not story.panel and story.timeMinutes == 0)
     end)
 
     register('atlas hides local hit targets and returns to confirmed plugin travel without bypassing cancellation', function()

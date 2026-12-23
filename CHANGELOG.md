@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 世界地图的连续像素地貌
+
+- 影响的文件: `CHANGELOG.md`, `src/ui/world_map.lua`, `src/ui/story_view.lua`, `src/ui/story_layout.lua`, `src/assets/ui/world_atlas.png`, `src/assets/ui/world_banner.png` (新建), `src/assets/ui/world_ink.png` (新建), `src/assets/story/world_marks.png` (删除), `tests/test_world_map.lua`
+- 按 `doc/worldmap.drawio` 的中心坐标安置 28 处地标，将山林、河流、道路、桥梁和微缩聚落绘制为一张连续的像素地图。
+- 移除常驻侧栏和地名，选中或悬停时显示地名，用旗帜标记所在区域。保留索尔比周边行程、路线开放条件与出发确认。
+- 补充地标与点击热区的回归测试，包括相邻的王廷、教廷、魔法学院和刺客公会。
+
 ### 世界地图与索尔比周边行程
 
 - 影响的文件: `CHANGELOG.md`, `doc/worldmap.drawio` (恢复), `src/assets/ui/world_atlas.png` (新建), `src/assets/story/world_marks.png` (新建), `src/ui/world_map.lua` (新建), `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `src/core/story_controls.lua`, `src/main.lua`, `src/story/prologue.lua`, `tests/test_world_map.lua` (新建)

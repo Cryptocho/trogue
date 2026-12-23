@@ -131,7 +131,7 @@ function Layout.controls(game)
         return controls
     end
     if panel.worldSite then
-        return {switchMap = rect(1984, 1048, 524, 112), back = rect(2148, 1260, 196, 72)}
+        return {switchMap = rect(2100, 1346, 238, 72), back = rect(2358, 1346, 168, 72)}
     end
     if panel.kind == 'map' and not panel.destination then
         controls.switchMap = rect(1704, 124, 396, 84)
