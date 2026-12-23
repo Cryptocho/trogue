@@ -463,6 +463,61 @@ return function(register)
         assertTrue(game.story.panel.text:find("金币不够", 1, true))
     end)
 
+    register("movement feedback draws only graphic markers and never prints text", function()
+        local StoryView = require("src.ui.story_view")
+        local oldLove = rawget(_G, "love")
+        local function drawHints(marker, hovered, canMove)
+            local prints, rects, circles = {}, 0, 0
+            _G.love = { graphics = {
+                push = function() end,
+                pop = function() end,
+                setColor = function() end,
+                setLineWidth = function() end,
+                rectangle = function() rects = rects + 1 end,
+                circle = function() circles = circles + 1 end,
+                draw = function() end,
+                print = function(...) prints[#prints + 1] = table.concat({...}, " ") end,
+                printf = function(value) prints[#prints + 1] = tostring(value) end,
+            } }
+            local input = {
+                moveMarker = marker,
+                autoMoveActive = marker ~= nil and marker.kind == "move",
+                isInAimMode = function() return false end,
+                canMoveTo = function() return canMove end,
+            }
+            local game = {
+                story = {panel = nil},
+                storyIntro = {phase = "ready"},
+                inventoryVisible = false,
+                gameState = "playing",
+                lastCameraX = 2, lastCameraY = 2, lastWorldScale = 5,
+                storyClock = 0,
+                inputSystem = input,
+                hoveredTile = hovered,
+                storyScene = {objects = {}},
+                getPlayerId = function() return 1 end,
+            }
+            local ok, err = pcall(function()
+                StoryView.drawMoveHints(game, 1700, 980, false)
+            end)
+            _G.love = oldLove
+            assertTrue(ok, tostring(err))
+            assertEqual(#prints, 0, "movement hints must not draw text: " .. table.concat(prints, "|"))
+            return rects, circles
+        end
+
+        local moveRects, moveCircles = drawHints(
+            {x = 4, y = 2, kind = "move", ttl = 1.1, life = 1.1, age = 0.3},
+            {x = 5, y = 3}, true)
+        assertTrue(moveRects >= 12 and moveCircles >= 2,
+            "hover brackets, target brackets and ripple rings should still draw")
+        local blockedRects, blockedCircles = drawHints(
+            {x = 4, y = 1, kind = "blocked", ttl = 0.6, life = 0.9, age = 0.3},
+            nil, false)
+        assertTrue(blockedRects >= 8 and blockedCircles >= 1,
+            "blocked target keeps its red bracket and ring graphic")
+    end)
+
     register("clicking ground reports move/blocked targets and hover asks the real path", function()
         local f = makeInputFixture()
         local input, world = f.input, f.world

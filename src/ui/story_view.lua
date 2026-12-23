@@ -537,17 +537,9 @@ local function brackets(cx, cy, half, inset, arm, thick, color, alpha)
     g.rectangle('fill', r - thick, b - arm, thick, arm)
 end
 
-local function moveTag(cx, cy, label, color, alpha)
-    local font = Skin.getFont(22)
-    local width = font and font:getWidth(label) or (#label * 22)
-    local w, h = floor(width + 36), 44
-    local x, y = floor(cx - w / 2), floor(cy + 52)
-    Skin.drawSoftPlate(x, y, w, h, 0.92 * alpha)
-    text(label, x, y + 9, w, 22, {color[1], color[2], color[3], alpha}, 'center', true)
-end
-
--- Hover brackets plus a small “点击移动” tag make clickable ground obvious;
--- a click leaves a pulsing target at its tile and reports when it cannot go.
+-- Pure graphic feedback: hover brackets make clickable ground obvious, a
+-- click leaves a pulsing target at its tile, and red brackets mark a blocked
+-- destination. No textual move labels or tooltips are drawn.
 function View.drawMoveHints(game, mouseX, mouseY, pointerBlocked)
     if not game or not game.story or game.story.panel then return end
     if game.inventoryVisible or (game.characterModal and game.characterModal:isOpen()) then return end
@@ -570,7 +562,10 @@ function View.drawMoveHints(game, mouseX, mouseY, pointerBlocked)
         local age = marker.age or 0
         if marker.kind == 'blocked' then
             brackets(cx, cy, 34, 6, 15, 4, P.danger, 0.88 * fade)
-            moveTag(cx, cy, '无法到达', P.danger, fade)
+            g.setColor(P.danger[1], P.danger[2], P.danger[3], 0.72 * fade)
+            g.setLineWidth(3)
+            g.circle('line', cx, cy, 9)
+            g.setLineWidth(1)
         else
             local pulse = 0.5 + 0.5 * math.sin(age * 10)
             brackets(cx, cy, 34 + 3 * pulse, 5, 16, 4, P.focus, math.min(1, fade * 1.8))
@@ -581,7 +576,6 @@ function View.drawMoveHints(game, mouseX, mouseY, pointerBlocked)
             g.setColor(P.brassHi[1], P.brassHi[2], P.brassHi[3], (1 - ripple) * 0.55 * fade)
             g.circle('line', cx, cy, 10 + ripple * 27)
             g.setLineWidth(1)
-            moveTag(cx, cy, input.autoMoveActive and '移动中' or '移动', P.focus, fade)
         end
     end
 
@@ -599,11 +593,6 @@ function View.drawMoveHints(game, mouseX, mouseY, pointerBlocked)
             g.setColor(P.brassHi[1], P.brassHi[2], P.brassHi[3], 0.07 + 0.05 * pulse)
             g.rectangle('fill', cx - 35, cy - 35, 70, 70)
             brackets(cx, cy, 35, 4, 15, 4, P.focus, 0.58 + 0.32 * pulse)
-            local tw = 146
-            local tx = math.max(18, math.min(Viewport.WIDTH - tw - 18, floor(mouseX + 24)))
-            local ty = math.max(18, math.min(Viewport.HEIGHT - 62, floor(mouseY + 26)))
-            Skin.drawSoftPlate(tx, ty, tw, 44, 0.93)
-            text('点击移动', tx, ty + 9, tw, 22, P.focus, 'center', true)
         end
     end
     g.pop()
