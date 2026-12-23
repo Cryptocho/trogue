@@ -1158,6 +1158,11 @@ function love.draw()
         end
         if isGameplayAllowed() then game.combatFeedback:drawScreen(project, visible) end
 
+        -- Ground-movement feedback sits above the world but below every panel.
+        if game.story and StoryView and StoryView.drawMoveHints then
+            StoryView.drawMoveHints(game, mouseX, mouseY, pointerBlocked)
+        end
+
         -- Draw UI
         game:drawUI()
 
@@ -1455,6 +1460,8 @@ end
 function game:handleStoryCommand(command)
     if type(command) ~= "table" then return false end
     if command.type == "survivor" then return self:startStorySurvivor(command.id) end
+    if command.type == "buy_weapon" then return self:purchaseStoryWeapon(command) end
+    if command.type == "drink_well" then return self:drinkStoryWell(command) end
     if command.type == "travel" then
         local arrived, reason = self:arriveStoryArea(command.area)
         if arrived then return true end
@@ -1491,6 +1498,77 @@ function game:handleStoryCommand(command)
         return true
     end
     return false
+end
+
+function game:addPlayerItem(itemId)
+    local playerId = self:getPlayerId()
+    local inventorySystem = self:getSystem("InventorySystem")
+    if not playerId or not inventorySystem then return false, "无法存取物品" end
+    local inv = self.world:getComponent(playerId, "Inventory")
+    local itemDef = inventorySystem:getItemDef(itemId)
+    if not inv or not itemDef then return false, "没有这件物品" end
+    local row, col = inventorySystem:findFreeSlot(inv, itemDef.gridWidth, itemDef.gridHeight)
+    if not row then return false, "背包已满" end
+    local key = inventorySystem:placeItem(inv, itemId, row, col,
+        itemDef.gridWidth, itemDef.gridHeight)
+    if not key then return false, "背包已满" end
+    return true
+end
+
+function game:purchaseStoryWeapon(command)
+    local story = self.story
+    if not story then return false end
+    local price = tonumber(command.price) or 0
+    local itemName = command.name or "武器"
+    if price < 0 or (story.gold or 0) < price then
+        if story.openSmithShop then story:openSmithShop("金币不够。") end
+        return false
+    end
+    local added, reason = self:addPlayerItem(command.itemId)
+    if not added then
+        if story.openSmithShop then story:openSmithShop(reason .. "，" .. itemName .. "放不下。") end
+        return false
+    end
+    story.gold = (story.gold or 0) - price
+    if story.openSmithShop then
+        story:openSmithShop("你买下了" .. itemName .. "（-" .. price .. " G），已放进背包。")
+    end
+    return true
+end
+
+function game:drinkStoryWell(command)
+    local playerId = self:getPlayerId()
+    if not playerId then return false end
+    local healed, restored = 0, 0
+    if (command.hp or 0) > 0 then
+        local result = {}
+        self.events:emit("HealRequest", {
+            source = playerId, target = playerId, effectId = "well_water",
+            baseValue = command.hp, result = result,
+        })
+        healed = result.restored or result.actualHeal or 0
+    end
+    if (command.energy or 0) > 0 then
+        local result = {}
+        self.events:emit("EnergyRestoreRequest", {
+            source = playerId, target = playerId, effectId = "well_water",
+            baseValue = command.energy, result = result,
+        })
+        restored = result.restored or result.actualAmount or 0
+    end
+    local panel = self.story and self.story.panel
+    if panel and panel.context == "well" then
+        local parts = {}
+        if healed > 0 then parts[#parts + 1] = "生命恢复 " .. healed .. " 点" end
+        if restored > 0 then parts[#parts + 1] = "精力恢复 " .. restored .. " 点" end
+        if #parts > 0 then
+            panel.text = "你摇起辘轳，掬起一捧清凉的井水喝下。井水下肚，"
+                .. table.concat(parts, "，") .. "。"
+        else
+            panel.text = "你摇起辘轳，掬起一捧清凉的井水喝下。生命与精力本已充盈。"
+        end
+    end
+    return true
 end
 
 function game:startStorySurvivor(id)
@@ -1572,6 +1650,7 @@ function game:approachStoryObject(id)
     local playerId = self:getPlayerId()
     local position = playerId and self.world:getComponent(playerId, "Position")
     if not position then return false end
+    if self.inputSystem then self.inputSystem.moveMarker = nil end
     local fog = self:getSystem("FogOfWar")
     if self.currentMapType ~= "village" and fog and not fog:isVisible(object.x, object.y) then
         return false
