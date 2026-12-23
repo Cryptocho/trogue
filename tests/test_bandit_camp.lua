@@ -618,7 +618,8 @@ return function(register)
         game.story.pendingTravelFrom = "bandit_camp"
         local left, leftReason = game:arriveStoryArea("village")
         assertTrue(left, "leave bandit camp: " .. tostring(leftReason))
-        assertEqual(game.currentMapType, "village")
+        assertEqual(game.currentMapType, "overworld",
+            "the logical village returns on the resident physical map")
         assertEqual(game.story.area, "village")
 
         game.story.pendingTravelArea = "bandit_camp"

@@ -1,0 +1,489 @@
+-- The first continuous journey: six 60-tile regions on one resident map.
+-- Coordinates and decoration are authored data so rebuilding after a visit
+-- never changes the road or moves an occupant.
+local Scenes = require("src.story.scenes")
+
+local Overworld = {
+    width = 360,
+    height = 60,
+    chunkWidth = 60,
+    index = {
+        village = 0,
+        village_woods = 1,
+        wooded_road = 2,
+        convoy = 3,
+        old_bridge = 4,
+        rothenforst = 5,
+    },
+}
+
+local AREA_ORDER = {
+    "village", "village_woods", "wooded_road",
+    "convoy", "old_bridge", "rothenforst",
+}
+
+local function inBounds(x, y)
+    return x >= 1 and x <= Overworld.width and y >= 1 and y <= Overworld.height
+end
+
+function Overworld.areaAt(x, y)
+    if type(x) ~= "number" or type(y) ~= "number"
+        or x % 1 ~= 0 or y % 1 ~= 0 or not inBounds(x, y) then
+        return nil
+    end
+    return AREA_ORDER[math.floor((x - 1) / Overworld.chunkWidth) + 1]
+end
+
+local function setCell(scene, x, y, value)
+    if inBounds(x, y) then scene._cells[y][x] = value end
+end
+
+local function setGround(scene, x, y, value)
+    if inBounds(x, y) then scene.ground[y][x] = value end
+end
+
+local function addObject(scene, id, art, x, y, solid, label)
+    scene.objects[#scene.objects + 1] = {
+        id = id,
+        art = art,
+        x = x,
+        y = y,
+        solid = solid == true,
+        interactive = label ~= nil,
+        label = label,
+    }
+end
+
+local function copySceneObjects(target, source, dx, dy)
+    for _, object in ipairs(source.objects or {}) do
+        local copy = {}
+        for key, value in pairs(object) do copy[key] = value end
+        copy.x, copy.y = object.x + dx, object.y + dy
+        target.objects[#target.objects + 1] = copy
+    end
+end
+
+local function line(x1, y1, x2, y2, visit)
+    local dx, dy = math.abs(x2 - x1), math.abs(y2 - y1)
+    local sx = x1 < x2 and 1 or -1
+    local sy = y1 < y2 and 1 or -1
+    local errorTerm = dx - dy
+    while true do
+        visit(x1, y1)
+        if x1 == x2 and y1 == y2 then break end
+        local twice = 2 * errorTerm
+        if twice > -dy then errorTerm, x1 = errorTerm - dy, x1 + sx end
+        if twice < dx then errorTerm, y1 = errorTerm + dx, y1 + sy end
+    end
+end
+
+local function paintRoad(scene, points, radius, groundKind)
+    for index = 1, #points - 1 do
+        local first, last = points[index], points[index + 1]
+        line(first[1], first[2], last[1], last[2], function(x, y)
+            for dy = -radius, radius do
+                for dx = -radius, radius do
+                    local tx, ty = x + dx, y + dy
+                    -- Roads are a visual layer only. Do not paint through the
+                    -- sealed map edge and, critically, never edit collision.
+                    if tx > 1 and tx < Overworld.width
+                        and ty > 1 and ty < Overworld.height then
+                        setGround(scene, tx, ty, groundKind or "road")
+                    end
+                end
+            end
+        end)
+    end
+end
+
+local function paintPlaza(scene, x1, y1, x2, y2)
+    for y = y1, y2 do
+        for x = x1, x2 do
+            setGround(scene, x, y, "stone")
+        end
+    end
+end
+
+local function naturalCellAvailable(scene, x, y)
+    -- Preserve pre-authored architecture, roadside props and arrivals.
+    if not inBounds(x, y) or scene.ground[y][x] ~= "grass"
+        or scene._cells[y][x] ~= "." then
+        return false
+    end
+    if scene.spawn
+        and math.max(math.abs(scene.spawn.x - x), math.abs(scene.spawn.y - y)) <= 1 then
+        return false
+    end
+    for _, spawn in pairs(scene.spawns or {}) do
+        if math.max(math.abs(spawn.x - x), math.abs(spawn.y - y)) <= 1 then return false end
+    end
+    for _, object in ipairs(scene.objects) do
+        if math.max(math.abs(object.x - x), math.abs(object.y - y)) <= 1 then return false end
+    end
+    for dy = -1, 1 do
+        for dx = -1, 1 do
+            local tx, ty = x + dx, y + dy
+            if inBounds(tx, ty) and scene.ground[ty][tx] == "road" then return false end
+        end
+    end
+    return true
+end
+
+local function addNatural(scene, x, y, kind)
+    if not naturalCellAvailable(scene, x, y) then return false end
+    setCell(scene, x, y, kind == "tree" and "^" or "+")
+    return true
+end
+
+local function addNaturalProp(scene, id, art, x, y)
+    if not naturalCellAvailable(scene, x, y) then return false end
+    setCell(scene, x, y, "#")
+    addObject(scene, id, art, x, y, false)
+    return true
+end
+
+local function stableNoise(x, y, seed)
+    return ((x * 73856093 + y * 19349663 + seed * 83492791) * 31 + 17) % 1000003
+end
+
+local function roadDistance(scene, x, y, radius)
+    for distance = 0, radius do
+        for dy = -distance, distance do
+            for dx = -distance, distance do
+                if math.max(math.abs(dx), math.abs(dy)) == distance then
+                    local tx, ty = x + dx, y + dy
+                    if inBounds(tx, ty) and scene.ground[ty][tx] == "road" then
+                        return distance
+                    end
+                end
+            end
+        end
+    end
+    return radius + 1
+end
+
+local function addWoodland(scene, x1, x2, y1, y2, seed, clearingChance, clusterSize)
+    local cellWidth, cellHeight = 8, 8
+    local cellY = 0
+    for top = y1, y2, cellHeight do
+        local cellX = 0
+        for left = x1, x2, cellWidth do
+            local width = math.min(cellWidth, x2 - left + 1)
+            local height = math.min(cellHeight, y2 - top + 1)
+            local noise = stableNoise(cellX, cellY, seed)
+            local centerX = left + stableNoise(cellX, cellY, seed + 1) % width
+            local centerY = top + stableNoise(cellX, cellY, seed + 2) % height
+            local roadGap = roadDistance(scene, centerX, centerY, 6)
+            local clearChance = clearingChance
+            if roadGap <= 2 then
+                clearChance = clearChance + 22
+            elseif roadGap <= 5 then
+                clearChance = clearChance + 10
+            end
+
+            local count = 0
+            local roll = noise % 100
+            if roll >= clearChance then
+                count = roll < clearChance + 30 and 1
+                    or clusterSize + (roll % 4 == 0 and 1 or 0)
+                if roadGap <= 2 then
+                    count = math.min(count, 1)
+                elseif roadGap <= 5 then
+                    count = math.min(count, clusterSize)
+                end
+            end
+
+            for plant = 1, count do
+                local offsetX = stableNoise(cellX * 5 + plant, cellY, seed + 3) % 5 - 2
+                local offsetY = stableNoise(cellX, cellY * 7 + plant, seed + 4) % 5 - 2
+                local x = math.max(left, math.min(left + width - 1, centerX + offsetX))
+                local y = math.max(top, math.min(top + height - 1, centerY + offsetY))
+                addNatural(scene, x, y, "tree")
+            end
+
+            if count >= 2 and roll % 3 == 0 then
+                addNatural(scene, centerX, centerY, "shrub")
+            end
+            cellX = cellX + 1
+        end
+        cellY = cellY + 1
+    end
+end
+
+local function addRoadsideGrowth(scene, points, seed)
+    for segment = 1, #points - 1 do
+        local first, last = points[segment], points[segment + 1]
+        local dx, dy = last[1] - first[1], last[2] - first[2]
+        local normalX, normalY
+        if math.abs(dx) >= math.abs(dy) then normalX, normalY = 0, 1
+        else normalX, normalY = 1, 0 end
+        local sample = 0
+        line(first[1], first[2], last[1], last[2], function(x, y)
+            sample = sample + 1
+            if sample % 2 ~= 0 or x < 41 or x > 263 then return end
+            local chance = x <= 120 and 34 or (x <= 180 and 48 or (x <= 240 and 24 or 9))
+            for _, side in ipairs({-1, 1}) do
+                local noise = stableNoise(x + segment, y + side, seed)
+                if noise % 100 < chance then
+                    local offset = 3 + math.floor(noise / 101) % 3
+                    local tx, ty = x + normalX * side * offset, y + normalY * side * offset
+                    local plant = noise % 5 == 0 and "shrub" or "tree"
+                    addNatural(scene, tx, ty, plant)
+                end
+            end
+        end)
+    end
+end
+
+local function addFarm(scene, x1, y1, x2, y2)
+    -- The dedicated crop ground kind is visual-only, so walking through a
+    -- field remains possible and the painter can draw continuous furrows.
+    for y = y1, y2 do
+        for x = x1, x2 do setGround(scene, x, y, "crop") end
+    end
+end
+
+local function blockFootprint(scene, x, y, width, height)
+    local halfWidth = math.floor(width / 2)
+    for ty = y - height + 1, y do
+        for tx = x - halfWidth, x + halfWidth do setCell(scene, tx, ty, "#") end
+    end
+end
+
+local BUILDING_FOOTPRINTS = {
+    blacksmith = {5, 3}, tailor = {5, 3}, weapons = {5, 3},
+    guild = {5, 3}, chapel = {5, 3},
+    market = {5, 2},
+    tavern = {7, 4}, lord_hall = {7, 4},
+}
+
+local function addBuilding(scene, id, art, x, y, label)
+    local footprint = assert(BUILDING_FOOTPRINTS[art], "missing footprint for " .. art)
+    blockFootprint(scene, x, y, footprint[1], footprint[2])
+    addObject(scene, id, art, x, y, true, label)
+end
+
+local function addTown(scene)
+    -- A timber gatehouse interrupts the town's west wall; the road stays
+    -- open through its middle and the guard posts remain approachable.
+    for y = 2, 59 do
+        if y < 28 or y > 37 then setCell(scene, 311, y, "#") end
+    end
+    for y = 2, 25 do
+        addObject(scene, "town_wall_n" .. y, "wall", 311, y, false)
+    end
+    for y = 38, 59 do
+        addObject(scene, "town_wall_s" .. y, "wall", 311, y, false)
+    end
+    blockFootprint(scene, 311, 28, 3, 3)
+    addObject(scene, "gate_tower_north", "gate_tower", 311, 28, false)
+    blockFootprint(scene, 311, 37, 3, 3)
+    addObject(scene, "gate_tower_south", "gate_tower", 311, 37, false)
+
+    addObject(scene, "town_guard_1", "town_guard", 314, 29, true, "卫兵")
+    addObject(scene, "town_guard_2", "town_guard", 314, 35, true, "卫兵")
+
+    -- Seven public facilities face the streets, with the lord's hall beyond
+    -- the lower square. Their labels are the interaction IDs used by Story.
+    addBuilding(scene, "blacksmith", "blacksmith", 322, 23, "铁匠铺")
+    addBuilding(scene, "tailor", "tailor", 338, 23, "裁缝铺")
+    addBuilding(scene, "weapons", "weapons", 354, 23, "武器店")
+    addBuilding(scene, "tavern", "tavern", 322, 43, "酒馆")
+    addBuilding(scene, "guild", "guild", 338, 43, "刺客公会")
+    addBuilding(scene, "market", "market", 354, 43, "集市")
+    addBuilding(scene, "chapel", "chapel", 322, 54, "小教堂")
+    addBuilding(scene, "lord_hall", "lord_hall", 347, 53, nil)
+    addObject(scene, "lord", "lord", 347, 55, true, "领主")
+
+    paintPlaza(scene, 330, 29, 343, 37)
+    -- A broad paved high street connects the gate mouth directly to the
+    -- plaza; its north and south approaches remain inside the clear tower gap.
+    paintRoad(scene, {
+        {310, 32}, {330, 32},
+    }, 1, "stone")
+    paintRoad(scene, {
+        {322, 32}, {322, 24},
+    }, 0, "stone")
+    paintRoad(scene, {
+        {338, 32}, {338, 24},
+    }, 0, "stone")
+    paintRoad(scene, {
+        {343, 32}, {354, 32}, {354, 24},
+    }, 0, "stone")
+    -- Repaint the main road's eastern run over its full width as stone;
+    -- the market and lord lanes branch south from this broad surface.
+    paintRoad(scene, {
+        {337, 34}, {348, 34}, {359, 32},
+    }, 1, "stone")
+    paintRoad(scene, {
+        {318, 33}, {318, 44}, {322, 44},
+    }, 0, "stone")
+    paintRoad(scene, {
+        {341, 37}, {341, 44}, {338, 44},
+    }, 0, "stone")
+    paintRoad(scene, {
+        {351, 34}, {351, 44}, {354, 44},
+    }, 0, "stone")
+    paintRoad(scene, {
+        {318, 44}, {318, 55}, {322, 55},
+    }, 0, "stone")
+    paintRoad(scene, {
+        {351, 44}, {351, 56}, {347, 56},
+    }, 0, "stone")
+
+    -- Ordinary villagers share the old refugee sprites but are deliberately
+    -- non-interactive: they add life without implying a new named character.
+    addObject(scene, "townsfolk_1", "refugee1", 330, 28, true)
+    addObject(scene, "townsfolk_2", "refugee2", 357, 44, true)
+    addObject(scene, "townsfolk_3", "refugee3", 347, 29, true)
+end
+
+local function buildVillage(story, scene)
+    local source = {}
+    for key, value in pairs(story or {}) do source[key] = value end
+    source.area = "village"
+    source.phase = story and story.phase or "camp"
+    local village = Scenes.build(source)
+    for y, row in ipairs(village.mapData) do
+        for x = 1, #row do setCell(scene, x, y, row:sub(x, x)) end
+    end
+    copySceneObjects(scene, village, 0, 0)
+    scene.spawn = {x = village.spawn.x, y = village.spawn.y}
+    scene.spawns.village = {x = village.spawn.x, y = village.spawn.y}
+    -- The local scene's east wall is opened only where the road leaves town.
+    for x = 38, 40 do
+        for y = 13, 15 do setCell(scene, x, y, ".") end
+    end
+end
+
+local function buildConvoy(scene)
+    local convoy = Scenes.build({area = "convoy"})
+    local dx, dy = 190, 18
+    -- Carry the fixed encounter and scenery as authored in the local scene.
+    -- Its rectangular outer walls are local-map edges, not walls in the
+    -- seamless world, so only its interior collision tiles are copied.
+    for y = 5, 21 do
+        for x = 5, 37 do
+            local char = convoy.mapData[y]:sub(x, x)
+            if char == "#" then setCell(scene, x + dx, y + dy, char) end
+        end
+    end
+    copySceneObjects(scene, convoy, dx, dy)
+    for _, enemy in ipairs(convoy.enemies or {}) do
+        scene.enemies[#scene.enemies + 1] = {
+            x = enemy.x + dx,
+            y = enemy.y + dy,
+            type = enemy.type,
+        }
+    end
+    scene.spawns.convoy = {x = convoy.spawn.x + dx, y = convoy.spawn.y + dy}
+end
+
+function Overworld.build(story)
+    local scene = {
+        mapData = {},
+        objects = {},
+        enemies = {},
+        items = {},
+        spawn = {x = 20, y = 13},
+        spawns = {},
+        ground = {},
+        _cells = {},
+    }
+
+    for y = 1, Overworld.height do
+        local cells, ground = {}, {}
+        for x = 1, Overworld.width do
+            cells[x], ground[x] = ".", "grass"
+        end
+        scene._cells[y], scene.ground[y] = cells, ground
+    end
+    for x = 1, Overworld.width do
+        setCell(scene, x, 1, "#")
+        setCell(scene, x, Overworld.height, "#")
+    end
+    for y = 1, Overworld.height do
+        setCell(scene, 1, y, "#")
+        setCell(scene, Overworld.width, y, "#")
+    end
+
+    buildVillage(story, scene)
+    buildConvoy(scene)
+    scene.spawns.village_woods = {x = 63, y = 21}
+    scene.spawns.wooded_road = {x = 123, y = 20}
+    scene.spawns.old_bridge = {x = 250, y = 28}
+    scene.spawns.rothenforst = {x = 303, y = 32}
+
+    -- The travelled road winds through a young birch edge, old dark pines,
+    -- the wagon wreck, a single narrow bridge, then the town gate.
+    local mainRoad = {
+        {36, 13}, {43, 13}, {49, 17}, {57, 20},
+        {65, 21}, {72, 19}, {80, 16}, {89, 17}, {97, 20}, {106, 22}, {117, 20},
+        {127, 20}, {136, 17}, {145, 18}, {153, 22}, {162, 22}, {171, 19}, {180, 21},
+        {188, 23}, {195, 27}, {199, 31}, {204, 33}, {213, 33}, {220, 31}, {232, 30},
+        {243, 28}, {252, 28}, {260, 30}, {263, 30}, {276, 30},
+        {285, 31}, {300, 32}, {307, 32}, {318, 32}, {328, 32}, {337, 34}, {348, 34}, {359, 32},
+    }
+    paintRoad(scene, mainRoad, 1, "road")
+
+    -- The river is a real continuous barrier: only the three central tiles
+    -- are walkable. Deck graphics cover the rails' seven-row footprint.
+    for y = 1, Overworld.height do
+        for x = 265, 276 do
+            setGround(scene, x, y, "water")
+            setCell(scene, x, y, "#")
+        end
+    end
+    for y = 29, 31 do
+        for x = 265, 276 do
+            setGround(scene, x, y, "bridge")
+            setCell(scene, x, y, ".")
+        end
+    end
+    addObject(scene, "bridge_rail", "bridge_rail", 270, 32, false)
+    scene.objects[#scene.objects].sortY = 32
+    addObject(scene, "francis", "francis", 272, 29, true, "深红")
+
+    -- Seeded clusters cover the wild regions rather than placing a few trees
+    -- at fixed coordinates. Dense old growth, lighter birch edge, and open
+    -- wagon and river approaches create clearings around the same winding road.
+    addWoodland(scene, 41, 120, 4, 56, 11, 34, 2)
+    addWoodland(scene, 121, 180, 4, 56, 29, 16, 3)
+    addWoodland(scene, 181, 240, 4, 56, 53, 46, 2)
+    addWoodland(scene, 241, 263, 4, 56, 71, 66, 1)
+    addRoadsideGrowth(scene, mainRoad, 83)
+
+    -- A few larger weathered rocks and stumps punctuate the verge.
+    for _, marker in ipairs({
+        {"roadside_stump_a", "stump", 59, 24},
+        {"roadside_boulder_a", "boulder", 84, 30},
+        {"roadside_stump_b", "stump2", 119, 28},
+        {"roadside_boulder_b", "boulder", 133, 31},
+        {"roadside_stump_c", "stump", 156, 10},
+        {"roadside_boulder_c", "boulder", 179, 31},
+    }) do
+        addNaturalProp(scene, marker[1], marker[2], marker[3], marker[4])
+    end
+
+    -- Furrows sit beyond the bridge approach and outside the town's streets.
+    addFarm(scene, 282, 8, 289, 19)
+    addFarm(scene, 291, 8, 299, 19)
+    addFarm(scene, 282, 24, 289, 27)
+    addFarm(scene, 291, 24, 299, 27)
+    addFarm(scene, 282, 36, 290, 39)
+    addFarm(scene, 292, 36, 299, 39)
+    addFarm(scene, 282, 43, 290, 54)
+    addFarm(scene, 292, 43, 299, 54)
+
+    -- The plaza and continuous frontage streets, rather than stray paving,
+    -- make the destination read as a connected town.
+    addTown(scene)
+
+    for y = 1, Overworld.height do
+        scene.mapData[y] = table.concat(scene._cells[y])
+    end
+    scene._cells = nil
+    return scene
+end
+
+return Overworld

@@ -9,6 +9,7 @@ local Autotile = require("src.utils.autotile")
 local Thorsby = require("src.data.thorsby")
 local Church = require("src.ui.story_church")
 local ForestEcology = require("src.utils.forest_ecology")
+local Perlin = require("src.utils.perlin")
 
 local TILE_FLOOR = 0
 local TILE_WALL = 1
@@ -437,7 +438,44 @@ function MapRenderer:init(world)
 
 end
 
-function MapRenderer:loadMap(mapData, mapType)
+-- The road is authored, not a shortest path to a randomly placed entrance.
+-- Use one continuous noise field (including over chunk edges) and the same
+-- Wang corners, scatter and tree variants as the eastern forest.
+local function overworldEcology(rows, ground)
+    local noise = Perlin.new()
+    local kinds, fields, pathCells = {}, {}, {}
+    for y, row in ipairs(rows) do
+        kinds[y], fields[y] = {}, {}
+        for x = 1, #row do
+            local moisture = Perlin.perlin(noise, x / 9, y / 9)
+            local trees, verge = 0, false
+            for j = math.max(1, y - 1), math.min(#rows, y + 1) do
+                for i = math.max(1, x - 1), math.min(#row, x + 1) do
+                    if rows[j]:sub(i, i) == "^" then trees = trees + 1 end
+                    if ground[j][i] ~= "grass" then verge = true end
+                end
+            end
+            local surface = ground[y][x]
+            fields[y][x] = {moisture = moisture, canopy = trees / 9, density = trees / 9,
+                crop = surface == "crop"}
+            local kind = "grass"
+            if surface ~= "grass" then
+                pathCells[y .. "," .. x] = true
+                if surface == "stone" then kind = "stone"
+                elseif surface ~= "water" then kind = "dirt" end
+            elseif not verge then
+                -- Leave a grass shoulder: the atlas has dirt/grass and
+                -- stone/grass edges but no three-way dirt/leaf/grass tile.
+                if moisture > 0.59 then kind = "deep"
+                elseif moisture < 0.34 then kind = "leaf" end
+            end
+            kinds[y][x] = kind
+        end
+    end
+    return {kinds = kinds, fields = fields, pathCells = pathCells, seed = 57}
+end
+
+function MapRenderer:loadMap(mapData, mapType, ground)
     self.mapType = mapType
     self.terrain = Terrain.create(mapData, mapType)
     if self.world then Terrain.set(self.world, self.terrain) end
@@ -447,7 +485,8 @@ function MapRenderer:loadMap(mapData, mapType)
     self.grassVariantMap = {}
     self.bushVariantMap = {}
     self.churchObjectMap = {}
-    self.forestArtActive = mapType == "forest" and self.forestGroundImage ~= nil
+    local woodland = mapType == "forest" or mapType == "overworld"
+    self.forestArtActive = woodland and self.forestGroundImage ~= nil
     self.forestPropMap = {}
     self.forestGroundKinds = {}
     self.forestGroundVariants = {}
@@ -455,7 +494,7 @@ function MapRenderer:loadMap(mapData, mapType)
     self.forestPathCells = {}
     self.forestEcology = nil
     local function chooseVariant(count, x, y, tileIndex)
-        if mapType == "forest" then
+        if woodland then
             return ForestEcology.stableIndex(x, y, count, 800 + tileIndex)
         end
         return math.random(count)
@@ -509,7 +548,7 @@ function MapRenderer:loadMap(mapData, mapType)
                 end
             else
                 tileIndex = TILE_FLOOR  -- default floor
-                if char == "#" then
+                if char == "#" and mapType ~= "overworld" then
                     tileIndex = TILE_WALL
                 elseif char == "^" then
                     tileIndex = TILE_TREE
@@ -649,8 +688,12 @@ function MapRenderer:loadMap(mapData, mapType)
         end
     end
 
-    if mapType == "forest" and not self.isChurchMap then
-        self.forestEcology = ForestEcology.build(mapData, self.entrancePos)
+    if woodland then
+        if mapType == "overworld" then
+            self.forestEcology = overworldEcology(mapData, ground)
+        else
+            self.forestEcology = ForestEcology.build(mapData, self.entrancePos)
+        end
         self.forestGroundKinds = self.forestEcology.kinds
         self.forestPathCells = self.forestEcology.pathCells
         self:_buildForestProps(mapData, self.forestEcology)
@@ -658,14 +701,17 @@ function MapRenderer:loadMap(mapData, mapType)
             for y = 1, self.height do
                 self.forestGroundVariants[y] = {}
                 self.forestTransitions[y] = {}
+                local row = self.forestGroundKinds[y]
+                local above = self.forestGroundKinds[y - 1] or row
                 for x = 1, self.width do
-                    local kind = self.forestGroundKinds[y][x]
+                    local kind = row[x]
                     if kind then
-                        local transition = ForestEcology.transitionAt(
-                            self.forestGroundKinds, x, y, self.width, self.height,
-                            self.forestGroundSets, self.forestEcology.seed)
-                        if transition then
-                            self.forestTransitions[y][x] = transition
+                        -- A uniform cell needs no scan of the Wang atlas.
+                        local left = math.max(1, x - 1)
+                        if row[left] ~= kind or above[left] ~= kind or above[x] ~= kind then
+                            self.forestTransitions[y][x] = ForestEcology.transitionAt(
+                                self.forestGroundKinds, x, y, self.width, self.height,
+                                self.forestGroundSets, self.forestEcology.seed)
                         end
                         local count = self.forestGroundCounts[kind]
                         if count then
@@ -758,6 +804,14 @@ function MapRenderer:_buildForestProps(mapData, ecology)
                         or forestPropVariant(self, "log", x, y)
                         or forestPropVariant(self, "stump", x, y)
                 end
+            elseif field.crop then
+                -- Plant in straight drills, changing varieties by bed rather
+                -- than by tile. The last three ferns are low leafy rosettes.
+                kind = math.floor(y / 3) % 2 == 0 and "fern" or "flower"
+                local variants = self.forestPropVariants[kind]
+                local index = ForestEcology.stableIndex(x, y, 3, 411)
+                self.forestPropMap[y][x] = {kind = kind,
+                    variant = variants[kind == "fern" and #variants - 3 + index or index]}
             elseif char ~= "#" and not ecology.pathCells[y .. "," .. x] then
                 local nearPath = false
                 for dy = -1, 1 do
@@ -1001,9 +1055,10 @@ function MapRenderer:drawVillage(startX, endX, startY, endY, offsetX, offsetY, f
     love.graphics.setColor(1, 1, 1, 1)
 end
 
-function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
+function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar, game)
     local startX, endX, startY, endY = viewBounds(self, cameraX, cameraY)
-    local forestGroundProps = self.mapType == "forest" and self.forestPropsImage ~= nil
+    local overworld = self.mapType == "overworld"
+    local forestGroundProps = overworld or (self.mapType == "forest" and self.forestPropsImage ~= nil)
     love.graphics.setColor(1, 1, 1, 1)
 
     if self.isVillageMap then
@@ -1203,6 +1258,10 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
             end
         end
 
+        if overworld then
+            require("src.ui.story_art").drawOverworldGround(game, offsetX, offsetY, fogOfWar,
+                startX, endX, startY, endY)
+        end
         for y = propStartY, propEndY do
             for x = propStartX, propEndX do
                 local fogAlpha = fogOfWar and fogOfWar:getFogAlpha(x, y) or 0
@@ -1222,7 +1281,7 @@ function MapRenderer:getTreePositions(cameraX, cameraY, offsetX, offsetY, fogOfW
     if Church.matches(self) then
         return Church.foreground(self, startX, endX, startY, endY, offsetX, offsetY)
     end
-    if self.mapType == "forest" and self.forestPropsImage then
+    if self.forestEcology and self.forestPropsImage then
         local padding = math.ceil(64 / Config.TILE_SIZE)
         startX, endX = math.max(1, startX - padding), math.min(self.width, endX + padding)
         startY, endY = math.max(1, startY - padding), math.min(self.height, endY + padding)

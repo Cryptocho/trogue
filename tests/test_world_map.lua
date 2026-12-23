@@ -25,10 +25,10 @@ local function click(game, x, y)
 end
 
 return function(register)
-    register('world map has all 28 landmarks, unique hits and connected directional navigation', function()
+    register('world map keeps atlas landmarks and adds distinct road markers with connected navigation', function()
         local game, story = inCamp()
         local expected = {}
-        for name in ('索尔比 红林前哨 三圣一教堂 王廷 教廷 魔法学院 刺客公会 铁王座 北-矮人山脉 '
+        for name in ('索尔比 红林前哨 三圣一教堂 东侧林地 村外林地 林间旧路 木料旧路 老石桥 王廷 教廷 魔法学院 刺客公会 铁王座 北-矮人山脉 '
             .. '东-矮人山脉 风暴山 高塔-黑龙 伯爵的城堡 血森林 精灵森林 黑暗森林'):gmatch('%S+') do
             expected[name] = 1
         end
@@ -92,7 +92,7 @@ return function(register)
         local x, y = oak.x + oak.w / 2, oak.y + oak.h / 2
         assert(not Layout.controls(game)[1] and Layout.hitTest(game, x, y) ~= 'choice')
         game:handleStoryPanelKey('right')
-        assert(Map.sites[story.panel.worldSite].name == '红林前哨')
+        assert(Map.sites[story.panel.worldSite].name == '村外林地')
         click(game, Layout.target(game, 'switchMap'))
         click(game, x, y)
         assert(story.panel.destination == 'oak_hollow' and not Layout.controls(game).switchMap)

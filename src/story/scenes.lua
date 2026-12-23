@@ -74,7 +74,9 @@ local function village(story, scene, block, place)
     place('tools', 'forge', 23, 9, true)
     place('fire', 'fire', 19, 12, true, '篝火')
     if story.building then
-        place('carpenter', 'hammer', 26, 12, true, '木匠')
+        -- Keep the carpenter beside the completed frame, not inside the
+        -- well's three-by-two collision footprint at x=25..27, y=12..13.
+        place('carpenter', 'hammer', 29, 14, true, '木匠')
     else
         place('carpenter', 'seated', 17, 12, true, '木匠')
     end

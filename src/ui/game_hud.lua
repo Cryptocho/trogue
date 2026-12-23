@@ -358,11 +358,21 @@ local function drawRunEnd(g, game)
     local b = Layout.END_CARD
     local s = (game.runLifecycle and game.runLifecycle:getTerminalSnapshot()) or game.runSummary or {}
     local won = game.gameState == "victory"
+    local endText = "狂怒蓝狼已倒下"
+    if not won then
+        endText = "你倒下了"
+        local summary = game.story and type(game.story.summary) == "function"
+            and game.story:summary()
+        if type(summary) == "table" and type(summary.location) == "string"
+            and summary.location ~= "" then
+            endText = "你倒在了" .. summary.location
+        end
+    end
     fill(g, 0, 0, Layout.W, Layout.H, P.void, 0.91)
     Skin.drawArt("ruins", 0, 256, 2, 0.76)
     Skin.drawArt(game.gameState, b.x + 8, b.y + 8)
     Skin.drawArt("sprig", b.x + 174, b.y + 228, 1)
-    text(g, won and "狂怒蓝狼已倒下" or "你倒在了林间", b.x, b.y + 268, b.w, 40,
+    text(g, endText, b.x, b.y + 268, b.w, 40,
         won and P.brassHi or P.text, "center")
     local rows = {{"存活回合", s.turnsSurvived or game.turnCount or 0},
         {"达到等级", s.levelReached or game.levelReached or 1},

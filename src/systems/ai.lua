@@ -72,6 +72,8 @@ function AISystem:update(world, dt)
         return
     end
     local playerPos = players[1].components.Position
+    local terrain = Terrain.get(world)
+    local limitIdleWander = terrain and terrain.mapType == "overworld"
 
     for _, result in ipairs(actors) do
         local entity = result.id
@@ -124,7 +126,10 @@ function AISystem:update(world, dt)
 
         -- Actions based on state
         if aiState.state == "idle" then
-            self:_randomMove(entity)
+            if not limitIdleWander
+                or Coordinates.chebyshevDistance(pos.x, pos.y, playerPos.x, playerPos.y) <= VISION_RANGE then
+                self:_randomMove(entity)
+            end
         elseif aiState.state == "alerted" then
             -- Wait one turn (do nothing)
         elseif aiState.state == "chasing" then

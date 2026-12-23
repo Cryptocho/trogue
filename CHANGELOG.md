@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 从索尔比徒步到红林前哨
+
+- 影响的文件: `CHANGELOG.md`, `SPEC.md`,
+  `src/main.lua`, `src/story/overworld.lua`, `src/story/prologue.lua`, `src/story/road_services.lua`, `src/story/scenes.lua`, `src/systems/ai.lua`, `src/systems/map_renderer.lua`, `src/ui/game_hud.lua`, `src/ui/story_art.lua`, `src/ui/story_images.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `src/ui/world_map.lua`,
+  `src/assets/old_bridge/bridge.png`, `src/assets/old_bridge/francis.png`, `src/assets/old_bridge/rail.png`, `src/assets/old_bridge/river.png`,
+  `src/assets/rothenforst/blacksmith.png`, `src/assets/rothenforst/chapel.png`, `src/assets/rothenforst/gate_tower.png`, `src/assets/rothenforst/guild.png`, `src/assets/rothenforst/lord.png`, `src/assets/rothenforst/lord_hall.png`, `src/assets/rothenforst/market.png`, `src/assets/rothenforst/tailor.png`, `src/assets/rothenforst/tavern.png`, `src/assets/rothenforst/wall.png`, `src/assets/rothenforst/weapons.png`,
+  `tests/test_bandit_camp.lua`, `tests/test_forest_generation.lua`, `tests/test_hud_art.lua`, `tests/test_overworld_art.lua`, `tests/test_overworld_land.lua`, `tests/test_overworld_runtime.lua`, `tests/test_overworld_story.lua`, `tests/test_prologue.lua`, `tests/test_road_services.lua`, `tests/test_story_view.lua`, `tests/test_world_map.lua`
+- 村外林地、林间旧路、车队遗址和老石桥各占一个 60×60 格区块，连起索尔比与红林前哨。步行和鼠标寻路无需切换场景；镜头、视线、攻击和敌人追击可连续跨过区块边界。玩家每消耗一个回合，时钟推进 3 分钟；跨界不另计时。
+- 步行到达即发现地点，木匠标图也会揭示车队位置。M 地图显示当前位置与已发现的路线；在开放路线间可确认快旅，出发前显示耗时。地宫等支线仍独立，区域往返会保留地形、探索记录、敌人与掉落。
+- 老石桥横跨两镇之间的河流。靠近桥栏边的「深红」弗诺西斯可问路并记下方向，主动攻击则遭到致命反击。红林前哨有铁匠铺、裁缝铺、武器店、酒馆、刺客公会分支、集市和小教堂，可购买装备与补给、休息或祈祷，也能与卫兵和领主交谈。
+- 保留木料任务与三日之约；步行返村同样计入开工条件，调整施工木匠站位，避免水井和工地挡住全部互动邻格。补充跨界战斗与寻路、地图发现、往返持久化、地表与桥面拼接、城镇服务及面板的回归测试。
+- 死亡结算显示实际剧情地点（如「你倒在了老石桥」）；无剧情地点时显示「你倒下了」，胜利文案不变。新增相应 HUD 回归测试。
+
 ### 角色移动、攻击与邻近互动朝向
 
 - 影响的文件: `CHANGELOG.md`, `src/content/enemies/bandits/plugin.lua`, `src/main.lua`, `src/systems/render.lua`, `src/ui/story_art.lua`, `tests/test_player_facing.lua`

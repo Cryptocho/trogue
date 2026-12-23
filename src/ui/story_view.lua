@@ -60,12 +60,13 @@ local function button(r, label, detail, selected, hovered, disabled, centeredLab
         Skin.drawSoftPlate(r.x, r.y, r.w, r.h, 0.76)
         x = x + 6
     end
-    if selected and not disabled and r.w >= 320 then
+    if selected and r.w >= 320 then
         local left = centeredLabel and r.x + floor((r.w - 320) / 2) or x - 26
-        art('vermilion', left, top, 1, hovered and 1 or 0.73)
+        art('vermilion', left, top, 1, disabled and 0.58 or hovered and 1 or 0.73)
     end
-    if r.h >= 85 or active then
-        local opacity = active and (selected and 1 or 0.80) or 0.43
+    if r.h >= 85 or active or selected then
+        local opacity = selected and disabled and 0.58
+            or active and (selected and 1 or 0.80) or 0.43
         art('dart', x - 42, top + floor((size - 32) / 2), 1, opacity)
     end
     text(label, x, top, r.w - 64, size, ink, 'left', true)
@@ -103,7 +104,7 @@ end
 
 local function plate(game, obj)
     if not obj.interactive or obj.id == 'fire' then return end
-    if game.story.area == 'church' then
+    if game.currentMapType == 'overworld' or game.story.area == 'church' then
         local fog = game:getSystem('FogOfWar')
         if fog and not fog:isVisible(obj.x, obj.y) then return end
     elseif game.story.area ~= 'village' then return end
@@ -142,8 +143,9 @@ function View.pickObject(game, x, y)
 end
 
 local function nameplates(v)
-    if v.story.area ~= 'village' and v.story.area ~= 'church' then return end
     local game = v.game
+    local inOverworld = game.currentMapType == 'overworld'
+    if not inOverworld and v.story.area ~= 'village' and v.story.area ~= 'church' then return end
     if not game.lastCameraX or not game.storyScene then return end
     if v.story.area == 'church' then
         local map, fog = game:getSystem('MapRenderer'), game:getSystem('FogOfWar')
@@ -210,11 +212,28 @@ local function hud(v)
     end
 end
 
+local serviceArt = {
+    road_service_tailor = {image = 'rothenforst/tailor', scale = 4},
+    road_service_weapons = {image = 'rothenforst/weapons', scale = 4},
+    road_service_market = {image = 'rothenforst/market', scale = 4},
+    road_service_tavern = {image = 'rothenforst/tavern', scale = 3},
+    road_service_chapel = {image = 'rothenforst/chapel', scale = 3.5},
+    road_service_guild = {image = 'rothenforst/guild', scale = 4},
+    road_service_guild_note = {image = 'rothenforst/guild', scale = 4},
+    road_service_lord = {image = 'rothenforst/lord', scale = 10},
+    road_service_lord_introduction = {image = 'rothenforst/lord', scale = 10},
+}
+
 local function inspectArt(v, x, y)
     local p = v.panel
     local id = (p.context or ''):match('^body_(.+)')
+    local service = serviceArt[p.context]
     if id then
         centered(id, x + 192, y + 192, 6)
+    elseif service then
+        centered(service.image, x + 192, y + 192, service.scale)
+    elseif p.context == 'road_service_francis' or p.context == 'francis_directions' then
+        centered('old_bridge/francis', x + 192, y + 192, 6, 0)
     elseif p.context == 'oak_hatchet' or p.context == 'oak_bundle' then
         centered(p.context, x + 192, y + 192, 10)
     elseif p.context == 'well' then
@@ -367,29 +386,60 @@ local function selection(v)
 end
 
 local location = {
-    village = '索尔比', convoy = '旧路', forest = '东侧林地',
+    village = '索尔比', village_woods = '村外林地', wooded_road = '林间旧路',
+    convoy = '木料旧路', old_bridge = '老石桥', rothenforst = '红林前哨',
+    forest = '东侧林地',
     church = '三圣一教堂',
 }
 for id, area in pairs(Content.get().areas) do location[id] = area.name end
 
--- Trace the available side roads, not every landmark we happen to know.
--- The main road below still uses equal cells, and the church is an inset.
+-- The authored six-region road is distinct from smaller side routes.
+local roadAreas = {'village', 'village_woods', 'wooded_road', 'convoy', 'old_bridge', 'rothenforst'}
+local roadArea = {}
+for _, id in ipairs(roadAreas) do roadArea[id] = true end
+
+-- Trace a discovered side route without presenting every atlas landmark as connected.
 local function sideRoad(from, to, active)
-    local id = from == 'village' and to or to == 'village' and from
-    local node = Layout.nodes[id]
-    if not node or node.style ~= 'landmark' or id == 'church' then return end
-    local dx, dy = node.x + node.w / 2 - 390, node.y - 664
+    local fromNode, toNode = Layout.nodes[from], Layout.nodes[to]
+    if not fromNode or not toNode or (roadArea[from] and roadArea[to]) then return end
+    local x1, y1 = fromNode.x + fromNode.w / 2, fromNode.y + fromNode.h / 2
+    local x2, y2 = toNode.x + toNode.w / 2, toNode.y + toNode.h / 2
+    local dx, dy = x2 - x1, y2 - y1
     local steps = math.ceil(math.sqrt(dx * dx + dy * dy) / 16)
     for i = 1, steps - 1 do
         local t = i / steps
-        local x, y = 390 + dx * t, 664 + dy * t * t
+        local x, y = x1 + dx * t, y1 + dy * t
         fill(floor(x) - 3, floor(y) - 3, 6, 6, P.brassHi, active and 1 or 0.68)
+    end
+end
+
+local function mainRoad(known, target)
+    local furthest = 1
+    for index, id in ipairs(roadAreas) do
+        if known[id] then furthest = math.max(furthest, index) end
+    end
+    local targetIndex
+    for index, id in ipairs(roadAreas) do
+        if id == target then targetIndex = index; break end
+    end
+    for index = 1, furthest - 1 do
+        local from, to = Layout.nodes[roadAreas[index]], Layout.nodes[roadAreas[index + 1]]
+        local x1, x2 = from.x + from.w / 2, to.x + to.w / 2
+        local active = targetIndex and index < targetIndex
+        local color = active and P.focus or P.brassHi
+        local dashCount = math.floor((x2 - x1) / 18)
+        for dash = 1, dashCount do
+            fill(floor(x1 + dash * 18 - 12), 658, 12, 4, color, active and 1 or 0.72)
+        end
     end
 end
 
 local function atlas(v)
     local panel, story = v.panel, v.story
     local known = {village = true, [story.area] = true}
+    for id, discovered in pairs(story.discovered or {}) do
+        if discovered then known[id] = true end
+    end
     local target = panel.destination
     for i, route in ipairs(panel.choices) do
         if route.destination then
@@ -407,22 +457,13 @@ local function atlas(v)
         if not area.isKnown or area.isKnown(story) then known[id] = true end
     end
     if not art('atlas', 196, 236) then image('atlas', 196, 236, 2) end
+    mainRoad(known, target)
     if panel.destination then
         sideRoad(story.area, panel.destination, true)
     else
         for _, route in ipairs(panel.choices) do
-            sideRoad(story.area, route.destination, route.destination == target)
-        end
-    end
-    local routeLength = known.forest and 4 or known.convoy and 3 or 0
-    if routeLength > 0 then
-        text('红林前哨方向', 524, 582, 482, 25, P.brassHi, 'center', true)
-        for i = 1, routeLength do
-            local x = 390 + (i - 1) * 260
-            for dash = 1, 12 do fill(x + 20 * dash, 662, 12, 4, P.brassHi) end
-            if i < 3 or (i == 3 and not known.convoy) then
-                fill(x + 252, 656, 16, 16, P.brassHi)
-                fill(x + 256, 660, 8, 8, P.voidHi)
+            if not roadArea[route.destination] then
+                sideRoad(story.area, route.destination, route.destination == target)
             end
         end
     end
@@ -445,6 +486,15 @@ local function atlas(v)
                     text(r.subtitle, labelX, r.y + 88, labelWidth, 22, P.text)
                 end
                 if active then art('dart', labelX - 38, r.y + 38, 1) end
+            elseif r.style == 'road' then
+                local cx = r.x + r.w / 2
+                centered(r.icon or 'map_forest', cx, r.y + 70, r.iconScale or 1.5)
+                fill(cx - 12, r.y + 142, 24, 24, here and P.focus or P.brassHi)
+                if not here then fill(cx - 7, r.y + 147, 14, 14, P.voidHi) end
+                text(name, r.x, r.y + 184, r.w, 27, ink, 'center', true)
+                if here then text('当前位置', r.x, r.y + 226, r.w, 22, P.focus, 'center', true) end
+                if active then art('dart', cx - 48 - floor(Skin.getFont(27):getWidth(name) / 2),
+                    r.y + 184, 1) end
             else
                 local cx = r.x + r.w / 2
                 centered(r.icon or ('map_' .. id), cx, r.y + 70, 2)

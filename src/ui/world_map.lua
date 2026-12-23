@@ -16,8 +16,19 @@ Map.sites = {
         '西境的村落已成废墟。幸存者在断墙之间支起帐篷，围着篝火过夜。', 'village'),
     site('三圣一教堂', 195, 290, '西境  ·  林间教堂',
         '教堂在索尔比东北，红林前哨以北。林地深处只有教堂的尖塔露出树梢。', 'church'),
+    site('东侧林地', 145, 340, '西境  ·  教堂南侧林地',
+        '东侧林地里的小路通往三圣一教堂；从索尔比出发，需要先沿旧路向东。', 'forest', 52, 48),
+    site('村外林地', 90, 420, '索尔比  ·  东侧林缘',
+        '离开索尔比后，旧路先穿过村外的林地。', 'village_woods', 52, 48),
+    site('林间旧路', 120, 415, '西境  ·  林间道路',
+        '旧路从索尔比向东延伸，通往翻倒的木料车。', 'wooded_road', 52, 48),
+    site('木料旧路', 150, 410, '西境  ·  车队遇袭处',
+        '翻倒的木料车和护送士兵的遗体留在这段旧路旁。', 'convoy', 52, 48),
+    site('老石桥', 180, 405, '西境  ·  林河之间',
+        '老石桥横跨索尔比与红林前哨之间的河流。', 'old_bridge', 52, 48),
     site('红林前哨', 210, 400, 'Rothenforst  ·  西境',
-        '从索尔比向东，旧路通往红林前哨。再往东便是王廷。'),
+        '从索尔比向东，旧路经过老石桥，通往红林前哨。再往东便是王廷。',
+        'rothenforst', 52, 48),
     site('人类城镇', 300, 265, '西北  ·  教堂以东',
         '这座城镇坐落在三圣一教堂和北方山麓之间。'),
 
@@ -84,7 +95,9 @@ function Map.home(area)
 end
 
 function Map.route(panel)
-    local area = Map.sites[panel.worldSite].area
+    local site = Map.sites[panel.worldSite]
+    if not site then return end
+    local area = site.area
     if not area then return end
     for i, route in ipairs(panel.choices) do
         if route.destination == area and route.enabled ~= false then return i end

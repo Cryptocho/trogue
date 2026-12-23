@@ -213,6 +213,35 @@ return function(register)
         end)
     end)
 
+    register("game-over heading uses the current story site and victory wording stays fixed", function()
+        withLove(function(_, calls)
+            local game = {
+                world = {},
+                gameState = "gameover",
+                story = {summary = function() return {location = "老石桥"} end},
+            }
+            assertTrue(GameHUD.draw(game))
+            local printed = {}
+            for _, call in ipairs(calls.prints) do printed[#printed + 1] = call.text end
+            assertTrue(table.concat(printed, "\n"):find("你倒在了老石桥", 1, true) ~= nil,
+                "death card should name the current story site")
+
+            game.gameState = "victory"
+            assertTrue(GameHUD.draw(game))
+            printed = {}
+            for _, call in ipairs(calls.prints) do printed[#printed + 1] = call.text end
+            assertTrue(table.concat(printed, "\n"):find("狂怒蓝狼已倒下", 1, true) ~= nil,
+                "victory wording is unchanged")
+
+            game.gameState, game.story = "gameover", nil
+            assertTrue(GameHUD.draw(game))
+            printed = {}
+            for _, call in ipairs(calls.prints) do printed[#printed + 1] = call.text end
+            assertTrue(table.concat(printed, "\n"):find("你倒下了", 1, true) ~= nil,
+                "missing story location uses neutral wording")
+        end)
+    end)
+
     register("live HUD instance normalizes its palette and paints the terminal snapshot without a player", function()
         withLove(function(_, calls)
             local instance = GameHUD.create()

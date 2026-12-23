@@ -30,12 +30,13 @@ local Layout2K = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
 local StoryAreas = require("src.core.story_areas")
 local StoryControls = require("src.core.story_controls")
-local StoryPrologue, StoryScenes, StoryAudio, StoryView, StoryArt, StoryCutscene, IntroCutscene
+local StoryPrologue, StoryScenes, Overworld, StoryAudio, StoryView, StoryArt, StoryCutscene, IntroCutscene
 local spawnStoryObjects, spawnStoryActors, setStoryPlayerEnergy
 
 local function loadStoryModules()
     StoryPrologue = StoryPrologue or require("src.story.prologue")
     StoryScenes = StoryScenes or require("src.story.scenes")
+    Overworld = Overworld or require("src.story.overworld")
     StoryAudio = StoryAudio or require("src.story.audio")
     StoryView = StoryView or require("src.ui.story_view")
     StoryArt = StoryArt or require("src.ui.story_art")
@@ -125,6 +126,7 @@ local RUN_STATE_FIELDS = {
     "hoveredTile", "hoveredEntity", "_blockedChurchEntry", "_blockedVillageEntry",
     "_storyAbilityStarts",
     "villageEntrancePos", "story", "storyScene",
+    "overworldSpawns",
     "storyAreaStates", "storyClock", "storyIntro", "storyAction", "storyFocus",
     "pendingStoryInteraction", "storyVictoryUntil", "storyRunStarted", "_storySceneSignature",
 }
@@ -171,6 +173,7 @@ local game = {
     story = nil,
     storyScene = nil,
     storyAreaStates = {},
+    overworldSpawns = nil,
     storyClock = 0,
     storyIntro = nil,
     storyAction = nil,
@@ -257,9 +260,10 @@ function game:_getAreaTerrain()
     if renderer then return Terrain.set(self.world, renderer.terrain) end
 end
 
-function game:_loadAreaMap(renderer, area, mapData, state)
+function game:_loadAreaMap(renderer, area, mapData, state, ground)
     local rows = copyMapData(mapData)
-    renderer:loadMap(rows, area)
+    local sceneGround = ground or (state and state.scene and state.scene.ground)
+    renderer:loadMap(rows, area, sceneGround)
     renderer.savedMapData = rows
     if state then
         renderer.treeVariantMap = copyTable(state.treeVariantMap or renderer.treeVariantMap)
@@ -270,6 +274,78 @@ function game:_loadAreaMap(renderer, area, mapData, state)
     self.churchEntrancePos = terrain.entrancePos
     self.villageEntrancePos = terrain.villageEntrancePos
     return terrain
+end
+
+function game:_buildOverworldScene()
+    if not Overworld then loadStoryModules() end
+    if not Overworld or type(Overworld.build) ~= "function" then return nil end
+    local scene = Overworld.build(self.story)
+    if type(scene) ~= "table" or type(scene.mapData) ~= "table"
+        or #scene.mapData == 0 or type(scene.objects) ~= "table" then
+        return nil
+    end
+    return scene
+end
+
+function game:_findOverworldLanding(mapData, scene, state, preferred, playerId, includeLive, area)
+    local occupancy = state
+    if includeLive and self.world then
+        occupancy = {entities = {}}
+        local storage = self.world:getEntities()
+        for _, result in ipairs(self.world:query({"Position"})) do
+            if result.id ~= playerId then
+                local components = storage[result.id]
+                if components then occupancy.entities[#occupancy.entities + 1] = components end
+            end
+        end
+    end
+    local searchMap = mapData
+    local index = area and Overworld.index[area]
+    if index ~= nil then
+        local first = index * Overworld.chunkWidth + 1
+        local last = first + Overworld.chunkWidth - 1
+        searchMap = {}
+        for y, row in ipairs(mapData) do
+            searchMap[y] = ("#"):rep(first - 1) .. row:sub(first, last)
+                .. ("#"):rep(Overworld.width - last)
+        end
+    end
+    return StoryAreas.findSafePosition("overworld", searchMap, scene, occupancy, preferred)
+end
+
+-- Activate or restore the one continuous physical overworld. Logical story
+-- areas only change the map label; this is the only place that loads its map.
+function game:_activateOverworld(scene, playerId, state, position)
+    local renderer = self:getSystem("MapRenderer")
+    if not renderer or not playerId then return false end
+    local mapData = state and state.mapData or scene.mapData
+    if type(mapData) ~= "table" or #mapData == 0 then return false end
+    local preferred = position or (self.overworldSpawns and self.overworldSpawns[self.story.area])
+        or (scene.spawns and scene.spawns[self.story.area]) or scene.spawn
+    local landingArea = position and Overworld.areaAt(position.x, position.y) or self.story.area
+    local safe = self:_findOverworldLanding(
+        mapData, scene, state, preferred, playerId, false, landingArea)
+    if not safe then return false end
+
+    self:_loadAreaMap(renderer, "overworld", mapData, state, scene.ground)
+    self.currentMapType = "overworld"
+    self.storyScene = scene
+    self.overworldSpawns = copyTable(scene.spawns or self.overworldSpawns or {})
+    self.bossSpawn = nil
+    self.lastEnemySpawns = copyTable(scene.enemies or {})
+    if state then
+        self:_restoreAreaEntities(state)
+        spawnStoryObjects(self.world, scene.objects)
+    else
+        spawnStoryObjects(self.world, scene.objects)
+        spawnStoryActors(self.prototypes, scene.enemies)
+        self.initialItemSpawnCount = self:spawnGroundItems(scene.items)
+        self:_remapAreaBuffSources(nil)
+    end
+    self.storyAreaStates.overworld = nil
+    self:_finishAreaTransition(playerId, safe, state)
+    self._storySceneSignature = nil
+    return true
 end
 
 function game:_restoreAreaFog(explored, viewRange)
@@ -452,6 +528,7 @@ function game:initializeFreshRun()
     self.story = story
     self.storyScene = initialScene
     self.storyAreaStates = {}
+    self.overworldSpawns = nil
     self.storyClock = 0
     self.storyIntro = IntroCutscene.new()
     self.storyAction = nil
@@ -700,6 +777,9 @@ function love.update(dt)
         game.world:processDespawns()
 
         if isGameplayAllowed() then
+            if game.currentMapType == "overworld" then
+                game:updateOverworldPosition()
+            end
             local terrain = game:_getAreaTerrain()
             local players = game.world:query({"Player", "Position"})
             if #players > 0 and terrain then
@@ -937,7 +1017,7 @@ function love.draw()
         if sceneArea and StoryArt and StoryArt.drawGround then
             StoryArt.drawGround(game, offsetX, offsetY, safeVillage and nil or fogOfWar)
         elseif mapRenderer then
-            mapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar)
+            mapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar, game)
         end
         
         -- Draw trees and entities sorted by y coordinate
@@ -1226,6 +1306,12 @@ end
 
 function game:_buildStoryArea(area)
     local state = self.storyAreaStates and self.storyAreaStates[area]
+    if area == "overworld" then
+        local scene = self:_buildOverworldScene()
+        if not scene then return nil, "Overworld scene builder returned invalid data" end
+        if state and state.mapData then scene.mapData = copyMapData(state.mapData) end
+        return scene, nil, state
+    end
     if area == "village" or area == "convoy" then
         local view = copyTable(self.story)
         view.area = area
@@ -1286,12 +1372,23 @@ local function storySceneSignature(story)
     return table.concat(parts, "|")
 end
 
+local function storySceneLayoutSignature(story)
+    local parts = {}
+    for _, field in ipairs(STORY_SCENE_STATE_FIELDS) do
+        if field ~= "area" then
+            parts[#parts + 1] = field .. "=" .. tostring(story[field])
+        end
+    end
+    return table.concat(parts, "|")
+end
+
 function game:refreshStoryScene(force)
     if not self.story or not self.world then return false end
     local signature = storySceneSignature(self.story) .. "|map=" .. tostring(self.currentMapType)
     if not force and self._storySceneSignature == signature then return false end
     local area = self.currentMapType
-    if area ~= "village" and area ~= "convoy" and area ~= "forest" and area ~= "church"
+    if area ~= "overworld" and area ~= "village" and area ~= "convoy"
+        and area ~= "forest" and area ~= "church"
         and not Content.get().areas[area] then
         return false
     end
@@ -1315,7 +1412,7 @@ function game:refreshStoryScene(force)
         end
         if changed then
             local fog = self:getSystem("FogOfWar")
-            self:_loadAreaMap(renderer, area, mapData)
+            self:_loadAreaMap(renderer, area, mapData, state, scene.ground)
             self:_restoreAreaFog(fog and fog.explored)
         end
     end
@@ -1336,12 +1433,97 @@ function game:refreshStoryScene(force)
     return true
 end
 
+function game:_arriveOverworldArea(area, options)
+    local playerId = self:getPlayerId()
+    local renderer = self:getSystem("MapRenderer")
+    if not self.story or not playerId or not renderer then return false, "地图系统不可用" end
+    local returning = self.currentMapType ~= "overworld"
+    local state = self.storyAreaStates.overworld
+    if returning and not state then return false, "连续世界快照不可用" end
+
+    local scene = self:_buildOverworldScene()
+    if not scene then return false, "连续世界场景不可用" end
+    local mapData = state and state.mapData or renderer.savedMapData or scene.mapData
+    scene.mapData = copyMapData(mapData)
+    options = options or {}
+    local preferred = options.spawn
+        or (self.overworldSpawns and self.overworldSpawns[area])
+        or (scene.spawns and scene.spawns[area]) or scene.spawn
+    local safe = self:_findOverworldLanding(
+        mapData, scene, state, preferred, playerId, not returning, area)
+    if not safe then return false, "目标地点没有安全落脚处" end
+
+    local priorStory = copyTable(self.story)
+    if self.story.arrive then
+        if self.story:arrive(area) == false then
+            self.story = priorStory
+            return false, "故事状态拒绝前往该地点"
+        end
+    elseif self.story.walkInto then
+        if self.story:walkInto(area) == false then
+            self.story = priorStory
+            return false, "故事状态拒绝前往该地点"
+        end
+    else
+        return false, "故事状态不支持区域到达"
+    end
+
+    scene = self:_buildOverworldScene()
+    if not scene then
+        self.story = priorStory
+        return false, "故事状态更新后连续世界不可用"
+    end
+    scene.mapData = copyMapData(mapData)
+    safe = self:_findOverworldLanding(
+        mapData, scene, state, preferred, playerId, not returning, area)
+    if not safe then
+        self.story = priorStory
+        return false, "故事状态更新后没有安全落脚处"
+    end
+
+    if returning then
+        if not self:_captureArea() then
+            self.story = priorStory
+            return false, "当前地点地图不可用"
+        end
+        state = self.storyAreaStates.overworld
+        if not self:_activateOverworld(scene, playerId, state, safe) then
+            self.story = priorStory
+            return false, "无法恢复连续世界"
+        end
+    else
+        local fog = self:getSystem("FogOfWar")
+        local fogState = fog and {
+            explored = copyTable(fog.explored),
+            fogViewRange = fog.viewRange,
+        } or nil
+        self.storyScene = scene
+        for _, result in ipairs(self.world:query({"StoryObject"})) do
+            self.world:despawn(result.id, "overworld_story_refresh")
+        end
+        self.world:processDespawns()
+        spawnStoryObjects(self.world, scene.objects)
+        self:_finishAreaTransition(playerId, safe, fogState)
+    end
+    self._storySceneSignature = storySceneSignature(self.story) .. "|map=overworld"
+    self:updateStoryFocus()
+    self:playStoryCue("depart")
+    return true
+end
+
 function game:arriveStoryArea(area, options)
     local playerId = self:getPlayerId()
     if not self.story or not playerId then return false, "玩家尚未出发" end
     if type(area) ~= "string" or area == self.currentMapType then return false, "目标地点无效" end
     local renderer = self:getSystem("MapRenderer")
     if not renderer then return false, "地图系统不可用" end
+    if not Overworld and (self.currentMapType == "overworld"
+        or (self.storyAreaStates and self.storyAreaStates.overworld)) then
+        loadStoryModules()
+    end
+    if Overworld and Overworld.index and Overworld.index[area] ~= nil then
+        return self:_arriveOverworldArea(area, options)
+    end
     options = options or {}
     local scene, generated, state = self:_buildStoryArea(area)
     if not scene then return false, generated end
@@ -1461,7 +1643,10 @@ function game:handleStoryCommand(command)
     if type(command) ~= "table" then return false end
     if command.type == "survivor" then return self:startStorySurvivor(command.id) end
     if command.type == "buy_weapon" then return self:purchaseStoryWeapon(command) end
+    if command.type == "buy_supply" then return self:purchaseStorySupply(command) end
+    if command.type == "rest" then return self:restAtStoryService(command) end
     if command.type == "drink_well" then return self:drinkStoryWell(command) end
+    if command.type == "francis_retaliation" then return self:francisRetaliation() end
     if command.type == "travel" then
         local arrived, reason = self:arriveStoryArea(command.area)
         if arrived then return true end
@@ -1521,19 +1706,110 @@ function game:purchaseStoryWeapon(command)
     local price = tonumber(command.price) or 0
     local itemName = command.name or "武器"
     if price < 0 or (story.gold or 0) < price then
-        if story.openSmithShop then story:openSmithShop("金币不够。") end
+        self:reopenStoryService(command.serviceId, "金币不够。", true)
         return false
     end
     local added, reason = self:addPlayerItem(command.itemId)
     if not added then
-        if story.openSmithShop then story:openSmithShop(reason .. "，" .. itemName .. "放不下。") end
+        self:reopenStoryService(command.serviceId, reason .. "，" .. itemName .. "放不下。", true)
         return false
     end
     story.gold = (story.gold or 0) - price
-    if story.openSmithShop then
-        story:openSmithShop("你买下了" .. itemName .. "（-" .. price .. " G），已放进背包。")
-    end
+    self:reopenStoryService(
+        command.serviceId, "你买下了" .. itemName .. "（-" .. price .. " G），已放进背包。", true)
     return true
+end
+
+function game:reopenStoryService(serviceId, message, fallbackToSmith)
+    local story = self.story
+    if not story then return false end
+    local opened = false
+    if serviceId then
+        local services = require("src.story.road_services")
+        opened = services.interact and services.interact(story, serviceId) == true or false
+    elseif fallbackToSmith and story.openSmithShop then
+        story:openSmithShop(message)
+        return story.panel ~= nil
+    end
+    if opened and story.panel and message then
+        story.panel.text = message
+        if story.panel.kind == "shop" then
+            story.panel.text = story.panel.text .. "\n\n你的金币：" .. tostring(story.gold or 0) .. " G"
+        end
+    end
+    return opened
+end
+
+function game:purchaseStorySupply(command)
+    local story = self.story
+    if not story then return false end
+    local price = tonumber(command.price) or 0
+    local itemName = command.name or "物品"
+    if price < 0 or (story.gold or 0) < price then
+        self:reopenStoryService(command.serviceId, "金币不够。")
+        return false
+    end
+    local added, reason = self:addPlayerItem(command.itemId)
+    if not added then
+        self:reopenStoryService(command.serviceId, reason .. "，" .. itemName .. "放不下。")
+        return false
+    end
+    story.gold = (story.gold or 0) - price
+    self:reopenStoryService(
+        command.serviceId, "你买下了" .. itemName .. "（-" .. price .. " G），已放进背包。")
+    return true
+end
+
+function game:restAtStoryService(command)
+    local story = self.story
+    if not story then return false end
+    local playerId = self:getPlayerId()
+    if not playerId then return false end
+    local minutes = math.max(0, tonumber(command.minutes) or 0)
+    if minutes > 0 and story.advanceTime then story:advanceTime(minutes) end
+    local hp, energy = tonumber(command.hp) or 0, tonumber(command.energy) or 0
+    local healed, restored = 0, 0
+    if hp > 0 then
+        local result = {}
+        self.events:emit("HealRequest", {
+            source = playerId, target = playerId, effectId = "service_rest",
+            baseValue = hp, result = result,
+        })
+        healed = result.restored or result.actualHeal or 0
+    end
+    if energy > 0 then
+        local result = {}
+        self.events:emit("EnergyRestoreRequest", {
+            source = playerId, target = playerId, effectId = "service_rest",
+            baseValue = energy, result = result,
+        })
+        restored = result.restored or result.actualAmount or 0
+    end
+    local message = "你休息了 " .. minutes .. " 分钟。"
+    if healed > 0 then message = message .. " 生命恢复 " .. healed .. " 点。" end
+    if restored > 0 then message = message .. " 精力恢复 " .. restored .. " 点。" end
+    self:reopenStoryService(command.serviceId, message)
+    self:refreshStoryScene()
+    return true
+end
+
+function game:francisRetaliation()
+    local playerId = self:getPlayerId()
+    local stats = playerId and self.world:getComponent(playerId, "Stats")
+    if not playerId or not stats or not self.events then return false end
+    local shield = stats.modifiers and stats.modifiers.shield
+    local lethal = math.max(1, (stats.current.hp or 0) + (shield and shield.damageAbsorb or 0) + 1)
+    local result = {}
+    self.events:emit("DamageRequest", {
+        target = playerId,
+        effectId = "francis_retaliation",
+        baseValue = lethal,
+        damageType = "physical",
+        cannotMiss = true,
+        isCollision = true,
+        result = result,
+    })
+    return result.success == true
 end
 
 function game:drinkStoryWell(command)
@@ -1574,12 +1850,16 @@ end
 function game:startStorySurvivor(id)
     if not self.story or (id ~= "sword" and id ~= "guard") then return false end
     if self:getPlayerId() then return false end
-    local scene = self.storyScene
-    local preferred = scene and scene.spawn or {x = 20, y = 13}
-    local renderer = self:getSystem("MapRenderer")
-    local position = StoryAreas.findSafePosition(self.currentMapType, renderer and renderer.savedMapData,
-        scene, nil, preferred)
+    if self.story.walkInto then self.story:walkInto(self.story.area or "village") end
+    local scene = self:_buildOverworldScene()
+    if not scene then return false end
+    local preferred = scene.spawn
+        or (scene.spawns and scene.spawns[self.story.area or "village"])
+        or {x = 20, y = 13}
+    local position = self:_findOverworldLanding(
+        scene.mapData, scene, nil, preferred, nil, false, self.story.area)
     if not position then return false end
+
     local playerId = self.prototypes:spawn("player", {Position = copyTable(position)})
     if not playerId then return false end
     self.playerId = playerId
@@ -1600,17 +1880,85 @@ function game:startStorySurvivor(id)
     self.storyRunStarted = true
     self.lastCameraX, self.lastCameraY = nil, nil
 
-    for _, result in ipairs(self.world:query({"Actor"})) do
-        local actor = result.components.Actor
-        if actor and actor.prototypeId == "soul" and self.currentMapType == "village" then
-            self.world:despawn(result.id, "intro_dispatch_complete")
+    for _, result in ipairs(self.world:query({"Position"})) do
+        if result.id ~= playerId then
+            local components = result.components
+            if components.StoryObject or components.Actor or components.InventoryItem then
+                self.world:despawn(result.id, "intro_dispatch_complete")
+            end
         end
     end
     self.world:processDespawns()
-    local fog = self:getSystem("FogOfWar")
-    if fog then fog:update(self.world, 0) end
-    self:refreshStoryScene()
+
+    self.storyAreaStates = {}
+    if not self:_activateOverworld(scene, playerId, nil, position) then
+        self.world:despawn(playerId, "overworld_activation_failed")
+        self.world:processDespawns()
+        self.playerId = nil
+        return false
+    end
+    local area = Overworld.areaAt(position.x, position.y)
+    if area and self.story.walkInto then
+        self.story:walkInto(area)
+    end
+    self._storySceneSignature = nil
     self:updateStoryFocus()
+    return true
+end
+
+function game:_hasNearbyCombatThreat(position)
+    if not position or not self.world then return false end
+    for _, result in ipairs(self.world:query({"Actor", "Position", "AIState"})) do
+        local state = result.components.AIState
+        local target = result.components.Position
+        if state and state.state ~= "idle" and target
+            and math.max(math.abs(target.x - position.x), math.abs(target.y - position.y)) <= 8 then
+            local stats = result.components.Stats
+            if not stats or not stats.current or (stats.current.hp or 0) > 0 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+function game:updateOverworldPosition()
+    if not self.story or self.currentMapType ~= "overworld" then return false end
+    local playerId = self:getPlayerId()
+    local position = playerId and self.world:getComponent(playerId, "Position")
+    if not position then return false end
+
+    local area = Overworld.areaAt(position.x, position.y)
+    if area and area ~= self.story.area and self.story.walkInto then
+        local oldLayout = storySceneLayoutSignature(self.story)
+        if self.story:walkInto(area) then
+            if oldLayout ~= storySceneLayoutSignature(self.story) then
+                self:refreshStoryScene()
+            else
+                self._storySceneSignature = storySceneSignature(self.story) .. "|map=overworld"
+            end
+            self:updateStoryFocus()
+        end
+    end
+
+    if self.story.francisMet or self.story.panel or self:_hasNearbyCombatThreat(position) then
+        return area ~= nil
+    end
+    local francis
+    for _, object in ipairs(self.storyScene and self.storyScene.objects or {}) do
+        if object.id == "francis" then francis = object; break end
+    end
+    if not francis or math.max(math.abs(position.x - francis.x), math.abs(position.y - francis.y)) > 1 then
+        return area ~= nil
+    end
+    if self.inputSystem then
+        self.inputSystem:cancelAim()
+        self.inputSystem:stopAutoMove("francis_encounter")
+    end
+    self.pendingStoryInteraction = nil
+    local tween = self.world:getComponent(playerId, "PositionTween")
+    if tween and tween.active then return true end
+    self:interactStoryObject("francis")
     return true
 end
 
