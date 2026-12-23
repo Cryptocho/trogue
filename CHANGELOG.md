@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 角色移动、攻击与邻近互动朝向
+
+- 影响的文件: `CHANGELOG.md`, `src/content/enemies/bandits/plugin.lua`, `src/main.lua`, `src/systems/render.lua`, `src/ui/story_art.lua`, `tests/test_player_facing.lua`
+- 玩家和敌人按成功移动、位移或攻击目标的左右方向转身；纯纵向动作、等待和受阻移动保留朝向。相邻的村民和剧情人物会转向玩家。
+- 按贴图的原生方向镜像，修正游魂、红衣刀客和两种弓手的朝向；校准两种长矛手的脚底镜像锚点，避免转身时脚底横移。
+- 补充左右与纵向动作、区域往返后保留朝向、贴图镜像和脚底锚点的回归测试。
+
 ### 世界地图的连续像素地貌
 
 - 影响的文件: `CHANGELOG.md`, `src/ui/world_map.lua`, `src/ui/story_view.lua`, `src/ui/story_layout.lua`, `src/assets/ui/world_atlas.png`, `src/assets/ui/world_banner.png` (新建), `src/assets/ui/world_ink.png` (新建), `src/assets/story/world_marks.png` (删除), `tests/test_world_map.lua`

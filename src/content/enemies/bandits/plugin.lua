@@ -5,6 +5,10 @@ local function sprite(index, name, canvas, inkW, inkH)
     return {
         tileIndex = index,
         sprite = "assets/sprites/" .. name .. ".png",
+        nativeFacingRight = name == "bandit_blade_b"
+            or name == "bandit_archer_a" or name == "bandit_archer_b",
+        footPivotX = name == "bandit_spear_a" and 13
+            or name == "bandit_spear_b" and 13.5 or nil,
         drawWidth = canvas * units,
         drawHeight = canvas * units,
         inkWidth = inkW * units,

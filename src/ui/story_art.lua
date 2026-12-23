@@ -8,6 +8,8 @@ local Art = {}
 local floor, sin, pi = math.floor, math.sin, math.pi
 -- The nine 32px guard cels have boots centered at this source-pixel x.
 local GUARD_FOOT_PIVOT_X = 13.5
+-- Every soul palette variant shares a pose looking to the source image's right.
+local SOUL_NATIVE_RIGHT = true
 
 local function feet(tx, ty, ox, oy)
     return (tx - 0.5) * TILE + ox, ty * TILE + oy
@@ -199,7 +201,19 @@ local function campfire(x, y, t)
     effect('dust', x + 3 * sin(t * 3), y - 22 - 18 * rise, 15, 17, 0.65 * sin(pi * rise))
 end
 
-local function resident(game, art, x, y, t)
+local function residentFacing(game, obj)
+    local player = game.playerId and game.world:getComponent(game.playerId, 'Position')
+    if player then
+        local dx, dy = player.x - obj.x, player.y - obj.y
+        if dx ~= 0 and math.max(math.abs(dx), math.abs(dy)) <= 1 then
+            obj.facingRight = dx > 0
+        end
+    end
+    if obj.facingRight == nil then obj.facingRight = false end
+    return obj.facingRight
+end
+
+local function resident(game, art, x, y, t, faceRight)
     local frame, size = 0, 3
     if game.story.area == 'village' and game.story.phase == 'camp' then
         if art == 'elder' then x, y = x + 1, y + 2 end
@@ -216,7 +230,7 @@ local function resident(game, art, x, y, t)
         if cycle < reach * 2 then frame = math.min(cycle, reach * 2 - cycle) end
     end
     shade(x, y - 1, 35, 10, 0.92)
-    stamp(art, x, y, size, frame)
+    stamp(art, x, y, size, frame, nil, faceRight)
     if art == 'hammer' then
         stamp('craft', x, y + 6, 3)
         if frame == 7 or frame == 8 then effect('dust', x, y - 6, 13, 7, 0.95) end
@@ -280,7 +294,7 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
         if art == 'omi' and story.area == 'church' then
             light(x, y - 10, 74, 58, 0.28 * flicker(t))
         end
-        resident(game, art, x, y, t)
+        resident(game, art, x, y, t, residentFacing(game, obj))
     elseif art == 'fire' then
         campfire(x, y, t)
     elseif art == 'table' or art == 'note' then
@@ -307,7 +321,7 @@ function Art.drawSoul(x, y, variant, frame, flip)
     stamp('soul', x, y, 3, (variant - 1) * 16 + frame, 1, flip, 1 - 0.16 * fallen)
 end
 
-local function wolf(game, x, y, ox, oy, action, p)
+local function wolf(game, x, y, ox, oy, action, p, faceRight)
     local cue = game.storyAction
     local sx, sy = 0, 0
     if cue and cue.targetX and cue.targetY then
@@ -316,7 +330,7 @@ local function wolf(game, x, y, ox, oy, action, p)
     end
     local name = action or 'howl'
     local side = math.abs(sx) > 2
-    local flip = side and sx > 0
+    if side then faceRight = sx > 0 end
     local frame = 0
     shade(x, y - 2, 50, 12, 1)
     if action == 'howl' then
@@ -343,15 +357,15 @@ local function wolf(game, x, y, ox, oy, action, p)
     end
     -- The original 64px sprite has an 8px transparent safety border in
     -- every 80px motion cel. The resting position must not jump on attack.
-    stamp(name, x, y + 16 / SCALE, 2, frame, 1, flip)
+    stamp(name, x, y + 16 / SCALE, 2, frame, 1, faceRight == true)
 end
 
-function Art.drawActor(game, id, tx, ty, ox, oy, action, progress, soulVariant, flip)
+function Art.drawActor(game, id, tx, ty, ox, oy, action, progress, soulVariant, faceRight)
     local x, y = feet(tx, ty, ox, oy)
     if id == 'guard' then
         shade(x, y - 1, 35, 10, 0.92)
         stamp('guard', x, y, 3, floor(game.storyClock * 5) % 9,
-            nil, flip, nil, GUARD_FOOT_PIVOT_X)
+            nil, faceRight == true, nil, GUARD_FOOT_PIVOT_X)
     elseif id == 'soul' then
         if intro(game) then return true end
         local player = game.playerId and game.world:getComponent(game.playerId, 'Position')
@@ -359,9 +373,16 @@ function Art.drawActor(game, id, tx, ty, ox, oy, action, progress, soulVariant, 
         local moving = tx % 1 ~= 0 or ty % 1 ~= 0
         local frame = moving and 2 + floor(game.storyClock * 30) % 6
             or floor(game.storyClock * 1.6 + variant * 0.7) % 2
-        Art.drawSoul(x, y, variant, frame, player and tx > player.x)
+        if faceRight == nil then
+            if player then
+                faceRight = player.x > tx
+            else
+                faceRight = SOUL_NATIVE_RIGHT
+            end
+        end
+        Art.drawSoul(x, y, variant, frame, faceRight ~= SOUL_NATIVE_RIGHT)
     elseif id == 'wolf' then
-        wolf(game, x, y, ox, oy, action, progress or 0)
+        wolf(game, x, y, ox, oy, action, progress or 0, faceRight)
     else
         return false
     end

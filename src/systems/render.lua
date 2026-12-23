@@ -17,15 +17,23 @@ local RenderSystem = {
     playerImage = nil,
     quads = {},
     spriteCache = {},
-    playerFlipX = false,
 }
 
 RenderSystem.MISSING_SPRITE = MISSING_SPRITE
 
+function RenderSystem:_setEntityFacing(entityId, facesRight)
+    if not entityId or not self.world then return end
+    if not self.world:hasComponent(entityId, "Player")
+        and not self.world:hasComponent(entityId, "Actor")
+        and not self.world:hasComponent(entityId, "Npc") then
+        return
+    end
+    self.world:setComponent(entityId, "Facing", {right = facesRight == true})
+end
+
 function RenderSystem:init(world)
     self.world = world
     self.spriteCache = {}
-    self.playerFlipX = false
     self._inputSystem, self._mapRenderer = nil, nil
     local okTileset, tileset = pcall(love.graphics.newImage, "assets/tileset.png")
     self.tileset = okTileset and tileset or nil
@@ -67,11 +75,23 @@ function RenderSystem:init(world)
 
     if self.world.eventBus then
         self.world.eventBus:on("MoveSucceeded", function(data)
-            if not data or not data.isPlayer or data.entity == nil
-                or type(data.dx) ~= "number" or data.dx == 0 then
+            if not data or type(data.dx) ~= "number" or data.dx == 0 then
                 return
             end
-            self.playerFlipX = data.dx > 0
+            self:_setEntityFacing(data.entity, data.dx > 0)
+        end, 0)
+        self.world.eventBus:on("AbilityUsed", function(data)
+            if not data or type(data.targetX) ~= "number" then return end
+            local position = self.world:getComponent(data.entity, "Position")
+            if not position or data.targetX == position.x then return end
+            self:_setEntityFacing(data.entity, data.targetX > position.x)
+        end, 0)
+        self.world.eventBus:on("EntityRelocated", function(data)
+            if not data or type(data.fromX) ~= "number"
+                or type(data.toX) ~= "number" or data.fromX == data.toX then
+                return
+            end
+            self:_setEntityFacing(data.entity, data.toX > data.fromX)
         end, 0)
     end
 end
@@ -146,19 +166,20 @@ function RenderSystem.getSpriteDrawPosition(tileX, tileY, drawWidth, drawHeight)
 end
 
 function RenderSystem:drawSpriteAtTile(
-    image, tileX, tileY, drawWidth, drawHeight, offsetX, offsetY, flipX
+    image, tileX, tileY, drawWidth, drawHeight, offsetX, offsetY, flipX, footPivotX
 )
     local width, height, imageWidth, imageHeight =
         spriteDimensions(image, drawWidth, drawHeight)
-    local x, y = RenderSystem.getSpriteDrawPosition(tileX, tileY, width, height)
+    local topX, topY = RenderSystem.getSpriteDrawPosition(tileX, tileY, width, height)
+    local scale = width / imageWidth
+    local pivotX = validDimension(footPivotX) and footPivotX < imageWidth
+        and footPivotX or imageWidth / 2
+    local x = topX + pivotX * scale + (offsetX or 0)
+    local y = topY + height + (offsetY or 0)
     love.graphics.setColor(1, 1, 1, 1)
-    local scaleX = width / imageWidth
-    if flipX then
-        x = x + width
-        scaleX = -scaleX
-    end
-    love.graphics.draw(image, x + (offsetX or 0), y + (offsetY or 0), 0,
-        scaleX, height / imageHeight)
+    local scaleX = flipX and -scale or scale
+    love.graphics.draw(image, x, y, 0, scaleX, height / imageHeight,
+        pivotX, imageHeight)
     return width, height
 end
 
@@ -185,7 +206,8 @@ function RenderSystem:_drawEntityGraphic(tileX, tileY, offsetX, offsetY, rendera
     if sprite then
         self:_drawContactShadow(tileX, tileY, offsetX, offsetY, renderable)
         self:drawSpriteAtTile(sprite, tileX, tileY, renderable.drawWidth,
-            renderable.drawHeight, offsetX, offsetY, isPlayer and renderable.flipX)
+            renderable.drawHeight, offsetX, offsetY, renderable.flipX,
+            renderable.footPivotX)
         return
     end
 
@@ -196,7 +218,8 @@ function RenderSystem:_drawEntityGraphic(tileX, tileY, offsetX, offsetY, rendera
         local token = self:getSprite("assets/ui/insignia_helmet.png")
         if token then
             local size = 32 * 2 / Viewport.WORLD_SCALE
-            self:drawSpriteAtTile(token, tileX, tileY, size, size, offsetX, offsetY)
+            self:drawSpriteAtTile(token, tileX, tileY, size, size, offsetX, offsetY,
+                renderable.flipX)
             return
         end
     end
@@ -205,9 +228,15 @@ function RenderSystem:_drawEntityGraphic(tileX, tileY, offsetX, offsetY, rendera
             self.playerDrawW, self.playerDrawH, offsetX, offsetY, renderable.flipX)
     elseif self.tileset and self.quads[renderable.tileIndex] then
         local worldX, worldY = Coordinates.tileToWorld(tileX, tileY)
+        local drawX = worldX + (offsetX or 0)
+        local scaleX = 1
+        if renderable.flipX then
+            drawX = drawX + Config.TILE_SIZE
+            scaleX = -1
+        end
         love.graphics.setColor(1, 1, 1, 1)
         love.graphics.draw(self.tileset, self.quads[renderable.tileIndex],
-            worldX + (offsetX or 0), worldY + (offsetY or 0))
+            drawX, worldY + (offsetY or 0), 0, scaleX, 1)
     elseif isPlayer then
         local worldX, worldY = Coordinates.tileToWorld(tileX, tileY)
         love.graphics.setColor(0, 1, 1, 1)
@@ -307,11 +336,15 @@ end
 function RenderSystem:getEntityPositions(world)
     local entityList = {}
     local entities = world:query({"Position", "Renderable"})
+    local players = world:query({"Player", "Position"})
+    local playerPosition = players[1] and players[1].components.Position
 
     for _, result in ipairs(entities) do
         local pos = result.components.Position
         local renderable = result.components.Renderable
         local tween = result.components.PositionTween
+        local isPlayer = result.components.Player ~= nil
+        local facing = result.components.Facing
 
         if (result.components.Player or result.components.Actor or result.components.Npc)
             and pos and renderable then
@@ -321,19 +354,40 @@ function RenderSystem:getEntityPositions(world)
             else
                 renderX, renderY = pos.x, pos.y
             end
+            local faceRight
+            if facing and type(facing.right) == "boolean" then
+                faceRight = facing.right
+            elseif isPlayer then
+                faceRight = false
+            end
+            if result.components.Npc and not result.components.Actor and playerPosition then
+                local dx, dy = playerPosition.x - pos.x, playerPosition.y - pos.y
+                if dx ~= 0 and math.max(math.abs(dx), math.abs(dy)) <= 1 then
+                    local facesRight = dx > 0
+                    if not facing or facing.right ~= facesRight then
+                        self:_setEntityFacing(result.id, facesRight)
+                    end
+                    faceRight = facesRight
+                end
+            end
+            local flipX = faceRight ~= nil
+                and (faceRight ~= (renderable.nativeFacingRight == true))
+                or false
             table.insert(entityList, {
                 entityId = result.id,
                 renderX = renderX,
                 renderY = renderY,
                 logicX = pos.x,
                 logicY = pos.y,
-                isPlayer = result.components.Player ~= nil,
+                isPlayer = isPlayer,
                 isNpc = result.components.Npc ~= nil,
-                flipX = result.components.Player ~= nil and self.playerFlipX or false,
+                flipX = flipX,
+                faceRight = faceRight,
                 tileIndex = renderable.tileIndex,
                 sprite = renderable.sprite,
                 drawWidth = renderable.drawWidth,
                 drawHeight = renderable.drawHeight,
+                footPivotX = renderable.footPivotX,
                 inkWidth = renderable.inkWidth,
                 inkHeight = renderable.inkHeight,
             })

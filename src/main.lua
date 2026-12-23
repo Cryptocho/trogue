@@ -1045,7 +1045,7 @@ function love.draw()
                 local drawn = StoryArt.drawActor(
                     game, actorId, entity.renderX, entity.renderY, offsetX, offsetY,
                     entity.action, entity.progress, soulVariant,
-                    entity.isPlayer and entity.flipX)
+                    entity.faceRight)
                 if drawn ~= true then
                     renderSystem:drawSingleEntity(entity, offsetX, offsetY, fogOfWar)
                 end
