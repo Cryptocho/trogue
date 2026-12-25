@@ -430,6 +430,17 @@ local function spawnForestSnare(world, position)
     if position then world:spawn({Position = copyTable(position), Trap = {damage = 8}}) end
 end
 
+local function spawnStoryTraps(world, traps)
+    for _, trap in ipairs(traps or {}) do
+        world:spawn({
+            Position = {x = trap.x, y = trap.y},
+            Trap = {
+                damage = trap.damage or 12, hidden = true, detected = false, art = "oak_trap",
+            },
+        })
+    end
+end
+
 function game:generateForestCandidate()
     local FOREST_GENERATION_ATTEMPTS = 5
     local lastReason = "unknown generation failure"
@@ -1060,7 +1071,7 @@ function love.draw()
                 if storyVisible(pos.x, pos.y) then protect(pos.x, pos.y) end
             end
             for _, object in ipairs(storyObjects) do
-                if object.interactive and object.x and object.y
+                if not object.hidden and object.interactive and object.x and object.y
                     and storyVisible(object.x, object.y) then
                     protect(object.x, object.y, object.drawWidth, object.drawHeight, object.y)
                 end
@@ -1079,10 +1090,12 @@ function love.draw()
                 table.insert(treesByY[y], tree)
             end
             for _, object in ipairs(storyObjects) do
-                local y = object.sortY or object.y
-                if y then
-                    if not objectsByY[y] then objectsByY[y] = {}; allY[y] = true end
-                    table.insert(objectsByY[y], object)
+                if not object.hidden then
+                    local y = object.sortY or object.y
+                    if y then
+                        if not objectsByY[y] then objectsByY[y] = {}; allY[y] = true end
+                        table.insert(objectsByY[y], object)
+                    end
                 end
             end
             for _, entity in ipairs(entities) do
@@ -1589,6 +1602,7 @@ function game:arriveStoryArea(area, options)
     else
         spawnStoryObjects(self.world, scene.objects)
         spawnStoryActors(self.prototypes, scene.enemies)
+        spawnStoryTraps(self.world, scene.traps)
         if generated then spawnForestSnare(self.world, generated.snare) end
         if scene.bossSpawn then
             local bossId = self.prototypes:spawn("mad_blue_wolf", {
@@ -1636,7 +1650,7 @@ function game:updateStoryFocus()
     local fog = self:getSystem("FogOfWar")
     local safeVillage = self.currentMapType == "village"
     for _, object in ipairs(self.storyScene.objects or {}) do
-        if object.interactive == true then
+        if object.hidden ~= true and object.interactive == true then
             local distance = math.max(math.abs(position.x - object.x), math.abs(position.y - object.y))
             local visible = safeVillage or not fog or fog:isVisible(object.x, object.y)
             if visible and distance <= 1 and (not best or distance < bestDistance
@@ -1657,6 +1671,7 @@ function game:handleStoryCommand(command)
     if command.type == "rest" then return self:restAtStoryService(command) end
     if command.type == "drink_well" then return self:drinkStoryWell(command) end
     if command.type == "attack_story_unit" then return self:attackStoryUnit(command.id) end
+    if command.type == "oak_body_loot" then return self:lootOakBody(command.bodyId) end
     if command.type == "travel" then
         local arrived, reason = self:arriveStoryArea(command.area)
         if arrived then return true end
@@ -1708,6 +1723,72 @@ function game:addPlayerItem(itemId)
         itemDef.gridWidth, itemDef.gridHeight)
     if not key then return false, "背包已满" end
     return true
+end
+
+function game:lootOakBody(bodyId)
+    if not self.story or self.currentMapType ~= "oak_hollow" or not self.storyScene then
+        return false
+    end
+    local body
+    for _, object in ipairs(self.storyScene.objects or {}) do
+        if object.id == bodyId then body = object; break end
+    end
+    local function result(text)
+        self.story.panel = {
+            kind = "inspect", title = "村民尸体", text = text,
+            choices = {{id = "close", label = "离开"}},
+            selected = 1, context = "oak_body_loot_result",
+        }
+        return true
+    end
+    if not body or not body.loot then return false end
+    if body.lootClaimed then
+        return result("这具尸体已经搜过，身上没有剩下的东西。")
+    end
+
+    local playerId = self:getPlayerId()
+    local inventorySystem = self:getSystem("InventorySystem")
+    local inventory = playerId and self.world:getComponent(playerId, "Inventory")
+    if not inventory or not inventorySystem then
+        return result("你一时无法收好遗物；尸体上的东西仍未被动过。")
+    end
+
+    -- Stage every item in a copy first. If any one cannot fit, neither gold
+    -- nor the other item is awarded and the corpse remains searchable.
+    local staged = copyTable(inventory)
+    local itemIds = {body.loot.gear}
+    if body.loot.letter then itemIds[#itemIds + 1] = "quest_solby_letter" end
+    local definitions = {}
+    for _, itemId in ipairs(itemIds) do
+        local definition = inventorySystem:getItemDef(itemId)
+        if not definition then
+            return result("遗物的保存方式出了问题；尸体上的东西仍未被动过。")
+        end
+        local row, col = inventorySystem:findFreeSlot(staged, definition.gridWidth, definition.gridHeight)
+        if not row then
+            return result("背包放不下这些遗物。尸体上的物品和金币都还留着；腾出空间后可以再搜一次。")
+        end
+        local key = inventorySystem:placeItem(
+            staged, itemId, row, col, definition.gridWidth, definition.gridHeight)
+        if not key then
+            return result("背包放不下这些遗物。尸体上的物品和金币都还留着；腾出空间后可以再搜一次。")
+        end
+        definitions[#definitions + 1] = definition
+    end
+
+    self.world:setComponent(playerId, "Inventory", staged)
+    self.story.gold = (self.story.gold or 0) + (body.loot.gold or 0)
+    body.lootClaimed = true
+    local state = self.storyAreaStates and self.storyAreaStates.oak_hollow
+    if state then state.scene = copyTable(self.storyScene) end
+
+    local gear = definitions[1]
+    local level = gear.level or body.loot.level or 1
+    local gearName = require("src.ui.names").item(gear.id)
+    local message = "你从尸体上找到" .. gearName .. "（Lv." .. tostring(level) .. "）和 "
+        .. tostring(body.loot.gold or 0) .. " G。"
+    if body.loot.letter then message = message .. " 还找到了一封索尔比的书信，已经放进背包。" end
+    return result(message)
 end
 
 function game:purchaseStoryWeapon(command)
@@ -1826,6 +1907,71 @@ function game:attackStoryUnit(id)
         targetY = object.y,
     })
     return StoryNeutralUnits.isHostile(self.story, id)
+end
+
+function game:searchNearby()
+    local playerId = self:getPlayerId()
+    local turn = self.turnSystem
+    local position = playerId and self.world:getComponent(playerId, "Position")
+    if not self.story or not position or not turn or not turn:isInputAllowed() then return false end
+    if self.inputSystem and self.inputSystem._checkWaitControl
+        and not self.inputSystem:_checkWaitControl(playerId, "wait") then
+        return false
+    end
+
+    local fog = self:getSystem("FogOfWar")
+    local radius = 5
+    local function nearby(x, y)
+        return math.max(math.abs(position.x - x), math.abs(position.y - y)) <= radius
+            and (not fog or fog:isVisible(x, y))
+    end
+
+    local traps = {}
+    for _, result in ipairs(self.world:query({"Position", "Trap"})) do
+        local trap = result.components.Trap
+        local trapPos = result.components.Position
+        if trap and trap.hidden == true and trap.detected ~= true
+            and not result.components.ShouldDespawn and nearby(trapPos.x, trapPos.y) then
+            traps[#traps + 1] = result.id
+        end
+    end
+    local door
+    if self.currentMapType == "oak_hollow" then
+        for _, object in ipairs(self.storyScene and self.storyScene.objects or {}) do
+            if object.id == "oak_hidden_door" and object.hidden == true
+                and nearby(object.x, object.y) then
+                door = object
+                break
+            end
+        end
+    end
+
+    if not turn:consumePlayerAction({entity = playerId, action = "search"}) then return false end
+    for _, entityId in ipairs(traps) do
+        local trap = self.world:getComponent(entityId, "Trap")
+        if trap then trap.detected = true end
+    end
+    if door then
+        door.hidden = false
+        door.discovered = true
+        local state = self.storyAreaStates and self.storyAreaStates.oak_hollow
+        if state then state.scene = copyTable(self.storyScene) end
+    end
+
+    local found = #traps + (door and 1 or 0)
+    local feedback = self.combatFeedback
+    if feedback and feedback.addLog then
+        if found == 0 then
+            feedback:addLog("你仔细探查四周，没有发现新的踪迹。")
+        else
+            local details = {}
+            if #traps > 0 then details[#details + 1] = "铁刺陷阱 " .. #traps .. " 处" end
+            if door then details[#details + 1] = "石门 1 道" end
+            feedback:addLog("探查：" .. table.concat(details, "、") .. "。")
+        end
+    end
+    self:updateStoryFocus()
+    return true, {traps = #traps, door = door ~= nil}
 end
 
 function game:drinkStoryWell(command)
@@ -1989,7 +2135,7 @@ function game:interactStoryObject(id)
     end
     local playerId = self:getPlayerId()
     local position = playerId and self.world:getComponent(playerId, "Position")
-    if not object or not object.interactive or not position
+    if not object or object.hidden == true or not object.interactive or not position
         or math.max(math.abs(position.x - object.x), math.abs(position.y - object.y)) > 1 then
         return false
     end
@@ -2012,7 +2158,10 @@ function game:approachStoryObject(id)
     if not self.story or not self.inputSystem or not id then return false end
     local object
     for _, candidate in ipairs(self.storyScene and self.storyScene.objects or {}) do
-        if candidate.id == id and candidate.interactive then object = candidate; break end
+        if candidate.id == id and candidate.hidden ~= true and candidate.interactive then
+            object = candidate
+            break
+        end
     end
     if not object then return false end
     if object.neutral and StoryNeutralUnits.isHostile(self.story, object.id) then return false end
@@ -2050,7 +2199,7 @@ function game:updatePendingStoryInteraction()
     for _, candidate in ipairs(self.storyScene and self.storyScene.objects or {}) do
         if candidate.id == pendingId then object = candidate; break end
     end
-    if not position or not object then
+    if not position or not object or object.hidden == true then
         self.pendingStoryInteraction = nil
         return false
     end
@@ -2214,6 +2363,7 @@ function love.keypressed(key, scancode, isrepeat)
             return
         end
         if key == "j" then game:openStoryJournal(); return end
+        if key == "r" then game:searchNearby(); return end
         if key == "f" then
             game:updateStoryFocus()
             if game.storyFocus then game:interactStoryObject(game.storyFocus.id) end

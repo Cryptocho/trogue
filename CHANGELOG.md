@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 橡木洞石造地宫与探查
+
+- 影响的文件: `CHANGELOG.md`, `SPEC.md`,
+  `src/assets/story/oak_body.png` (新建), `src/assets/story/oak_door.png` (新建), `src/assets/story/oak_ground.png`, `src/assets/story/oak_letter.png` (新建), `src/assets/story/oak_search.png` (新建), `src/assets/story/oak_trap.png` (新建),
+  `src/content/areas/oak_hollow/plugin.lua`, `src/core/story_controls.lua`, `src/data/definitions/item.lua`, `src/main.lua`, `src/systems/render.lua`, `src/ui/names.lua`, `src/ui/skin.lua`, `src/ui/story_art.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`,
+  `tests/test_icon_registry.lua`, `tests/test_inventory_view.lua`, `tests/test_oak_hollow.lua`, `tests/test_sprite_render.lua`, `tests/test_story_view.lua`
+- 橡木洞的树洞入口通往石造地宫，12 只游魂分布在房间和走廊。保留「林间低语」的伐木斧和木柴捆线索。
+- 三具村民尸体各可搜出一件随机的 1–2 级装备和 0–20 G；其中随机一具另有任务物品「索尔比的书信」。返回地宫不会重新生成遗物，暂不加入贵重物品。
+- 按 R 或点击 HUD 的「探查」消耗 1 回合，只揭示半径 5 格内当前可见的隐蔽物。地宫有 4 处会造成伤害的陷阱和一道隐蔽石门；石门发现后仍无法开启，探查结果往返保留。
+
 ### 索尔比村外林地的湖与绕行路线
 
 - 影响的文件: `CHANGELOG.md`, `src/story/overworld.lua`, `src/systems/map_renderer.lua`, `src/ui/story_art.lua`, `src/assets/story/wild_lake.png` (新建), `src/assets/story/wild_reeds.png` (新建), `src/assets/story/wild_rock.png` (新建), `tests/test_overworld_land.lua`

@@ -103,11 +103,15 @@ local function balance(story)
 end
 
 local function plate(game, obj)
-    if not obj.interactive or obj.id == 'fire' then return end
+    if obj.hidden or not obj.interactive or obj.id == 'fire' then return end
     if game.currentMapType == 'overworld' or game.story.area == 'church' then
         local fog = game:getSystem('FogOfWar')
         if fog and not fog:isVisible(obj.x, obj.y) then return end
-    elseif game.story.area ~= 'village' then return end
+    elseif game.story.area ~= 'village' and game.story.area ~= 'oak_hollow' then return end
+    if game.story.area == 'oak_hollow' then
+        local fog = game:getSystem('FogOfWar')
+        if fog and not fog:isVisible(obj.x, obj.y) then return end
+    end
     local x = floor(1280 + (obj.x - game.lastCameraX) * 80)
     local y = floor(720 + (obj.y - game.lastCameraY) * 80) - 103
     local w = Skin.getFont(21):getWidth(obj.label) + 36
@@ -128,6 +132,10 @@ local function pointInObject(game, obj, x, y)
         return x >= cx - 120 and x < cx + 120 and y >= cy - 120 and y < cy + 40
     elseif obj.id == 'well' then
         return x >= cx - 80 and x < cx + 80 and y >= cy - 155 and y < cy + 44
+    elseif obj.art == 'oak_body' then
+        return x >= cx - 48 and x < cx + 48 and y >= cy - 32 and y < cy + 40
+    elseif obj.art == 'oak_door' and not obj.hidden then
+        return x >= cx - 80 and x < cx + 80 and y >= cy - 120 and y < cy + 40
     end
     return false
 end
@@ -137,15 +145,18 @@ end
 function View.pickObject(game, x, y)
     if not game.storyScene or not game.lastCameraX or not game.lastCameraY or Layout.aiming(game) then return end
     for _, obj in ipairs(game.storyScene.objects) do
-        if Layout.contains(plate(game, obj), x, y) then return obj.id end
-        if pointInObject(game, obj, x, y) then return obj.id end
+        if not obj.hidden then
+            if Layout.contains(plate(game, obj), x, y) then return obj.id end
+            if pointInObject(game, obj, x, y) then return obj.id end
+        end
     end
 end
 
 local function nameplates(v)
     local game = v.game
     local inOverworld = game.currentMapType == 'overworld'
-    if not inOverworld and v.story.area ~= 'village' and v.story.area ~= 'church' then return end
+    if not inOverworld and v.story.area ~= 'village' and v.story.area ~= 'church'
+        and v.story.area ~= 'oak_hollow' then return end
     if not game.lastCameraX or not game.storyScene then return end
     if v.story.area == 'church' then
         local map, fog = game:getSystem('MapRenderer'), game:getSystem('FogOfWar')
@@ -160,7 +171,7 @@ local function nameplates(v)
         end
     end
     for _, obj in ipairs(game.storyScene.objects) do
-        local r = plate(game, obj)
+        local r = not obj.hidden and plate(game, obj) or nil
         if r then
             local close = game.storyFocus and game.storyFocus.id == obj.id
             local hover = Layout.contains(r, v.mx, v.my) or pointInObject(game, obj, v.mx, v.my)
@@ -195,6 +206,14 @@ local function hud(v)
     end
     if not inThorsby then shortcut('map', 'M  地图') end
     shortcut('journal', 'J  札记')
+    local search = v.controls.search
+    if search then
+        local hover = v.hover == 'search'
+        Skin.drawSoftPlate(search.x, search.y, search.w, search.h, hover and 0.94 or 0.76)
+        art('oak_search', search.x + 12, search.y + 12, 2, hover and 1 or 0.86)
+        text('R  探查', search.x + 56, search.y + 16, search.w - 62, 23,
+            hover and P.focus or P.text, 'left', true)
+    end
     if v.controls.interact then
         local r = v.controls.interact
         Skin.drawSoftPlate(r.x, r.y, r.w, r.h, 0.94)
@@ -236,6 +255,10 @@ local function inspectArt(v, x, y)
         centered('old_bridge/francis', x + 192, y + 192, 6, 0)
     elseif p.context == 'oak_hatchet' or p.context == 'oak_bundle' then
         centered(p.context, x + 192, y + 192, 10)
+    elseif p.context == 'oak_body' or p.context == 'oak_body_loot_result' then
+        centered('oak_body', x + 192, y + 192, 5)
+    elseif p.context == 'oak_sealed_door' then
+        centered('oak_door', x + 192, y + 192, 5)
     elseif p.context == 'well' then
         centered('well', x + 192, y + 192, 4)
     elseif p.kind == 'inspect' then

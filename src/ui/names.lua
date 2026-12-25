@@ -10,6 +10,7 @@ Names.ITEM = {
     weapon_iron_sword = "铁剑", consumable_bandage = "绷带", consumable_health_potion = "生命药水",
     consumable_energy_potion = "能量药水", equipment_leather_armor = "皮甲",
     equipment_iron_helmet = "铁盔", equipment_chainmail = "锁子甲",
+    quest_solby_letter = "索尔比的书信",
 }
 Names.RARITY = {common = "普通", uncommon = "精良", rare = "稀有"}
 Names.ACTOR = {

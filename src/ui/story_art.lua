@@ -469,6 +469,11 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
     elseif body[art] then
         shade(x, y - 6, 52, 21, 0.8)
         stamp(art, x, y + 2, 3, nil, 1, false, 1 - mist)
+    elseif art == 'oak_body' then
+        shade(x, y - 4, 64, 20, 0.82 * (1 - mist))
+        stamp(art, x, y, 3, nil, 1 - mist)
+    elseif art == 'oak_door' then
+        stamp(art, x, y, 5, nil, 1 - mist)
     else
         prop(art, obj, x, y, t, protected, mist, overworld)
     end

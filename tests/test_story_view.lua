@@ -136,4 +136,75 @@ return function(register)
         _G.love = previousLove
         if not ok then error(err, 0) end
     end)
+
+    register("oak body and discovered-door click bounds include their rendered lower half", function()
+        local modules = {
+            "src.ui.skin", "src.ui.story_images", "src.ui.story_layout", "src.ui.world_map",
+            "src.ui.viewport", "src.ui.names", "src.ui.story_cutscene", "src.core.content",
+            "src.config", "src.ui.layout_2k",
+        }
+        local previous, previousView = {}, package.loaded["src.ui.story_view"]
+        local previousLove = rawget(_G, "love")
+        for _, name in ipairs(modules) do previous[name] = package.loaded[name] end
+        local skin = {
+            PAL = {},
+            getFont = function(size)
+                return {getWidth = function(_, value) return #value * size end}
+            end,
+        }
+        local layout = {
+            aiming = function() return false end,
+            contains = function(rect, x, y)
+                return rect and x >= rect.x and x < rect.x + rect.w
+                    and y >= rect.y and y < rect.y + rect.h
+            end,
+        }
+        local stubs = {
+            ["src.ui.skin"] = skin,
+            ["src.ui.story_images"] = {},
+            ["src.ui.story_layout"] = layout,
+            ["src.ui.world_map"] = {sites = {}},
+            ["src.ui.viewport"] = {},
+            ["src.ui.names"] = {},
+            ["src.ui.story_cutscene"] = {},
+            ["src.core.content"] = {get = function() return {areas = {}} end},
+            ["src.config"] = {},
+            ["src.ui.layout_2k"] = {},
+        }
+        for name, module in pairs(stubs) do package.loaded[name] = module end
+        package.loaded["src.ui.story_view"] = nil
+        _G.love = {}
+
+        local ok, err = pcall(function()
+            local view = require("src.ui.story_view")
+            local game = {
+                currentMapType = "oak_hollow",
+                story = {area = "oak_hollow"},
+                lastCameraX = 5,
+                lastCameraY = 5,
+                storyScene = {objects = {
+                    {id = "body", art = "oak_body", x = 5, y = 5,
+                        interactive = true, label = "村民尸体"},
+                    {id = "door", art = "oak_door", x = 10, y = 10,
+                        interactive = true, hidden = false, label = "石门"},
+                }},
+                getSystem = function()
+                    return {isVisible = function() return true end}
+                end,
+            }
+            assert(view.pickObject(game, 1280, 740) == "body",
+                "body art remains clickable below its cell center")
+            assert(view.pickObject(game, 1680, 1140) == "door",
+                "door art remains clickable to the wall's bottom edge")
+            assert(view.pickObject(game, 1280, 761) == nil,
+                "body clicks stop at the actual sprite edge")
+            assert(view.pickObject(game, 1680, 1161) == nil,
+                "door clicks stop below the wall's bottom edge")
+        end)
+
+        package.loaded["src.ui.story_view"] = previousView
+        for _, name in ipairs(modules) do package.loaded[name] = previous[name] end
+        _G.love = previousLove
+        if not ok then error(err, 0) end
+    end)
 end

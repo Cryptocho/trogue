@@ -622,11 +622,16 @@ return function(register)
 
     register("every item definition still resolves its own icon path", function()
         for id, def in pairs(ItemDef.builtin) do
-            assertTrue(type(def.icon) == "string" and def.icon:find("item_" .. id, 1, true) ~= nil,
-                id .. " must own an icon named after it")
-            assertTrue(type(def.dropSprite) == "string"
-                and def.dropSprite:find("ground/item_" .. id, 1, true) ~= nil,
-                id .. " must own a ground icon")
+            if id == "quest_solby_letter" then
+                assertEqual(def.icon, "assets/story/oak_letter.png")
+                assertEqual(def.dropSprite, "assets/story/oak_letter.png")
+            else
+                assertTrue(type(def.icon) == "string" and def.icon:find("item_" .. id, 1, true) ~= nil,
+                    id .. " must own an icon named after it")
+                assertTrue(type(def.dropSprite) == "string"
+                    and def.dropSprite:find("ground/item_" .. id, 1, true) ~= nil,
+                    id .. " must own a ground icon")
+            end
         end
     end)
 

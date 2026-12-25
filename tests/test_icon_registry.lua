@@ -33,7 +33,7 @@ local function readFile(path)
 end
 
 return function(register)
-    register("every built-in item owns a distinct 32x32 alpha icon", function()
+    register("every built-in item owns a distinct authored-size alpha icon", function()
         local seen = {}
         local count = 0
         for id, def in pairs(ItemDef.builtin) do
@@ -41,8 +41,10 @@ return function(register)
             local path = "src/" .. def.icon
             local header = readPngHeader(path)
             assertTrue(header ~= nil, id .. " icon is missing: " .. path)
-            assertTrue(header.width == 32 and header.height == 32,
-                id .. " icon must be 32x32, got " .. header.width .. "x" .. header.height)
+            local expectedSize = id == "quest_solby_letter" and 16 or 32
+            assertTrue(header.width == expectedSize and header.height == expectedSize,
+                id .. " icon must be " .. expectedSize .. "x" .. expectedSize .. ", got "
+                    .. header.width .. "x" .. header.height)
             assertTrue(header.colourType == 6, id .. " icon must be RGBA")
             local data = readFile(path)
             assertTrue(seen[data] == nil, id .. " icon duplicates another item icon")

@@ -23,9 +23,11 @@ The camp is an available destination and encounter, not a finished questline. Th
 
 ### 橡木洞 — the hollow oak
 
-From the camp, the player can travel into a vast hollow oak and return to Thorsby. Inside, roots divide the floor into branching passages and narrow approaches. The player can scout a way around a group of 游魂 or draw them into a bottleneck. The same ground, discoveries and surviving enemies await a returning player.
+From the camp, the player can travel to the hollow oak and return to Thorsby. The tree is just the entrance: vines trail into the first chamber, then give way to a stone dungeon. A dozen 游魂 roam its rooms and narrow passages.
 
-A dropped hatchet and a bundle deeper inside give the player evidence of the woodcutters' passage. These are leads for 林间低语, not a verdict on the missing villagers or a resolution of the elder's later job.
+A dropped hatchet and a bundle deeper inside are clues for 林间低语. Three dead villagers can be searched for random level 1–2 equipment and 0–20 G each. One randomly chosen body also holds the quest item 索尔比的书信. Returning does not reroll loot or revive enemies. Low-tier valuables and the elder's quest resolution are deferred.
+
+Every starting character has the active skill 探查. It reveals nearby concealed traps and a hidden stone door. Discoveries persist across visits. The door cannot be opened yet.
 
 ## M5.1 — A voice among the ruins
 

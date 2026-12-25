@@ -76,6 +76,10 @@ return function(register)
         local world = require("src.core.ecs").createWorld()
         world:spawn({Position = {x = 2, y = 3}, Trap = {}})
         world:spawn({Position = {x = 3, y = 3}, Trap = {}})
+        world:spawn({Position = {x = 4, y = 3}, Trap = {hidden = true}})
+        world:spawn({Position = {x = 5, y = 3}, Trap = {
+            hidden = true, detected = true, art = "oak_trap",
+        }})
         local draws = {}
         local env = {}
         for key, value in pairs(_G) do env[key] = value end
@@ -87,14 +91,15 @@ return function(register)
         }}
         local renderer = assert(loadfile("src/systems/render.lua", "t", env))()
         renderer.getSprite = function(_, path)
-            assertEqual(path, "assets/sprites/forest_snare.png")
+            assert(path == "assets/sprites/forest_snare.png"
+                or path == "assets/story/oak_trap.png", "trap should use its authored art")
             return {}
         end
-        local fog = {isVisible = function(_, x) return x == 2 end}
+        local fog = {isVisible = function(_, x) return x == 2 or x == 4 or x == 5 end}
         local count, protected = renderer:drawGroundItems(world, 4, -1, fog)
         assertEqual(count, 0, "traps are not loot")
-        assertEqual(#draws, 1)
-        assertEqual(#protected, 1, "unseen traps cannot fade the canopy")
+        assertEqual(#draws, 2, "the concealed trap stays hidden while a detected one renders")
+        assertEqual(#protected, 2, "concealed traps do not clear the canopy")
         local draw, box = draws[1], protected[1]
         assertEqual(draw.sx * 5, 2)
         assertEqual(draw.sy * 5, 2)
@@ -104,6 +109,7 @@ return function(register)
         assertEqual(box.h * 5, 32)
         assertEqual(box.x + box.w / 2, 28)
         assert(box.y > 31 and box.y + box.h < 47, "trap sits inside the tile, not on the next row")
+        assertEqual(draws[2].sx * 5, 3, "oak spikes render at their authored three-pixel scale")
     end)
 
     register("depth follows interpolated feet before the tree row is reached", function()

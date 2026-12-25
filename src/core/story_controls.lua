@@ -105,6 +105,7 @@ function Controls.attach(game)
         if kind == "back" then return self:backStoryPanel() end
         if kind == "journal" then return self:openStoryJournal() end
         if kind == "map" then return self:openStoryMap() end
+        if kind == "search" then return self:searchNearby() end
         if kind == "interact" then
             local focus = self.storyFocus
             return focus and self:interactStoryObject(focus.id) or false
