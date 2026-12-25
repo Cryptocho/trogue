@@ -7,7 +7,7 @@ All notable changes to this project will be documented in this file.
 ### 中立单位战斗与一回合敌意过渡
 
 - 影响的文件: `CHANGELOG.md`, `SPEC.md`, `src/core/hostility.lua` (新建), `src/story/neutral_units.lua` (新建), `src/story/road_services.lua`, `src/story/prologue.lua`, `src/main.lua`, `src/systems/ai.lua`, `src/systems/input.lua`, `src/systems/movement.lua`, `src/ui/story_art.lua`, `tests/test_overworld_runtime.lua`, `tests/test_road_services.lua`
-- 弗诺西斯与城镇、村庄的剧情 NPC（卫兵、领主、村民、村长、奥米乌斯、铁匠、木匠、难民）作为中立单位：玩家可以正常攻击他们，第一击造成真实伤害且不会立刻遭到还击。
+- 弗诺西斯与城镇、村庄的剧情 NPC（卫兵、领主、村民、村长、奥米乌斯、铁匠、木匠、难民）作为中立单位：玩家可以正常攻击他们，首击仍按常规伤害结算（计算防御与减伤，并非真实伤害）且不会立刻遭到还击。
 - 被攻击的中立单位立即出现敌意并停止提供对话或服务，但需要经过一个回合的过渡才会进入战斗；战斗开始后按通用 AI 追击并还击。死亡状态在场景刷新与区域往返后保留，不会复活。
 - 弗诺西斯不再通过对话选项秒杀玩家；「拔剑攻击」改为执行一次普通先手攻击并触发上述敌意过渡。未激怒的中立单位不计入自动行走、休息和借机攻击的敌意判定；被激怒后进入战斗。
 - 战斗反馈沿用顶部敌意标记，中立单位移动时世界同步绘制位置。补充弗朗西斯首击与延迟还手、城镇守卫及死亡持久化回归测试。

@@ -128,7 +128,7 @@ The forest varies between runs. Within a run, the bends in the path, individual 
 
 The old stone bridge crosses the river that separates Thorsby and Rothenforst. 「深红」弗诺西斯 (Francis) rests by the parapet. He looks tired and unkempt, but is an upright veteran Church knight sent to guard remote towns. His relic, 烬炎残片, grants great fire power at the cost of burning its bearer to death; the bridge encounter does not require an explanation or display of it.
 
-On approaching, the player can talk or choose to attack. Francis greets a traveler and gives directions to Rothenforst. Attacking him, or any neutral town/village NPC, lands a free first strike while they are neutral. They become hostile immediately but spend one turn transitioning before joining combat on the next enemy phase. Hostile or dead neutral units refuse dialogue and services, and dead units stay dead across scene refreshes and travel. Talking does not start combat and is not a condition for crossing.
+On approaching, the player can talk or choose to attack. Francis greets a traveler and gives directions to Rothenforst. Attacking him, or any neutral town/village NPC, lands an ordinary first strike while they are neutral — normal damage rules still apply, including defense and damage reduction. They become hostile immediately but spend one turn transitioning before joining combat on the next enemy phase. Hostile or dead neutral units refuse dialogue and services, and dead units stay dead across scene refreshes and travel. Talking does not start combat and is not a condition for crossing.
 
 ### Rothenforst (红林前哨)
 
