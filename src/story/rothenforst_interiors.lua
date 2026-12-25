@@ -29,7 +29,7 @@ local AREAS = {
             {5, 8, 2, 3},   -- anvil and stump
             {7, 8, 1, 1},   -- anvil horn
             {14, 6, 2, 5},  -- workbench
-            {2, 12, 2, 4},  -- stacked timber
+            {2, 13, 2, 3},  -- stacked timber
             {4, 13, 3, 3},  -- coal sacks
             {12, 12, 4, 4}, -- barrels
         },
@@ -66,7 +66,7 @@ local AREAS = {
         returnPos = {x = 354, y = 24},
         merchant = {x = 8, y = 7},
         blocked = {
-            {2, 4, 6, 2},   -- counter with ledger and scales
+            {2, 4, 6, 3},   -- counter top and front cabinet
             {12, 4, 4, 2},  -- round shield display
             {2, 7, 4, 4},   -- axe rack
             {14, 6, 2, 5},  -- helmet and armor stand

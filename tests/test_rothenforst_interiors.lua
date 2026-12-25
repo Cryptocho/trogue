@@ -99,6 +99,20 @@ return function(register)
         end
     end)
 
+    register("interior blockers match painted counter fronts and keep open floor clear", function()
+        local blacksmith = assert(Interiors.buildScene("rothenforst_blacksmith"))
+        assert(blacksmith.mapData[12]:sub(2, 3) == "..",
+            "the floor strip above the timber stack must stay walkable")
+        assert(blacksmith.mapData[13]:sub(2, 3) == "##",
+            "the timber stack itself must block movement")
+
+        local weapons = assert(Interiors.buildScene("rothenforst_weapons"))
+        assert(weapons.mapData[6]:sub(2, 7) == "######",
+            "the painted counter base must block the full row")
+        assert(weapons.mapData[7]:sub(6, 7) == "..",
+            "the floor in front of the counter must stay walkable")
+    end)
+
     register("every merchant stock layout fits the warehouse without overlap", function()
         for shopId, shop in pairs(MerchantStock.SHOPS) do
             local warehouse = assert(MerchantStock.buildWarehouse(shopId), shopId)

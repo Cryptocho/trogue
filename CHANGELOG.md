@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 红林前哨室内碰撞与商品说明修正
+
+- 影响的文件: `CHANGELOG.md`, `src/story/rothenforst_interiors.lua`, `src/ui/names.lua`, `tests/test_rothenforst_interiors.lua`
+- 武器店柜台碰撞补上绘制出的正面柜体一行，避免角色穿过柜台；铁匠铺左下木料堆的阻挡收回一格，恢复上方空地板可走。
+- 长弓商品说明改为描述射程与威力，不再暗示未实现的双手开弓限制。
+
 ### 红林前哨可进入商店与拖拽购买
 
 - 影响的文件: `CHANGELOG.md`, `SPEC.md`, `src/story/merchant_stock.lua` (新建), `src/story/rothenforst_interiors.lua` (新建), `src/ui/shop_ui.lua` (新建), `src/story/prologue.lua`, `src/story/road_services.lua`, `src/story/overworld.lua`, `src/core/story_controls.lua`, `src/main.lua`, `src/systems/inventory_ui.lua`, `src/ui/layout_2k.lua`, `src/ui/names.lua`, `src/ui/story_art.lua`, `src/ui/story_view.lua`, `src/assets/rothenforst/interior_blacksmith.png` (新建), `src/assets/rothenforst/interior_tailor.png` (新建), `src/assets/rothenforst/interior_weapons.png` (新建), `src/assets/story/shop_blacksmith.png` (新建), `src/assets/story/shop_tailor.png` (新建), `src/assets/story/shop_weapons.png` (新建), `src/assets/story/shop_market.png` (新建), `tests/test_rothenforst_interiors.lua` (新建), `tests/test_shop_ui.lua` (新建), `tests/test_overworld_art.lua`, `tests/test_overworld_land.lua`, `tests/test_overworld_runtime.lua`, `tests/test_road_services.lua`, `tests/test_story_view.lua`
