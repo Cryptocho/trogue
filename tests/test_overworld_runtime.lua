@@ -614,6 +614,9 @@ return function(register)
     end)
 
     register("town service purchases, rest and deadline changes use live player state", function()
+        local Layout = require("src.ui.layout_2k")
+        local ShopUI = require("src.ui.shop_ui")
+        local MerchantStock = require("src.story.merchant_stock")
         local game = makeGame()
         startWorld(game, "guard")
         game.story.gold = 200
@@ -627,23 +630,43 @@ return function(register)
             assert(game:interactStoryObject(id), "adjacent live service should open")
         end
 
-        approach(353, 43, "market")
-        local choiceIndex
-        for index, option in ipairs(game.story.panel.choices) do
-            if option.itemId == "consumable_bandage" then choiceIndex = index end
-        end
-        assert(choiceIndex, "the market offers the real consumable item")
-        assert(game:chooseStory(choiceIndex))
-        assert(game.story.gold == 190)
-        assert(game.story.panel.context == "road_service_market"
-            and game.story.panel.text:find("你的金币：190 G", 1, true),
-            "purchase feedback retains the reopened market and updated balance")
         local inventory = assert(game.world:getComponent(playerId, "Inventory"))
-        local bought = false
+        local freeRow, freeCol = MerchantStock.firstFreeSlot(inventory, 1, 1)
+        assert(freeRow, "starter bag should leave room for a purchased bandage")
+
+        approach(351, 44, "market_vendor")
+        local session = assert(game.shopSession, "market vendor should open the warehouse overlay")
+        assert(session.shopId == "market" and game.story.panel == nil)
+        local source = Layout.shopCell(1, 1)
+        local target = Layout.bagCell(freeRow, freeCol)
+        assert(ShopUI.handleMousePress(source.x + 20, source.y + 20, 1, game),
+            "pressing a warehouse item should start a drag")
+        assert(ShopUI.handleMouseMoved(target.x + 20, target.y + 20, game))
+        assert(ShopUI.handleMouseRelease(target.x + 20, target.y + 20, 1, game),
+            "releasing over the bag should buy the item")
+        assert(game.story.gold == 190)
+        assert(session.message and session.message:find("购得", 1, true))
+        assert(inventory.slots[freeRow][freeCol]
+            and inventory.items[inventory.slots[freeRow][freeCol]].itemId == "consumable_bandage",
+            "the bought bandage lands on the exact dropped backpack cells")
+        assert(MerchantStock.remainingCount(game.story, "market") == 6,
+            "one bandage leaves the market warehouse")
+        assert(ShopUI.handleKey("escape", game) and game.shopSession == nil)
+
+        approach(351, 44, "market_vendor")
+        assert(game.shopSession and game.shopSession.cursorRow == 1
+            and game.shopSession.cursorCol == 2,
+            "the next visit starts on the first remaining warehouse item")
+        assert(ShopUI.handleKey("return", game))
+        assert(game.story.gold == 180, "Enter buys into the first free bag slot")
+        assert(game.shopSession.message
+            and game.shopSession.message:find("购得", 1, true))
+        assert(ShopUI.handleKey("escape", game) and game.shopSession == nil)
+        local bought = 0
         for _, item in pairs(inventory.items) do
-            if item.itemId == "consumable_bandage" then bought = true end
+            if item.itemId == "consumable_bandage" then bought = bought + 1 end
         end
-        assert(bought, "the purchased catalog item is placed in the live inventory")
+        assert(bought >= 3, "both purchases are present in the live inventory")
 
         game.story.panel = nil
         local stats = assert(game.world:getComponent(playerId, "Stats"))
@@ -682,5 +705,71 @@ return function(register)
         assert(not game:reopenStoryService("tavern", "must not replace ending"))
         assert(game.story.panel.text == "ending remains",
             "a service response never overwrites an existing ending panel")
+    end)
+
+    register("enterable Rothenforst shops switch to an interior and return to the street", function()
+        local Layout = require("src.ui.layout_2k")
+        local ShopUI = require("src.ui.shop_ui")
+        local MerchantStock = require("src.story.merchant_stock")
+        local game = makeGame()
+        startWorld(game, "guard")
+        game.story.gold = 200
+        stageTravel(game, "rothenforst", "village", 300)
+        local playerId = game:getPlayerId()
+        local function place(x, y)
+            game.world:setComponent(playerId, "Position", {x = x, y = y})
+            game:_resetPositionTween(playerId, {x = x, y = y})
+            game:getSystem("FogOfWar"):update(game.world, 0)
+        end
+
+        place(322, 24)
+        assert(game:interactStoryObject("blacksmith"), "the blacksmith door opens its interior")
+        assert(game.currentMapType == "rothenforst_blacksmith"
+            and game.story.area == "rothenforst_blacksmith")
+        assert(game.storyScene and #game.storyScene.mapData == 16)
+        local pos = assert(game.world:getComponent(playerId, "Position"))
+        assert(pos.x == 8 and pos.y == 14, "the player lands inside the doorway")
+        local merchantEntity
+        for _, result in ipairs(game.world:query({"StoryObject", "Position"})) do
+            if result.components.StoryObject.id == "shopkeeper" then
+                merchantEntity = result.id
+                break
+            end
+        end
+        assert(merchantEntity, "the interior merchant is a solid story object")
+
+        place(10, 9)
+        assert(game:interactStoryObject("shopkeeper"), "talking to the merchant opens stock")
+        assert(game.shopSession and game.shopSession.shopId == "blacksmith")
+        local inventory = assert(game.world:getComponent(playerId, "Inventory"))
+        local freeRow, freeCol = MerchantStock.firstFreeSlot(inventory, 2, 2)
+        assert(freeRow, "room for chainmail")
+        local source = Layout.shopCell(1, 1)
+        local target = Layout.bagCell(freeRow, freeCol)
+        assert(ShopUI.handleMousePress(source.x + 20, source.y + 20, 1, game))
+        assert(ShopUI.handleMouseMoved(target.x + 20, target.y + 20, game))
+        assert(ShopUI.handleMouseRelease(target.x + 20, target.y + 20, 1, game))
+        assert(game.story.gold == 90)
+        assert(MerchantStock.remainingCount(game.story, "blacksmith") == 1,
+            "chainmail is removed from the blacksmith warehouse")
+        assert(ShopUI.handleKey("escape", game) and game.shopSession == nil)
+
+        place(8, 15)
+        assert(game:interactStoryObject("interior_exit"), "the doorway interaction leaves the shop")
+        assert(game.currentMapType == "overworld" and game.story.area == "rothenforst")
+        pos = assert(game.world:getComponent(playerId, "Position"))
+        assert(pos.x == 322 and pos.y == 24,
+            "the player returns to the street tile used to enter")
+        assert(#game.storyScene.mapData == 60 and #game.storyScene.mapData[1] == 360,
+            "the full continuous overworld is restored")
+
+        place(322, 24)
+        assert(game:interactStoryObject("blacksmith"))
+        assert(game.currentMapType == "rothenforst_blacksmith")
+        place(8, 16)
+        local doorwayPos = game.world:getComponent(playerId, "Position")
+        assert(game:updateInteriorDoorway(Terrain.get(game.world), doorwayPos),
+            "stepping into the painted doorway leaves the shop")
+        assert(game.currentMapType == "overworld" and game.story.area == "rothenforst")
     end)
 end

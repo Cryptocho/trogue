@@ -3,6 +3,7 @@ local IntroCutscene = require('src.story.intro_cutscene')
 local Viewport = require('src.ui.viewport')
 local TILE = require('src.config').TILE_SIZE
 local Content = require('src.core.content')
+local RothenforstInteriors = require('src.story.rothenforst_interiors')
 local SCALE = Viewport.WORLD_SCALE
 local Art = {}
 local floor, sin, pi = math.floor, math.sin, math.pi
@@ -131,6 +132,12 @@ function Art.drawGround(game, ox, oy, fog)
     local g, story = love.graphics, game.story
     local area = Content.get().areas[story.area]
     g.setColor(1, 1, 1, 1)
+    local interior = RothenforstInteriors.areas[story.area]
+    if interior then
+        g.draw(Images.get(interior.image), ox, oy)
+        g.setColor(1, 1, 1, 1)
+        return
+    end
     if area and type(area.drawGround) == 'function' then
         area.drawGround(game, ox, oy, fog)
     elseif area and type(area.ground) == 'table' then
@@ -234,6 +241,9 @@ local body = {soldier1 = true, soldier2 = true, soldier3 = true, driver = true}
 local residents = {omi = true, elder = true, smith = true, seated = true, hammer = true,
     lord = true, town_guard = true, francis = true,
     refugee1 = true, refugee2 = true, refugee3 = true, refugee4 = true, refugee5 = true}
+local staticResidents = {shop_blacksmith = true, shop_tailor = true,
+    shop_weapons = true, shop_market = true}
+for art in pairs(staticResidents) do residents[art] = true end
 local facesRight = {refugee1 = true, refugee2 = true, refugee3 = true, refugee4 = true}
 local buildings = {blacksmith = true, tailor = true, weapons = true, tavern = true,
     guild = true, market = true, chapel = true, lord_hall = true, gate_tower = true, wall = true}
@@ -326,6 +336,10 @@ local function resident(game, art, x, y, t, faceRight)
         shade(x, y - 2, 35, 14, 0.92)
         stamp(art, x, y, 3, nil, 1, faceRight ~= (facesRight[art] or false))
         return
+    elseif staticResidents[art] then
+        shade(x, y - 1, 35, 10, 0.92)
+        stamp(art, x, y, 3, nil, 1, faceRight)
+        return
     elseif art == 'lord' or art == 'francis' then
         local name = art == 'lord' and 'rothenforst/lord' or 'old_bridge/francis'
         if art == 'francis' then y = y - 7 end -- leaning against the northern pier
@@ -409,6 +423,7 @@ end
 function Art.drawObject(game, obj, ox, oy, fog, protected)
     local art, story = obj.art, game.story
     if art == 'bridge_rail' then return bridgeRail(ox, oy, fog) end
+    if art == 'interior_exit' then return end
     if art == 'omi' and intro(game) then return end
     if art == 'logs' and (story.timberTaken or story.timberHandedIn) then return end
     local drawX, drawY = obj.visualX or obj.x, obj.visualY or obj.y

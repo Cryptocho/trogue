@@ -30,6 +30,8 @@ local Layout2K = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
 local StoryAreas = require("src.core.story_areas")
 local StoryControls = require("src.core.story_controls")
+local RothenforstInteriors = require("src.story.rothenforst_interiors")
+local ShopUI = require("src.ui.shop_ui")
 local StoryPrologue, StoryScenes, Overworld, StoryAudio, StoryView, StoryArt, StoryCutscene, IntroCutscene, StoryNeutralUnits
 local spawnStoryObjects, spawnStoryActors, setStoryPlayerEnergy
 
@@ -120,11 +122,13 @@ local RUN_STATE_FIELDS = {
     "world", "events", "prototypes", "turnSystem", "inputSystem", "ruleEngine",
     "progression", "recovery", "combatFeedback", "weaponSystem", "selectedAbility",
     "inventoryVisible", "gameState", "runId", "enemiesKilled", "bossDefeated",
+    "shopSession", "interiorReturn",
     "levelReached", "turnCount", "runSummary", "bossSpawn", "visibleBoss",
     "bossSighted", "currentMapType", "churchEntrancePos",
     "lastEnemySpawns", "initialItemSpawnCount",
     "lastCameraX", "lastCameraY", "lastWorldScale", "lastWorldWidth", "lastWorldHeight", "playerId",
     "hoveredTile", "hoveredEntity", "_blockedChurchEntry", "_blockedVillageEntry",
+    "_blockedInteriorExit",
     "_storyAbilityStarts",
     "villageEntrancePos", "story", "storyScene",
     "overworldSpawns",
@@ -147,6 +151,8 @@ local game = {
     runLifecycle = nil,
     selectedAbility = nil,
     inventoryVisible = false,
+    shopSession = nil,
+    interiorReturn = nil,
     hoveredTile = nil,
     hoveredEntity = nil,
     gameState = "playing",
@@ -234,8 +240,10 @@ function game:_clearTransitionTransients()
         self.combatFeedback:clearLabels()
     end
     self.inventoryVisible = false
+    self.shopSession = nil
     self._blockedChurchEntry = false
     self._blockedVillageEntry = false
+    self._blockedInteriorExit = false
     self._down_p = false
     self._down_tab = false
     self._down_i = false
@@ -369,6 +377,9 @@ function game:_finishAreaTransition(playerId, position, state)
     if self.currentMapType == "thorsby" then
         local terrain = Terrain.get(self.world)
         viewRange = math.max(terrain.width, terrain.height)
+    elseif RothenforstInteriors.isInterior(self.currentMapType) then
+        local terrain = Terrain.get(self.world)
+        viewRange = terrain and (math.max(terrain.width, terrain.height) + 2) or viewRange
     end
     self:_restoreAreaFog(state and state.explored, viewRange)
     self:updateVisibleBoss()
@@ -552,6 +563,8 @@ function game:initializeFreshRun()
     self.lastWorldHeight = nil
     self.selectedAbility = nil
     self.inventoryVisible = false
+    self.shopSession = nil
+    self.interiorReturn = nil
     self.visibleBoss = nil
     self.bossSighted = false
     self.bossSpawn = nil
@@ -650,6 +663,7 @@ end
 local function storyOverlayBlocksWorld()
     return game.story ~= nil and (
         game.story.panel ~= nil
+        or game.shopSession ~= nil
         or (game.storyIntro and game.storyIntro.phase == "dispatch")
         or game.storyAction ~= nil
         or game.story.phase == "departed"
@@ -808,6 +822,8 @@ function love.update(dt)
                     elseif game.currentMapType == "thorsby" then
                         game:returnFromVillage()
                     end
+                elseif RothenforstInteriors.isInterior(game.currentMapType) then
+                    game:updateInteriorDoorway(terrain, pos)
                 end
             end
             game:updateVisibleBoss()
@@ -968,6 +984,11 @@ function love.draw()
                     math.min(mapRenderer.width - halfWidth + 0.5, cameraX))
                 cameraY = math.max(halfHeight + 0.5,
                     math.min(mapRenderer.height - halfHeight + 0.5, cameraY))
+            elseif RothenforstInteriors.isInterior(game.currentMapType) and mapRenderer then
+                -- Shop rooms are small dioramas; keep the whole painted room
+                -- framed above the console instead of scrolling past its void.
+                cameraX = (mapRenderer.width + 1) / 2
+                cameraY = (mapRenderer.height + 1) / 2 + 0.75
             end
         else
             -- Player dead or not found, keep last rendered position.
@@ -1013,6 +1034,7 @@ function love.draw()
             and StoryArt.hasCustomGround(areaDefinition)
         local sceneArea = game.story and (game.currentMapType == "village"
             or game.currentMapType == "convoy"
+            or RothenforstInteriors.isInterior(game.currentMapType)
             or customGround)
         local safeVillage = game.story and game.currentMapType == "village"
         local function storyVisible(tileX, tileY)
@@ -1267,6 +1289,10 @@ function love.draw()
 end
 
 function game:drawUI()
+    if self.shopSession and ShopUI then
+        ShopUI.draw(self)
+        return
+    end
     if self.story and StoryView and self.story.panel then
         StoryView.draw(self)
         return
@@ -1318,6 +1344,11 @@ function game:_buildStoryArea(area)
         local scene = self:_buildOverworldScene()
         if not scene then return nil, "Overworld scene builder returned invalid data" end
         if state and state.mapData then scene.mapData = copyMapData(state.mapData) end
+        return scene, nil, state
+    end
+    if RothenforstInteriors.isInterior(area) then
+        local scene = RothenforstInteriors.buildScene(area)
+        if not scene then return nil, "Unknown interior: " .. tostring(area) end
         return scene, nil, state
     end
     if area == "village" or area == "convoy" then
@@ -1399,6 +1430,7 @@ function game:refreshStoryScene(force)
     local area = self.currentMapType
     if area ~= "overworld" and area ~= "village" and area ~= "convoy"
         and area ~= "forest" and area ~= "church"
+        and not RothenforstInteriors.isInterior(area)
         and not Content.get().areas[area] then
         return false
     end
@@ -1652,8 +1684,10 @@ end
 function game:handleStoryCommand(command)
     if type(command) ~= "table" then return false end
     if command.type == "survivor" then return self:startStorySurvivor(command.id) end
+    if command.type == "enter_interior" then return self:enterInterior(command.area) end
+    if command.type == "exit_interior" then return self:exitInterior() end
+    if command.type == "open_shop" then return self:openMerchantShop(command.shopId) end
     if command.type == "buy_weapon" then return self:purchaseStoryWeapon(command) end
-    if command.type == "buy_supply" then return self:purchaseStorySupply(command) end
     if command.type == "rest" then return self:restAtStoryService(command) end
     if command.type == "drink_well" then return self:drinkStoryWell(command) end
     if command.type == "attack_story_unit" then return self:attackStoryUnit(command.id) end
@@ -1693,6 +1727,56 @@ function game:handleStoryCommand(command)
         return true
     end
     return false
+end
+
+function game:openMerchantShop(shopId)
+    if not self.story or self.story.panel or self.shopSession then return false end
+    if self.inventoryVisible then self:setInventoryVisible(false) end
+    self:cancelWorldInput()
+    return ShopUI.open(self, shopId) ~= nil
+end
+
+function game:enterInterior(areaId)
+    if not self.story or not RothenforstInteriors.isInterior(areaId) then return false end
+    local def = RothenforstInteriors.areas[areaId]
+    if self.story.area ~= def.parent then return false end
+    local playerId = self:getPlayerId()
+    local position = playerId and self.world:getComponent(playerId, "Position")
+    if not position then return false end
+    local previous = self.interiorReturn
+    self.interiorReturn = {area = def.parent, x = position.x, y = position.y}
+    local arrived, reason = self:arriveStoryArea(areaId, {spawn = def.spawn})
+    if not arrived then
+        self.interiorReturn = previous
+        return false, reason
+    end
+    return true
+end
+
+function game:exitInterior()
+    if not self.story then return false end
+    local areaId = self.currentMapType
+    if not RothenforstInteriors.isInterior(areaId) then return false end
+    local def = RothenforstInteriors.areas[areaId]
+    local returnTo = self.interiorReturn
+    local targetArea = returnTo and returnTo.area or def.parent
+    local spawn = returnTo and {x = returnTo.x, y = returnTo.y}
+        or {x = def.returnPos.x, y = def.returnPos.y}
+    local arrived, reason = self:arriveStoryArea(targetArea, {spawn = spawn})
+    if arrived then self.interiorReturn = nil end
+    return arrived, reason
+end
+
+function game:updateInteriorDoorway(terrain, position)
+    if not RothenforstInteriors.isInterior(self.currentMapType) then return false end
+    if not RothenforstInteriors.isExitTile(self.currentMapType, position.x, position.y) then
+        self._blockedInteriorExit = false
+        return false
+    end
+    if self._blockedInteriorExit then return false end
+    local exited = self:exitInterior()
+    self._blockedInteriorExit = not exited
+    return exited
 end
 
 function game:addPlayerItem(itemId)
@@ -1748,26 +1832,6 @@ function game:reopenStoryService(serviceId, message, fallbackToSmith)
         end
     end
     return opened
-end
-
-function game:purchaseStorySupply(command)
-    local story = self.story
-    if not story then return false end
-    local price = tonumber(command.price) or 0
-    local itemName = command.name or "物品"
-    if price < 0 or (story.gold or 0) < price then
-        self:reopenStoryService(command.serviceId, "金币不够。")
-        return false
-    end
-    local added, reason = self:addPlayerItem(command.itemId)
-    if not added then
-        self:reopenStoryService(command.serviceId, reason .. "，" .. itemName .. "放不下。")
-        return false
-    end
-    story.gold = (story.gold or 0) - price
-    self:reopenStoryService(
-        command.serviceId, "你买下了" .. itemName .. "（-" .. price .. " G），已放进背包。")
-    return true
 end
 
 function game:restAtStoryService(command)
@@ -2135,6 +2199,12 @@ function love.keypressed(key, scancode, isrepeat)
         return
     end
 
+    if game.shopSession then
+        if isrepeat then return end
+        ShopUI.handleKey(key, game)
+        return
+    end
+
     if game.story and game.story.panel then
         local kind = game.story.panel.kind
         if key == "escape" and (kind == "intro" or kind == "ending") then
@@ -2210,7 +2280,10 @@ function love.keypressed(key, scancode, isrepeat)
 
     if game.story and canWorldInput() then
         if key == "m" then
-            if game.currentMapType ~= "thorsby" then game:openStoryMap() end
+            if game.currentMapType ~= "thorsby"
+                and not RothenforstInteriors.isInterior(game.currentMapType) then
+                game:openStoryMap()
+            end
             return
         end
         if key == "j" then game:openStoryJournal(); return end
@@ -2246,6 +2319,11 @@ function love.wheelmoved(x, y)
 end
 
 function love.mousemoved(x, y)
+    if isGameplayAllowed() and game.shopSession then
+        local logicalX, logicalY = Viewport.mouseToLogical(x, y, love.graphics)
+        if logicalX then ShopUI.handleMouseMoved(logicalX, logicalY, game) end
+        return
+    end
     if isGameplayAllowed() and game.inventoryVisible then
         local logicalX, logicalY = Viewport.mouseToLogical(x, y, love.graphics)
         InventoryUI:handleMouseMoved(logicalX, logicalY)
@@ -2256,6 +2334,10 @@ function love.mousepressed(x, y, button)
     if not isGameplayAllowed() then return end
     x, y = Viewport.mouseToLogical(x, y, love.graphics)
     if not x then return end
+    if game.shopSession then
+        ShopUI.handleMousePress(x, y, button, game)
+        return
+    end
     if game.story and game.story.panel then
         if game.storyIntro and game.storyIntro.phase == "dispatch" then
             if button == 1 then game:skipStoryIntro() end
@@ -2335,6 +2417,13 @@ function love.mousepressed(x, y, button)
         end
         game.selectedAbility = game.inputSystem:getPendingAbility()
     end
+end
+
+function love.mousereleased(x, y, button)
+    if not isGameplayAllowed() or not game.shopSession then return end
+    x, y = Viewport.mouseToLogical(x, y, love.graphics)
+    if not x then return end
+    ShopUI.handleMouseRelease(x, y, button, game)
 end
 
 -- Get system by name

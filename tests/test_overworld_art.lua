@@ -162,4 +162,22 @@ return function(register)
             assert(draws[#draws] == right, 'a village player cannot see distant residents through fog')
         end
     end)
+
+    register('interior rooms draw their painted plate and static shopkeepers', function()
+        local art, draws = fixture()
+        local game = {currentMapType = 'rothenforst_blacksmith',
+            story = {area = 'rothenforst_blacksmith', storyClock = 0},
+            world = {getComponent = function() return {x = 8, y = 9} end}}
+        art.drawGround(game, -120, -64, nil)
+        assert(#draws == 1 and draws[1].path == 'assets/rothenforst/interior_blacksmith.png'
+            and draws[1].x == -120 and draws[1].y == -64)
+        local count = #draws
+        art.drawObject(game, {id = 'interior_exit', art = 'interior_exit', x = 8, y = 16}, 0, 0)
+        assert(#draws == count, 'the painted doorway needs no overlay sprite')
+        art.drawObject(game, {id = 'shopkeeper', art = 'shop_blacksmith', x = 10, y = 8}, 0, 0)
+        local keeper = draws[#draws]
+        assert(keeper and keeper.path == 'assets/story/shop_blacksmith.png'
+            and keeper.scale == 0.6 and keeper.pivotX == 16 and keeper.pivotY == 32,
+            'shopkeepers keep the native 32px sprite pivot at their feet')
+    end)
 end

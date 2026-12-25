@@ -287,7 +287,7 @@ return function(register)
         local blocked = blockedTiles(scene, true)
         local reach = reachableFrom(scene, blocked, scene.spawn)
         local required = {
-            "blacksmith", "tailor", "weapons", "tavern", "guild", "market", "chapel",
+            "blacksmith", "tailor", "weapons", "tavern", "guild", "market", "market_vendor", "chapel",
             "town_guard_1", "town_guard_2", "lord", "francis", "bridge_rail",
         }
         for _, id in ipairs(required) do
@@ -295,13 +295,15 @@ return function(register)
             assertTrue(object ~= nil, "missing landmark " .. id)
             assertTrue(objectHasReachableApproach(object, reach), id .. " needs an open interaction/approach tile")
         end
-        for _, id in ipairs({"blacksmith", "tailor", "weapons", "tavern", "guild", "market", "chapel", "lord"}) do
+        for _, id in ipairs({"blacksmith", "tailor", "weapons", "tavern", "guild", "market_vendor", "chapel", "lord"}) do
             local object = objectById(scene, id)
             assertTrue(object.interactive and object.label and object.label ~= "",
                 id .. " must retain an interaction label")
             assertTrue(reach[tileKey(object.x, object.y + 1)],
                 id .. " must be approachable from its south frontage")
         end
+        assertFalse(objectById(scene, "market").interactive,
+            "the market stall itself is scenery; its vendor is the interaction")
         for _, id in ipairs({"town_guard_1", "town_guard_2"}) do
             local guard = objectById(scene, id)
             assertTrue(reach[tileKey(guard.x, guard.y + 1)],

@@ -88,9 +88,6 @@ return function(register)
             local view = require("src.ui.story_view")
             local game = {story = {panel = nil}}
             local cases = {
-                road_service_tailor = {"rothenforst/tailor", 4},
-                road_service_weapons = {"rothenforst/weapons", 4},
-                road_service_market = {"rothenforst/market", 4},
                 road_service_tavern = {"rothenforst/tavern", 3},
                 road_service_chapel = {"rothenforst/chapel", 3.5},
                 road_service_guild = {"rothenforst/guild", 4},

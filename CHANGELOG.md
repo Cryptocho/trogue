@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 红林前哨可进入商店与拖拽购买
+
+- 影响的文件: `CHANGELOG.md`, `SPEC.md`, `src/story/merchant_stock.lua` (新建), `src/story/rothenforst_interiors.lua` (新建), `src/ui/shop_ui.lua` (新建), `src/story/prologue.lua`, `src/story/road_services.lua`, `src/story/overworld.lua`, `src/core/story_controls.lua`, `src/main.lua`, `src/systems/inventory_ui.lua`, `src/ui/layout_2k.lua`, `src/ui/names.lua`, `src/ui/story_art.lua`, `src/ui/story_view.lua`, `src/assets/rothenforst/interior_blacksmith.png` (新建), `src/assets/rothenforst/interior_tailor.png` (新建), `src/assets/rothenforst/interior_weapons.png` (新建), `src/assets/story/shop_blacksmith.png` (新建), `src/assets/story/shop_tailor.png` (新建), `src/assets/story/shop_weapons.png` (新建), `src/assets/story/shop_market.png` (新建), `tests/test_rothenforst_interiors.lua` (新建), `tests/test_shop_ui.lua` (新建), `tests/test_overworld_art.lua`, `tests/test_overworld_land.lua`, `tests/test_overworld_runtime.lua`, `tests/test_road_services.lua`, `tests/test_story_view.lua`
+- 铁匠铺、裁缝铺、武器店改为可进入店铺：在门前互动进入各自的 16×16 室内场景，与屋内商人交谈开启商店；集市保留室外摊位，改由站在摊位旁的商贩售卖。离开店铺可点击门口或直接走进门槛，返回进城前的街道位置。
+- 三间室内背景由 PixelLab 生成（256×256 俯视像素房间，共用墙面/地板风格），按绘制家具配置碰撞阻挡；商人使用 PixelLab 生成的 32×32 角色贴图。
+- 商人货架改为与玩家背包同构的 10×8 仓库网格：左键按住商品拖到右侧背包空格即购买，校验金币与格子占用后放置到指定格、扣除金币并移出库存；右键或 Esc 取消拖拽，方向键/WASD 选择商品后 Enter 买入到最近空格，Esc 或离开按钮关闭商店。
+- 商店价格、品质、占格与中文属性/描述直接展示在中央详情卡；背包面板保留现有图标、品质底色与占格样式。补充室内可达性、仓库布局、拖拽/键盘购买、失败回滚、室内往返与门槛离开回归测试。
+
 ### 中立单位战斗与一回合敌意过渡
 
 - 影响的文件: `CHANGELOG.md`, `SPEC.md`, `src/core/hostility.lua` (新建), `src/story/neutral_units.lua` (新建), `src/story/road_services.lua`, `src/story/prologue.lua`, `src/main.lua`, `src/systems/ai.lua`, `src/systems/input.lua`, `src/systems/movement.lua`, `src/ui/story_art.lua`, `tests/test_overworld_runtime.lua`, `tests/test_road_services.lua`

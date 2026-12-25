@@ -132,13 +132,13 @@ On approaching, the player can talk or choose to attack. Francis greets a travel
 
 ### Rothenforst (红林前哨)
 
-The second town is an established settlement, in contrast to Thorsby's refugee camp. It has a smithy, tailor, weapon shop, tavern, branch of the Assassins' Guild, market and small chapel. Guards are stationed there, and a local lord governs it.
+The second town is an established settlement, in contrast to Thorsby's refugee camp. It has a smithy, tailor, weapon shop, tavern, branch of the Assassins' Guild, market and small chapel. Guards are stationed there, and a local lord governs it. The smithy, tailor and weapon shop are enterable interiors with a shopkeeper in each painted room. A shopkeeper's warehouse uses the same grid model as the player's backpack: dragging an item from the warehouse onto a free cell of the backpack buys it, checking gold and grid space, then deducting the price and removing the item from stock. The market stays an outdoor stall whose vendor beside it offers the same warehouse purchase; the tavern, guild branch, chapel and lord's hall remain direct service interactions.
 Its guards, lord, townsfolk and village NPCs follow the same neutral-unit rule: the player's first attack lands before they turn hostile and fight back after one turn.
 
 ## Story boundaries
 
 - The playable opening begins in Thorsby after the shipwreck. The shipwreck itself awaits the separate account referenced in the story. The full survivor roster and their backgrounds remain open.
-- The blacksmith referral is a lead, not a promise of axe production. The prologue's two outcomes for 奥米乌斯 remain intact; the follow-on road opens Rothenforst to exploration without extending those branches. It does not require new building interiors or resolve wider faction conflicts. Gold and reputation have a local meaning here; a full trading or faction system is not required.
+- The blacksmith referral is a lead, not a promise of axe production. The prologue's two outcomes for 奥米乌斯 remain intact; the follow-on road opens Rothenforst to exploration without extending those branches. Building interiors are limited to the three goods shops and do not resolve wider faction conflicts. Gold and reputation have a local meaning here; a full trading or faction system is not required.
 - The elder's later random job is not part of the first village job. The story names 林间低语 and 强盗 but leaves the third alternative and their outcomes unwritten. No additional quest or canonical outcome is implied.
 - The bandit camp is available as a map destination and encounter only: its chiefs use the shared bandit strike, and their named skills, special loot and the elder's later random job are not implemented.
 - The prologue does not introduce a separate SAN system or rewrite the Greatsword and wolf combat rules.

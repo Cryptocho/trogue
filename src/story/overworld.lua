@@ -284,13 +284,17 @@ local function addTown(scene)
     addObject(scene, "town_guard_2", "town_guard", 314, 35, true, "卫兵")
 
     -- Seven public facilities face the streets, with the lord's hall beyond
-    -- the lower square. Their labels are the interaction IDs used by Story.
+    -- the lower square. Object IDs are the interaction keys used by Story;
+    -- labels are the nameplates shown above each frontage.
     addBuilding(scene, "blacksmith", "blacksmith", 322, 23, "铁匠铺")
     addBuilding(scene, "tailor", "tailor", 338, 23, "裁缝铺")
     addBuilding(scene, "weapons", "weapons", 354, 23, "武器店")
     addBuilding(scene, "tavern", "tavern", 322, 43, "酒馆")
     addBuilding(scene, "guild", "guild", 338, 43, "刺客公会")
-    addBuilding(scene, "market", "market", 354, 43, "集市")
+    addBuilding(scene, "market", "market", 354, 43, nil)
+    -- The market is an open stall: its goods are sold by the vendor standing
+    -- at the corner beside it instead of behind an enterable doorway.
+    addObject(scene, "market_vendor", "shop_market", 351, 43, true, "集市商贩")
     addBuilding(scene, "chapel", "chapel", 322, 54, "小教堂")
     addBuilding(scene, "lord_hall", "lord_hall", 347, 53, nil)
     addObject(scene, "lord", "lord", 347, 55, true, "领主")

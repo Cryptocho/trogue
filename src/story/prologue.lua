@@ -1,6 +1,7 @@
 local Story = {}
 local Content = require("src.core.content")
 local Overworld = require("src.story.overworld")
+local RothenforstInteriors = require("src.story.rothenforst_interiors")
 
 local DEADLINE_MINUTES = 72 * 60
 local REST_MINUTES = 8 * 60
@@ -48,6 +49,9 @@ local BUILT_IN_AREA_IDS = {
     church = true,
     thorsby = true,
 }
+for id in pairs(RothenforstInteriors.areas) do
+    BUILT_IN_AREA_IDS[id] = true
+end
 local pluginAreaIds = {}
 local catalog = Content.get()
 local contentAreas = catalog.areas
@@ -223,7 +227,8 @@ end
 
 local function areaName(id)
     local area = contentAreas[id]
-    return (area and area.name) or AREA_NAMES[id] or id
+    return (area and area.name) or AREA_NAMES[id]
+        or RothenforstInteriors.name(id) or id
 end
 
 local SOURCE_QUOTES = {
@@ -819,6 +824,7 @@ function Story.create()
         churchReunion = false,
         gold = 0,
         reputation = 0,
+        merchantStocks = {},
         panel = nil,
 
         invitationStatus = "not_started",
@@ -868,6 +874,17 @@ function Story:interact(id)
     if type(id) ~= "string" or self.panel ~= nil or self.phase == "departed" then return nil end
     local neutral = self.neutralUnits and self.neutralUnits[id]
     if neutral and (neutral.dead or neutral.hostile) then return nil end
+
+    if RothenforstInteriors.isInterior(self.area) then
+        return RothenforstInteriors.interact(self, id)
+    end
+    if self.area == "rothenforst" then
+        local interior = RothenforstInteriors.areaForBuilding(id)
+        if interior then return {type = "enter_interior", area = interior} end
+        if id == RothenforstInteriors.marketVendorId then
+            return {type = "open_shop", shopId = RothenforstInteriors.marketShopId}
+        end
+    end
 
     if id == "elder" and self.area == "village" then
         if self.jobStatus == "not_started" then
@@ -985,7 +1002,7 @@ function Story:interact(id)
 end
 
 function Story:openMap()
-    if self.phase == "departed" then return nil end
+    if self.phase == "departed" or RothenforstInteriors.isInterior(self.area) then return nil end
     openMapPanel(self)
 end
 
@@ -1398,7 +1415,7 @@ end
 
 local function applyArrivalEffects(story, area, from)
     story.area = area
-    story:discover(area)
+    if not RothenforstInteriors.isInterior(area) then story:discover(area) end
 
     if area == "convoy" and (story.jobStatus == "marked" or story.jobStatus == "at_site") then
         story.jobStatus = "at_site"
@@ -1437,6 +1454,12 @@ function Story:arrive(area)
         self.pendingTravelCostMinutes = nil
         self.pendingTravelArea = nil
         self.pendingTravelFrom = nil
+    elseif RothenforstInteriors.isInterior(area) then
+        if RothenforstInteriors.parent(area) ~= from then return false end
+        travelMinutes = 0
+    elseif RothenforstInteriors.isInterior(from) then
+        if area ~= RothenforstInteriors.parent(from) then return false end
+        travelMinutes = 0
     elseif (from == "forest" and area == "church")
         or (from == "church" and area == "forest") then
         travelMinutes = 0
@@ -1453,7 +1476,11 @@ function Story:arrive(area)
     end
 
     self.timeMinutes = self.timeMinutes + travelMinutes
-    if area == "church" and from == "forest" then
+    if RothenforstInteriors.isInterior(area) then
+        -- Interior visits keep the current overworld return route untouched.
+    elseif RothenforstInteriors.isInterior(from) then
+        self.sideReturnArea = nil
+    elseif area == "church" and from == "forest" then
         self.sideReturnArea = "forest"
     elseif from == "church" and area == "forest" then
         self.sideReturnArea = nil
@@ -1468,7 +1495,10 @@ end
 
 function Story:summary()
     local objectiveParts = {}
-    if self.area == "church" then
+    if RothenforstInteriors.isInterior(self.area) then
+        objectiveParts[1] = RothenforstInteriors.areas[self.area].objective
+            or "看看店里有什么，或从门口离开。"
+    elseif self.area == "church" then
         if self.invitationStatus == "reunited" then
             objectiveParts[1] = "“这回不用我喊，你就自己走出来了。”经林间通道返回林地，再在地图上选择索尔比。"
         elseif self.omiAtChurch then
