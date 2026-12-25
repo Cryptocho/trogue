@@ -446,6 +446,7 @@ local function overworldEcology(rows, ground)
     local kinds, fields, pathCells = {}, {}, {}
     for y, row in ipairs(rows) do
         kinds[y], fields[y] = {}, {}
+        local lake = false
         for x = 1, #row do
             local moisture = Perlin.perlin(noise, x / 9, y / 9)
             local trees, verge = 0, false
@@ -456,12 +457,17 @@ local function overworldEcology(rows, ground)
                 end
             end
             local surface = ground[y][x]
+            -- The lake is ringed with shallows. The old river has no such
+            -- rim: keep its grass underpainting beneath the bridge plate.
+            if surface ~= "water" then lake = surface == "shallows" end
             fields[y][x] = {moisture = moisture, canopy = trees / 9, density = trees / 9,
-                crop = surface == "crop"}
+                crop = surface == "crop", shore = surface == "shore"}
             local kind = "grass"
             if surface ~= "grass" then
                 pathCells[y .. "," .. x] = true
                 if surface == "stone" then kind = "stone"
+                elseif surface == "shallows" then kind = "shallow"
+                elseif surface == "water" and lake then kind = "water"
                 elseif surface ~= "water" then kind = "dirt" end
             elseif not verge then
                 -- Leave a grass shoulder: the atlas has dirt/grass and
@@ -473,6 +479,19 @@ local function overworldEcology(rows, ground)
         end
     end
     return {kinds = kinds, fields = fields, pathCells = pathCells, seed = 57}
+end
+
+-- The lake sheet uses the same Wang columns as the forest. Its first eight
+-- rows are shallows against mud, the next eight open water against shallows.
+local function lakeTile(ecology, x, y, lower, mask)
+    local lake = ecology.lake or {left = x, right = x, top = y, bottom = y}
+    ecology.lake = lake
+    lake.left, lake.right = math.min(lake.left, x), math.max(lake.right, x)
+    lake.bottom = y
+    lake[y] = lake[y] or {}
+    local row = ForestEcology.stableIndex(x, y, 8, 1381 + x * y) - 1
+    if lower == "water" then row = row + 8 end
+    lake[y][x] = row * 16 + mask
 end
 
 function MapRenderer:loadMap(mapData, mapType, ground)
@@ -708,10 +727,17 @@ function MapRenderer:loadMap(mapData, mapType, ground)
                     if kind then
                         -- A uniform cell needs no scan of the Wang atlas.
                         local left = math.max(1, x - 1)
+                        local transition
                         if row[left] ~= kind or above[left] ~= kind or above[x] ~= kind then
-                            self.forestTransitions[y][x] = ForestEcology.transitionAt(
+                            transition = ForestEcology.transitionAt(
                                 self.forestGroundKinds, x, y, self.width, self.height,
                                 self.forestGroundSets, self.forestEcology.seed)
+                        end
+                        local lower = transition and transition.lower or kind
+                        if mapType == "overworld" and (lower == "water" or lower == "shallow") then
+                            lakeTile(self.forestEcology, x, y, lower, transition and transition.mask or 0)
+                        else
+                            self.forestTransitions[y][x] = transition
                         end
                         local count = self.forestGroundCounts[kind]
                         if count then
@@ -812,6 +838,8 @@ function MapRenderer:_buildForestProps(mapData, ecology)
                 local index = ForestEcology.stableIndex(x, y, 3, 411)
                 self.forestPropMap[y][x] = {kind = kind,
                     variant = variants[kind == "fern" and #variants - 3 + index or index]}
+            elseif field.shore and char ~= "#" and roll < 0.26 then
+                self.forestPropMap[y][x] = forestPropVariant(self, "pebbles", x, y)
             elseif char ~= "#" and not ecology.pathCells[y .. "," .. x] then
                 local nearPath = false
                 for dy = -1, 1 do
@@ -1179,6 +1207,7 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar, game)
             -- Always draw floor autotile for floor, grass, tree, and bush tiles
             if tileIndex == TILE_FLOOR or tileIndex == TILE_GRASS or tileIndex == TILE_TREE or tileIndex == TILE_BUSH then
                 local kind = self.forestGroundKinds[y] and self.forestGroundKinds[y][x]
+                if overworld and (kind == "water" or kind == "shallow") then kind = "dirt" end
                 local transition = self.forestTransitions[y] and self.forestTransitions[y][x]
                 local variant = self.forestGroundVariants[y] and self.forestGroundVariants[y][x]
                 local groundQuad = kind and variant and self.forestGroundQuads[kind]
@@ -1260,7 +1289,7 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar, game)
 
         if overworld then
             require("src.ui.story_art").drawOverworldGround(game, offsetX, offsetY, fogOfWar,
-                startX, endX, startY, endY)
+                startX, endX, startY, endY, self.forestEcology.lake)
         end
         for y = propStartY, propEndY do
             for x = propStartX, propEndX do

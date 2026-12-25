@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 索尔比村外林地的湖与绕行路线
+
+- 影响的文件: `CHANGELOG.md`, `src/story/overworld.lua`, `src/systems/map_renderer.lua`, `src/ui/story_art.lua`, `src/assets/story/wild_lake.png` (新建), `src/assets/story/wild_reeds.png` (新建), `src/assets/story/wild_rock.png` (新建), `tests/test_overworld_land.lua`
+- 村外林地按本局种子生成湖泊，部分野外道路和林木随种子变化，同一局重建保持一致；城镇、车队遗址和老石桥等地标不变，不随机化整个世界。
+- 北岸主路和南侧绕行小路均可步行，深水和浅滩都不可通行。新增 PixelLab 湖水过渡瓦片、芦苇和苔石素材，以及种子稳定性、路线连通和水域阻挡的回归测试。
+
 ### 中立单位战斗与一回合敌意过渡
 
 - 影响的文件: `CHANGELOG.md`, `SPEC.md`, `src/core/hostility.lua` (新建), `src/story/neutral_units.lua` (新建), `src/story/road_services.lua`, `src/story/prologue.lua`, `src/main.lua`, `src/systems/ai.lua`, `src/systems/input.lua`, `src/systems/movement.lua`, `src/ui/story_art.lua`, `tests/test_overworld_runtime.lua`, `tests/test_road_services.lua`

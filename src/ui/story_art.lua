@@ -3,6 +3,7 @@ local IntroCutscene = require('src.story.intro_cutscene')
 local Viewport = require('src.ui.viewport')
 local TILE = require('src.config').TILE_SIZE
 local Content = require('src.core.content')
+local ForestEcology = require('src.utils.forest_ecology')
 local SCALE = Viewport.WORLD_SCALE
 local Art = {}
 local floor, sin, pi = math.floor, math.sin, math.pi
@@ -177,15 +178,39 @@ local function clipExplored(fog, ox, oy, x1, x2, y1, y2, level)
     g.setStencilTest('equal', 1)
 end
 
+-- Shift the shared Wang corners to cell centres. The waterline then crosses
+-- between blocked and dry cells, and the stencil still clips at true fog edges.
+local lakeQuads = {}
+local function drawLake(lake, ox, oy, x1, x2, y1, y2)
+    local image = Images.get('wild_lake')
+    for y = y1, y2 + 1 do
+        local row = lake[y]
+        if row then
+            for x = x1, x2 + 1 do
+                local key = row[x]
+                if key then
+                    lakeQuads[key] = lakeQuads[key] or love.graphics.newQuad(
+                        key % 16 * TILE, floor(key / 16) * TILE, TILE, TILE, image:getDimensions())
+                    love.graphics.draw(image, lakeQuads[key],
+                        ox + (x - 1.5) * TILE, oy + (y - 1.5) * TILE)
+                end
+            end
+        end
+    end
+end
+
 local BANK, BRIDGE_TOP = 264, 28
-function Art.drawOverworldGround(game, ox, oy, fog, x1, x2, y1, y2)
+function Art.drawOverworldGround(game, ox, oy, fog, x1, x2, y1, y2, lake)
     local village = x1 <= 40 and y1 <= 24
     local convoy = x1 <= 230 and x2 >= 191 and y1 <= 42 and y2 >= 19
     local river = x1 <= BANK + 13 and x2 >= BANK
-    if not (village or convoy or river) then return end
+    local water = lake and x1 <= lake.right and x2 + 1 >= lake.left
+        and y1 <= lake.bottom and y2 + 1 >= lake.top
+    if not (village or convoy or river or water) then return end
     local g = love.graphics
     if fog then clipExplored(fog, ox, oy, x1, x2, y1, y2) end
     g.setColor(1, 1, 1, 1)
+    if water then drawLake(lake, ox, oy, x1, x2, y1, y2) end
     if village then
         g.draw(Images.get('overworld/ash'), ox, oy)
         if game then villageDetails(game, ox, oy) end
@@ -225,7 +250,7 @@ local scale = {
     pot = 2, cinders = 3, trough = 3, cellar = 3, well = 3,
     btent_big = 5, btent_a = 5, btent_b = 5, bshelter = 4, bspikes = 4,
     bpalisade = 4, bracket = 4, bloot = 4, bbanner = 4, bpot = 4,
-    oak_hatchet = 2, oak_bundle = 2,
+    oak_hatchet = 2, oak_bundle = 2, wild_reeds = 3, wild_rock = 4,
 }
 local faded = {oak = true, stump = true, stump2 = true, ruin3 = true, ruin = true,
     courtyard = true, hearth = true,
@@ -369,7 +394,13 @@ local function prop(art, obj, x, y, t, protected, mist, overworld)
         flip = (obj.x + obj.y) % 2 == 0
         if obj.x % 3 == 0 then size = size - 1 end
     end
+    local frame
     local w, h = Images.get(name):getDimensions()
+    if art == 'wild_reeds' or art == 'wild_rock' then
+        -- These strips hold variations, not animation. Each cel ends at its roots.
+        frame = ForestEcology.stableIndex(obj.x, obj.y, w / h, 3187 + obj.x * obj.y) - 1
+        w, brightness = h, 0.84
+    end
     w, h = w * size / SCALE, h * size / SCALE
     local alpha, holes = clearForeground(protected, obj, x, y, w, h, flip,
         overworld and (w >= 48 or h >= 48))
@@ -379,7 +410,7 @@ local function prop(art, obj, x, y, t, protected, mist, overworld)
         shade(x, y - 0.16 * h, 2 * w, 0.95 * h, alpha * 0.9)
     end
     if holes then cutouts(holes, w, h) end
-    stamp(name, x, y, size, nil, alpha, flip, brightness * (1 - mist))
+    stamp(name, x, y, size, frame, alpha, flip, brightness * (1 - mist))
     if holes then love.graphics.setShader() end
     if art == 'hall' then
         local f = flicker(t)

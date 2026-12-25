@@ -1,6 +1,4 @@
 -- The first continuous journey: six 60-tile regions on one resident map.
--- Coordinates and decoration are authored data so rebuilding after a visit
--- never changes the road or moves an occupant.
 local Scenes = require("src.story.scenes")
 
 local Overworld = {
@@ -77,7 +75,7 @@ local function line(x1, y1, x2, y2, visit)
     end
 end
 
-local function paintRoad(scene, points, radius, groundKind)
+local function paintRoad(scene, points, radius, groundKind, preserveLake)
     for index = 1, #points - 1 do
         local first, last = points[index], points[index + 1]
         line(first[1], first[2], last[1], last[2], function(x, y)
@@ -88,7 +86,11 @@ local function paintRoad(scene, points, radius, groundKind)
                     -- sealed map edge and, critically, never edit collision.
                     if tx > 1 and tx < Overworld.width
                         and ty > 1 and ty < Overworld.height then
-                        setGround(scene, tx, ty, groundKind or "road")
+                        local surface = scene.ground[ty][tx]
+                        if not preserveLake or (surface ~= "water"
+                            and surface ~= "shallows" and surface ~= "shore") then
+                            setGround(scene, tx, ty, groundKind or "road")
+                        end
                     end
                 end
             end
@@ -144,6 +146,177 @@ end
 
 local function stableNoise(x, y, seed)
     return ((x * 73856093 + y * 19349663 + seed * 83492791) * 31 + 17) % 1000003
+end
+
+local function getRunSeed(story)
+    local seed = story and story.overworldSeed
+    if type(seed) ~= "number" or seed ~= seed or math.abs(seed) == math.huge then
+        seed = story and math.random(1, 999983) or 1
+    end
+    seed = math.floor(math.abs(seed)) % 999983
+    if seed == 0 then seed = 1 end
+    if story then story.overworldSeed = seed end
+    return seed
+end
+
+local function addLake(scene, seed)
+    local lake = {
+        x = 90 + stableNoise(0, 0, seed + 17) % 7 - 3,
+        y = 35 + stableNoise(0, 0, seed + 19) % 3 - 1,
+        radiusX = 14 + stableNoise(0, 0, seed + 23) % 3,
+        radiusY = 9 + stableNoise(0, 0, seed + 29) % 2,
+    }
+    local x1, x2 = lake.x - lake.radiusX - 5, lake.x + lake.radiusX + 5
+    local y1, y2 = lake.y - lake.radiusY - 4, lake.y + lake.radiusY + 4
+    local radii, deep, shallow = {}, {}, {}
+
+    for y = y1, y2 do
+        radii[y], deep[y], shallow[y] = {}, {}, {}
+        for x = x1, x2 do
+            local radial = math.sqrt(
+                ((x - lake.x) / lake.radiusX) ^ 2 + ((y - lake.y) / lake.radiusY) ^ 2)
+            radial = radial
+                + (stableNoise(math.floor(x / 3), math.floor(y / 3), seed + 31) % 101 - 50) / 500
+            radii[y][x] = radial
+            if radial <= 0.72 then
+                deep[y][x] = true
+            elseif radial <= 0.98 then
+                shallow[y][x] = true
+            end
+        end
+    end
+
+    -- Dilation leaves a full shallow ring around deep water and a walkable
+    -- shore ring around all blocked water, even where the noisy edge is steep.
+    for y = y1, y2 do
+        for x = x1, x2 do
+            if not deep[y][x] then
+                for dy = -1, 1 do
+                    for dx = -1, 1 do
+                        if deep[y + dy] and deep[y + dy][x + dx] then shallow[y][x] = true end
+                    end
+                end
+            end
+        end
+    end
+    for y = y1, y2 do
+        for x = x1, x2 do
+            if deep[y][x] then
+                setGround(scene, x, y, "water")
+                setCell(scene, x, y, "#")
+            elseif shallow[y][x] then
+                setGround(scene, x, y, "shallows")
+                setCell(scene, x, y, "#")
+            else
+                local nearShallow = false
+                for dy = -1, 1 do
+                    for dx = -1, 1 do
+                        if shallow[y + dy] and shallow[y + dy][x + dx] then nearShallow = true end
+                    end
+                end
+                if radii[y][x] <= 1.22 or nearShallow then setGround(scene, x, y, "shore") end
+            end
+        end
+    end
+    return lake
+end
+
+local function roadYAt(points, x)
+    for index = 1, #points - 1 do
+        local first, last = points[index], points[index + 1]
+        if x >= first[1] and x <= last[1] then
+            local ratio = (x - first[1]) / (last[1] - first[1])
+            return math.floor(first[2] + (last[2] - first[2]) * ratio + 0.5)
+        end
+    end
+    return points[#points][2]
+end
+
+local function addLakeRoutes(scene, mainRoad, lake)
+    local outerX = math.ceil(lake.radiusX * 1.25) + 3
+    local outerY = math.ceil(lake.radiusY * 1.25) + 2
+    local westX, eastX = lake.x - outerX, lake.x + outerX
+    local southY = lake.y + outerY
+    local westJoin, eastJoin = 72, 120
+    local westRoadY = roadYAt(mainRoad, westJoin)
+    local eastRoadY = roadYAt(mainRoad, eastJoin)
+
+    -- The main road skirts the visible north bank; this lower arc is a
+    -- walkable detour around the lake's south end.
+    paintRoad(scene, {
+        {westJoin, westRoadY}, {westX + 2, westRoadY + 4},
+        {westX, lake.y + 4}, {lake.x - 7, southY},
+        {lake.x, southY + 1}, {lake.x + 7, southY},
+        {eastX, lake.y + 4}, {eastX - 2, eastRoadY + 4},
+        {eastJoin, eastRoadY},
+    }, 1, "road", true)
+end
+
+local function canPlaceLakeProp(scene, x, y, nearReeds)
+    if not inBounds(x, y) or scene.ground[y][x] ~= "shore"
+        or scene._cells[y][x] ~= "." then
+        return false
+    end
+    for _, spawn in pairs(scene.spawns) do
+        if math.max(math.abs(spawn.x - x), math.abs(spawn.y - y)) <= 1 then return false end
+    end
+    if math.max(math.abs(scene.spawn.x - x), math.abs(scene.spawn.y - y)) <= 1 then return false end
+    for _, object in ipairs(scene.objects) do
+        if math.max(math.abs(object.x - x), math.abs(object.y - y)) <= 1
+            and not (nearReeds and object.art == "wild_reeds") then
+            return false
+        end
+    end
+    return true
+end
+
+local function addLakeProps(scene, lake, seed)
+    local used = {}
+    local function nearestShore(target, nearReeds)
+        local nearest, nearestDistance, nearestScore
+        for y = lake.y - lake.radiusY - 5, lake.y + lake.radiusY + 5 do
+            for x = lake.x - lake.radiusX - 6, lake.x + lake.radiusX + 6 do
+                local key = y * 1000 + x
+                if not used[key] and canPlaceLakeProp(scene, x, y, nearReeds) then
+                    local distance = (x - target[1]) ^ 2 + (y - target[2]) ^ 2
+                    local score = stableNoise(x, y, seed + 37)
+                    if not nearest or distance < nearestDistance
+                        or (distance == nearestDistance and score > nearestScore) then
+                        nearest = {x = x, y = y}
+                        nearestDistance, nearestScore = distance, score
+                    end
+                end
+            end
+        end
+        return nearest
+    end
+
+    local reeds = 0
+    for _, offset in ipairs({{-7, 0}, {-6, 0}, {-7, 1}, {6, 0}, {7, 0}, {7, 1}}) do
+        local target = {lake.x + offset[1], lake.y - lake.radiusY - 1 + offset[2]}
+        local candidate = nearestShore(target, true)
+        if candidate then
+            reeds = reeds + 1
+            used[candidate.y * 1000 + candidate.x] = true
+            addObject(scene, "lake_reeds_" .. reeds, "wild_reeds", candidate.x, candidate.y, false)
+        end
+    end
+
+    local rocks = 0
+    for _, target in ipairs({
+        {lake.x - lake.radiusX + 3, lake.y - lake.radiusY - 2},
+        {lake.x + lake.radiusX - 3, lake.y - lake.radiusY - 2},
+        {lake.x - lake.radiusX - 2, lake.y + 3},
+        {lake.x + lake.radiusX + 2, lake.y + 4},
+    }) do
+        local candidate = nearestShore(target, false)
+        if candidate then
+            rocks = rocks + 1
+            used[candidate.y * 1000 + candidate.x] = true
+            setCell(scene, candidate.x, candidate.y, "#")
+            addObject(scene, "lake_rock_" .. rocks, "wild_rock", candidate.x, candidate.y, true)
+        end
+    end
 end
 
 local function roadDistance(scene, x, y, radius)
@@ -380,6 +553,7 @@ local function buildConvoy(scene)
 end
 
 function Overworld.build(story)
+    local runSeed = getRunSeed(story)
     local scene = {
         mapData = {},
         objects = {},
@@ -424,7 +598,19 @@ function Overworld.build(story)
         {243, 28}, {252, 28}, {260, 30}, {263, 30}, {276, 30},
         {285, 31}, {300, 32}, {307, 32}, {318, 32}, {328, 32}, {337, 34}, {348, 34}, {359, 32},
     }
+    local fixedRoadY = {
+        [36] = true, [43] = true, [80] = true, [117] = true, [127] = true,
+        [145] = true, [204] = true, [213] = true, [252] = true, [260] = true, [263] = true,
+    }
+    for index, point in ipairs(mainRoad) do
+        if point[1] > 43 and point[1] < 264 and not fixedRoadY[point[1]] then
+            point[2] = point[2] + stableNoise(point[1], index, runSeed + 41) % 5 - 2
+        end
+    end
     paintRoad(scene, mainRoad, 1, "road")
+    local lake = addLake(scene, runSeed)
+    addLakeRoutes(scene, mainRoad, lake)
+    addLakeProps(scene, lake, runSeed)
 
     -- The river is a real continuous barrier: only the three central tiles
     -- are walkable. Deck graphics cover the rails' seven-row footprint.
@@ -447,11 +633,11 @@ function Overworld.build(story)
     -- Seeded clusters cover the wild regions rather than placing a few trees
     -- at fixed coordinates. Dense old growth, lighter birch edge, and open
     -- wagon and river approaches create clearings around the same winding road.
-    addWoodland(scene, 41, 120, 4, 56, 11, 34, 2)
-    addWoodland(scene, 121, 180, 4, 56, 29, 16, 3)
-    addWoodland(scene, 181, 240, 4, 56, 53, 46, 2)
-    addWoodland(scene, 241, 263, 4, 56, 71, 66, 1)
-    addRoadsideGrowth(scene, mainRoad, 83)
+    addWoodland(scene, 41, 120, 4, 56, runSeed + 10, 34, 2)
+    addWoodland(scene, 121, 180, 4, 56, runSeed + 28, 16, 3)
+    addWoodland(scene, 181, 240, 4, 56, runSeed + 52, 46, 2)
+    addWoodland(scene, 241, 263, 4, 56, runSeed + 70, 66, 1)
+    addRoadsideGrowth(scene, mainRoad, runSeed + 82)
 
     -- A few larger weathered rocks and stumps punctuate the verge.
     for _, marker in ipairs({

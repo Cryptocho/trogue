@@ -138,6 +138,28 @@ local function countTerrain(scene, x1, x2, kind)
     return count
 end
 
+local function countGround(scene, x1, x2, y1, y2, kind)
+    local count = 0
+    for y = y1, y2 do
+        for x = x1, x2 do
+            if scene.ground[y][x] == kind then count = count + 1 end
+        end
+    end
+    return count
+end
+
+local function roadSignature(scene, x1, x2, y1, y2)
+    local signature = {}
+    for y = y1, y2 do
+        for x = x1, x2 do
+            if scene.ground[y][x] == "road" then
+                signature[#signature + 1] = x .. "," .. y
+            end
+        end
+    end
+    return table.concat(signature, ";")
+end
+
 local function countTreesNear(scene, centerX, centerY, radius)
     local count = 0
     for y = centerY - radius, centerY + radius do
@@ -151,10 +173,11 @@ local function countTreesNear(scene, centerX, centerY, radius)
     return count
 end
 
-local function makeStory()
+local function makeStory(seed)
     return {
         area = "village",
         phase = "camp",
+        overworldSeed = seed or 1,
         noteAvailable = true,
         building = true,
         omiPresent = true,
@@ -190,7 +213,8 @@ return function(register)
             assertEqual(#scene.ground[y], 360, "ground row " .. y .. " width")
             for x, kind in ipairs(scene.ground[y]) do
                 assertTrue(kind == "grass" or kind == "road" or kind == "stone"
-                    or kind == "water" or kind == "bridge" or kind == "crop",
+                    or kind == "water" or kind == "shallows" or kind == "shore"
+                    or kind == "bridge" or kind == "crop",
                     "unknown ground at " .. x .. "," .. y .. ": " .. tostring(kind))
             end
         end
@@ -221,8 +245,8 @@ return function(register)
             assertFalse(mapBlocked(scene, waypoint[1], waypoint[2]),
                 "the authored route cell is walkable")
         end
-        assertTrue(countTerrain(scene, 61, 120, "^") >= 35,
-            "the village woods should have a meaningful tree canopy")
+        assertTrue(countTerrain(scene, 61, 120, "^") >= 25,
+            "the village woods should retain a tree canopy around its lake and paths")
         assertTrue(countTerrain(scene, 121, 180, "^") >= 60,
             "the old road woods should have a distinct tree canopy")
         local youngRoadTrees = countTreesNear(scene, 80, 16, 8)
@@ -237,6 +261,112 @@ return function(register)
             "the convoy approach should stay open enough to read the wagon and souls")
         assertEqual(scene.ground[32][360], "grass", "road paint cannot enter the east sealed edge")
         assertTrue(sameScene(scene, repeated), "refreshing must not move or regenerate the authored scene")
+    end)
+
+    register("overworld seed varies the road and keeps the lake's two dry routes", function()
+        local firstStory = makeStory(1)
+        local first = Overworld.build(firstStory)
+        local repeatScene = Overworld.build(firstStory)
+        local other = Overworld.build(makeStory(2))
+        assertEqual(firstStory.overworldSeed, 1, "the run keeps its generation seed")
+        assertTrue(sameScene(first, repeatScene), "rebuilding one run preserves every lake, road, and prop")
+        assertFalse(sameScene(first, other), "a new seed changes the wild map")
+        assertTrue(roadSignature(first, 130, 180, 10, 28)
+                ~= roadSignature(other, 130, 180, 10, 28),
+            "the main road meander changes between runs")
+
+        local freshStory = makeStory()
+        freshStory.overworldSeed = nil
+        local freshScene = Overworld.build(freshStory)
+        assertTrue(type(freshStory.overworldSeed) == "number" and freshStory.overworldSeed >= 1,
+            "a new run stores its generated seed on first build")
+        assertTrue(sameScene(freshScene, Overworld.build(freshStory)),
+            "a generated run seed survives rebuilds")
+
+        assertTrue(countGround(first, 61, 120, 1, 60, "water") > 100,
+            "the irregular lake has a broad deep-water body")
+        assertTrue(countGround(first, 61, 120, 1, 60, "shallows") > 100,
+            "the lake has a visible shallow-water ring")
+        assertTrue(countGround(first, 61, 120, 1, 60, "shore") > 100,
+            "the lake has a broad dry shore")
+
+        local reachableTiles = reachableFrom(first, blockedTiles(first, true), first.spawn)
+        local north, south = false, false
+        for y = 10, 30 do
+            for x = 68, 124 do
+                if first.ground[y][x] == "road" and reachableTiles[tileKey(x, y)] then north = true end
+            end
+        end
+        for y = 47, 58 do
+            for x = 68, 124 do
+                if first.ground[y][x] == "road" and reachableTiles[tileKey(x, y)] then south = true end
+            end
+        end
+        assertTrue(north and south, "both the main road and southern arc remain connected dry choices")
+        assertTrue(countGround(first, 68, 124, 47, 58, "road") > 15,
+            "the south route is a short arc around the lake, not an isolated trail")
+
+        for seed = 2, 8 do
+            local variant = Overworld.build(makeStory(seed))
+            local blocked = blockedTiles(variant, true)
+            local reachable = reachableFrom(variant, blocked, variant.spawn)
+            for id, spawn in pairs(variant.spawns) do
+                assertTrue(not blocked[tileKey(spawn.x, spawn.y)] and reachable[tileKey(spawn.x, spawn.y)],
+                    "seed " .. seed .. " keeps the " .. id .. " arrival connected")
+            end
+        end
+
+        local reeds, rocks, seenIds = {}, {}, {}
+        local rockTiles = {}
+        for _, object in ipairs(first.objects) do
+            assertFalse(seenIds[object.id], "seeded lake props keep unique IDs")
+            seenIds[object.id] = true
+            if object.art == "wild_reeds" then
+                reeds[#reeds + 1] = object
+                assertFalse(object.solid, "shore reeds do not block movement")
+                assertEqual(first.ground[object.y][object.x], "shore", "reeds grow on dry shore")
+                assertFalse(mapBlocked(first, object.x, object.y), "reed anchor stays walkable")
+            elseif object.art == "wild_rock" then
+                rocks[#rocks + 1] = object
+                rockTiles[tileKey(object.x, object.y)] = true
+                assertTrue(object.solid, "lake boulders are solid")
+                assertEqual(first.ground[object.y][object.x], "shore", "boulders sit on the bank")
+                assertTrue(mapBlocked(first, object.x, object.y), "boulder collision matches its tile")
+            end
+        end
+        assertTrue(#reeds >= 6 and #rocks >= 3, "lake banks have reed clusters and several mossy boulders")
+        local clustered = false
+        for i = 1, #reeds do
+            for j = i + 1, #reeds do
+                if math.max(math.abs(reeds[i].x - reeds[j].x), math.abs(reeds[i].y - reeds[j].y)) <= 2 then
+                    clustered = true
+                end
+            end
+        end
+        assertTrue(clustered, "shore reeds are placed in visible neighboring clumps")
+
+        for y = 8, 58 do
+            local row = first.mapData[y]
+            for x = 61, 120 do
+                local kind = first.ground[y][x]
+                if kind == "water" or kind == "shallows" then
+                    assertTrue(mapBlocked(first, x, y), "water collision follows authoritative mapData")
+                    for dy = -1, 1 do
+                        for dx = -1, 1 do
+                            local neighbor = first.ground[y + dy] and first.ground[y + dy][x + dx]
+                            assertTrue(neighbor ~= "grass",
+                                "water layers cannot touch bare grass")
+                            if kind == "water" then
+                                assertTrue(neighbor ~= "shore",
+                                    "deep water cannot touch the dry bank directly")
+                            end
+                        end
+                    end
+                elseif kind == "shore" and not rockTiles[tileKey(x, y)] then
+                    assertFalse(mapBlocked(first, x, y), "unobstructed shoreline stays walkable")
+                end
+            end
+        end
     end)
 
     register("overworld keeps the village and translated wagon encounter, with reachable chunk spawns", function()
