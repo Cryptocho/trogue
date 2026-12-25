@@ -214,7 +214,7 @@ src/
 ## 场景与地图
 
 - `game.currentMapType` 区分故事区域与 Thorsby 自由探索像素村。故事区域由 `src/story/` 与 `src/content/areas/*/plugin.lua` 中的区域内容共同驱动；Thorsby 固定地图数据在 `src/data/thorsby.lua`。
-- `game.storyAreaStates[area]` 是区域快照；`StoryAreas.attach` 安装 `_captureArea` / `_restoreAreaEntities`。快照保存地图、植被变体、已探索格、实体及 `fogViewRange`；回到区域时按 `state.fogViewRange` 恢复迷雾。Thorsby 进入时将视野设为地图尺寸、相机夹在 32×18 画面内；森林/教堂默认视野半径为 7 格（15×15）。
+- `game.storyAreaStates[area]` 是区域快照；`StoryAreas.attach` 安装 `_captureArea` / `_restoreAreaEntities`。快照保存地图、植被变体、已探索格、实体及 `fogViewRange`；回到区域时按 `state.fogViewRange` 恢复迷雾。Thorsby 进入时将视野设为地图尺寸、相机夹在 32×18 画面内；森林默认视野半径为 7 格（15×15）；三圣一教堂作为单一室内场景进入时整间可见，由镜头移动查看。
 - 森林 `V` 路牌用四方向步行距离选点，目标约离出生点 6 格，且离教堂入口至少 4 曼哈顿格；无合适点时会放宽距离窗口。Thorsby 地图 `E` 是出口。
 - Thorsby 有物件锚点层与地面层 (`Thorsby.rows` / `Thorsby.ground`)；改动时两层及 `objects[ch].solid` 脚印应相互一致。Wang 地面按每个角左上格取地形，泥地为 upper，角位 NW/NE/SW/SE 使用 1/2/4/8；物件按底部中心锚定，与人物按落脚纵坐标排序。
 - 故事模式下 Thorsby 内按 M 不打开故事地图（`openStoryMap` 直接返回 false，StoryView HUD 隐藏地图快捷键并显示「索尔比」标题）；`refreshStoryScene` 在 `thorsby` 时直接跳过，避免尝试把村庄当地图故事场景重建。

@@ -772,4 +772,41 @@ return function(register)
             "stepping into the painted doorway leaves the shop")
         assert(game.currentMapType == "overworld" and game.story.area == "rothenforst")
     end)
+
+    register("Three Saints church keeps its whole interior visible with static core NPCs", function()
+        local game = makeGame()
+        startWorld(game, "sword")
+        game.story.noteRead, game.story.omiAtChurch = true, true
+        stageTravel(game, "forest", "village", 240)
+        stageTravel(game, "church", "forest", 0)
+        assert(game.currentMapType == "church" and game.story.area == "church")
+
+        local fog = game:getSystem("FogOfWar")
+        assert(fog.viewRange >= 49, "the authored church interior is revealed as one room")
+        local playerId = game:getPlayerId()
+        local pos = game.world:getComponent(playerId, "Position")
+        assert(pos.x == 25 and pos.y == 33, "the south door lands on the restored central axis")
+        local map = assert(game.storyScene.mapData)
+        assert(#map == 35 and #map[1] == 49)
+
+        local objects = {}
+        for _, object in ipairs(game.storyScene.objects) do objects[object.id] = object end
+        assert(objects.amanda and objects.amanda.art == "church/amanda"
+            and objects.amanda.staticLabel and not objects.amanda.interactive,
+            "Amanda is staged without interaction")
+        assert(objects.isobel and objects.isobel.art == "church/isobel"
+            and objects.isobel.staticLabel and not objects.isobel.interactive,
+            "Isobel is staged without interaction")
+        assert(objects.omi and objects.omi.interactive, "Omi still appears for the reunion")
+        local solids = 0
+        for _, result in ipairs(game.world:query({"StoryObject", "Solid"})) do
+            local id = result.components.StoryObject.id
+            if id == "amanda" or id == "isobel" then solids = solids + 1 end
+        end
+        assert(solids == 2, "both static residents block movement")
+
+        assert(game:returnFromChurch())
+        assert(game.currentMapType == "forest")
+        assert(fog.viewRange == 7, "leaving the church restores the forest view radius")
+    end)
 end

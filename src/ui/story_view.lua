@@ -103,8 +103,10 @@ local function balance(story)
     return string.format('金币  %d G      索尔比声望  %d', story.gold, story.reputation)
 end
 
-local function plate(game, obj)
-    if not obj.interactive or obj.id == 'fire' then return end
+local function plate(game, obj, includeStatic)
+    if not obj.interactive
+        and not (includeStatic and obj.staticLabel and obj.label) then return end
+    if obj.id == 'fire' then return end
     if game.currentMapType == 'overworld' or game.story.area == 'church'
         or RothenforstInteriors.isInterior(game.story.area) then
         local fog = game:getSystem('FogOfWar')
@@ -163,13 +165,18 @@ local function nameplates(v)
         end
     end
     for _, obj in ipairs(game.storyScene.objects) do
-        local r = plate(game, obj)
+        local r = plate(game, obj, true)
         if r then
-            local close = game.storyFocus and game.storyFocus.id == obj.id
-            local hover = Layout.contains(r, v.mx, v.my) or pointInObject(game, obj, v.mx, v.my)
-            Skin.drawSoftPlate(r.x, r.y, r.w, r.h, hover and 1 or 0.81)
+            local interactive = obj.interactive == true
+            local close = interactive and game.storyFocus and game.storyFocus.id == obj.id
+            local hover = interactive
+                and (Layout.contains(r, v.mx, v.my) or pointInObject(game, obj, v.mx, v.my))
+            Skin.drawSoftPlate(r.x, r.y, r.w, r.h,
+                hover and 1 or (interactive and 0.81 or 0.62))
             if hover or close then art('dart', r.x - 17, r.y + 6, 1) end
-            text(obj.label, r.x, r.y + 10, r.w, 21, (hover or close) and P.focus or P.text, 'center', true)
+            text(obj.label, r.x, r.y + 10, r.w, 21,
+                (hover or close) and P.focus or (interactive and P.text or P.brassHi),
+                'center', true)
         end
     end
 end

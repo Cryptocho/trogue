@@ -328,7 +328,8 @@ function MapRenderer:init(world)
         end
     end
 
-    -- Load church floor tileset (Wang tiles - wood floor with stone border edges)
+    -- Legacy church floor tileset fallback (the authored 49x35 church renders
+    -- through StoryChurch; custom church maps can still use the Wang floor).
     local churchFloorOk, churchFloorImg = pcall(love.graphics.newImage, "assets/church/tileset/tileset.png")
     if churchFloorOk then
         churchFloorImg:setFilter("nearest", "nearest")
@@ -336,34 +337,6 @@ function MapRenderer:init(world)
 
         -- Build Wang tile quads from metadata read through LÖVE's virtual filesystem.
         self:_loadChurchFloorQuads(churchFloorImg)
-    end
-
-    -- Load church object sprites
-    local churchObjectDefs = {
-        A = { file = "altar.png",        targetW = 64, targetH = 64 },
-        P = { file = "pew_bench.png",    targetW = 32, targetH = 32 },
-        C = { file = "cross.png",        targetW = 64, targetH = 64 },
-        S = { file = "stained_glass.png",targetW = 32, targetH = 32 },
-        L = { file = "candelabra.png",   targetW = 32, targetH = 32 },
-        T = { file = "pulpit.png",       targetW = 32, targetH = 32 },
-        O = { file = "pillar.png",       targetW = 64, targetH = 64 },
-    }
-    for char, def in pairs(churchObjectDefs) do
-        local ok, img = pcall(love.graphics.newImage, "assets/church/objects/" .. def.file)
-        if ok then
-            img:setFilter("nearest", "nearest")
-            local srcW = img:getWidth()
-            local srcH = img:getHeight()
-            local scaleX = def.targetW / srcW
-            local scaleY = def.targetH / srcH
-            self.churchObjectImages[char] = {
-                image = img,
-                regionW = def.targetW,
-                regionH = def.targetH,
-                scaleX = scaleX,
-                scaleY = scaleY,
-            }
-        end
     end
 
     -- Thorsby village ground: 16-tile Wang set keyed by 4 corner bits.
@@ -1083,6 +1056,8 @@ function MapRenderer:draw(cameraX, cameraY, offsetX, offsetY, fogOfWar, game)
                     end
                 end
             end
+            Church.drawOverlay(self, startX, endX, startY, endY,
+                offsetX, offsetY, fogOfWar)
             return
         end
         -- Keep the floor, sorted objects and fog in separate passes.

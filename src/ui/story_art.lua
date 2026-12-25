@@ -242,7 +242,8 @@ local residents = {omi = true, elder = true, smith = true, seated = true, hammer
     lord = true, town_guard = true, francis = true,
     refugee1 = true, refugee2 = true, refugee3 = true, refugee4 = true, refugee5 = true}
 local staticResidents = {shop_blacksmith = true, shop_tailor = true,
-    shop_weapons = true, shop_market = true}
+    shop_weapons = true, shop_market = true,
+    ['church/amanda'] = true, ['church/isobel'] = true}
 for art in pairs(staticResidents) do residents[art] = true end
 local facesRight = {refugee1 = true, refugee2 = true, refugee3 = true, refugee4 = true}
 local buildings = {blacksmith = true, tailor = true, weapons = true, tavern = true,
@@ -337,8 +338,12 @@ local function resident(game, art, x, y, t, faceRight)
         stamp(art, x, y, 3, nil, 1, faceRight ~= (facesRight[art] or false))
         return
     elseif staticResidents[art] then
-        shade(x, y - 1, 35, 10, 0.92)
-        stamp(art, x, y, 3, nil, 1, faceRight)
+        local size = 3
+        if art == 'church/amanda' then size = 2.55
+        elseif art == 'church/isobel' then size = 2.7 end
+        shade(x, y - 1, art:match('^church/') and 39 or 35,
+            art:match('^church/') and 11 or 10, 0.92)
+        stamp(art, x, y, size, nil, 1, faceRight)
         return
     elseif art == 'lord' or art == 'francis' then
         local name = art == 'lord' and 'rothenforst/lord' or 'old_bridge/francis'

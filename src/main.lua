@@ -377,6 +377,11 @@ function game:_finishAreaTransition(playerId, position, state)
     if self.currentMapType == "thorsby" then
         local terrain = Terrain.get(self.world)
         viewRange = math.max(terrain.width, terrain.height)
+    elseif self.currentMapType == "church" then
+        -- The church is one authored interior; keep its whole nave and
+        -- sanctuary revealed as the camera moves instead of a 15x15 peephole.
+        local terrain = Terrain.get(self.world)
+        viewRange = terrain and math.max(terrain.width, terrain.height) or viewRange
     elseif RothenforstInteriors.isInterior(self.currentMapType) then
         local terrain = Terrain.get(self.world)
         viewRange = terrain and (math.max(terrain.width, terrain.height) + 2) or viewRange
@@ -989,6 +994,12 @@ function love.draw()
                 -- framed above the console instead of scrolling past its void.
                 cameraX = (mapRenderer.width + 1) / 2
                 cameraY = (mapRenderer.height + 1) / 2 + 0.75
+            elseif game.currentMapType == "church" then
+                -- Lift the camera toward the north wall in the sanctuary so
+                -- the Three Saints murals stay framed from the altar rail.
+                local t = math.max(0, math.min(1, (18 - cameraY) / 10))
+                t = t * t * (3 - 2 * t)
+                cameraY = math.max(2.75, cameraY - 3.5 * t)
             end
         else
             -- Player dead or not found, keep last rendered position.
@@ -1175,28 +1186,31 @@ function love.draw()
                             local right, bottom = tree.drawX + tree.w, tree.drawY + tree.h
                             local anchorTop = bottom - (tree.anchorH or 6)
                             local keepAnchor = true
-                            for _, box in ipairs(protected) do
-                                if (not box.row or box.row < y)
-                                    and box.x < right and box.x + box.w > tree.drawX
-                                    and box.y < bottom and box.y + box.h > tree.drawY then
-                                    if box.y + box.h > anchorTop then
-                                        keepAnchor = false
-                                    end
-                                    -- Retain the canopy silhouette above a
-                                    -- small trap; clear it further for faces.
-                                    if box.row and tree.drawY < box.y + box.h / 2
-                                        and tree.drawX < box.x + box.w * 0.75
-                                        and right > box.x + box.w * 0.25 then
-                                        alpha = math.min(alpha, 0.16)
-                                        if not keepAnchor then break end
-                                    else
-                                        alpha = math.min(alpha, box.trap and 0.42 or 0.3)
+                            if not tree.churchFixture then
+                                for _, box in ipairs(protected) do
+                                    if (not box.row or box.row < y)
+                                        and box.x < right and box.x + box.w > tree.drawX
+                                        and box.y < bottom and box.y + box.h > tree.drawY then
+                                        if box.y + box.h > anchorTop then
+                                            keepAnchor = false
+                                        end
+                                        -- Retain the canopy silhouette above a
+                                        -- small trap; clear it further for faces.
+                                        if box.row and tree.drawY < box.y + box.h / 2
+                                            and tree.drawX < box.x + box.w * 0.75
+                                            and right > box.x + box.w * 0.25 then
+                                            alpha = math.min(alpha, 0.16)
+                                            if not keepAnchor then break end
+                                        else
+                                            alpha = math.min(alpha, box.trap and 0.42 or 0.3)
+                                        end
                                     end
                                 end
-                            end
-                            if not pointerBlocked and mx >= tree.drawX and mx < right
-                                and my >= tree.drawY and my < bottom then
-                                alpha = math.min(alpha, 0.3)
+                                if not pointerBlocked
+                                    and mx >= tree.drawX and mx < right
+                                    and my >= tree.drawY and my < bottom then
+                                    alpha = math.min(alpha, 0.3)
+                                end
                             end
                             
                             mapRenderer:drawSingleTree(tree, alpha, keepAnchor, visibilityAlpha)
@@ -1316,6 +1330,15 @@ function game:playStoryCue(cue)
     return false
 end
 
+local function churchStoryObjects()
+    return {
+        {id = "amanda", art = "church/amanda", x = 20, y = 7,
+            solid = true, interactive = false, staticLabel = true, label = "阿曼达"},
+        {id = "isobel", art = "church/isobel", x = 30, y = 7,
+            solid = true, interactive = false, staticLabel = true, label = "伊索贝尔"},
+    }
+end
+
 local function updateChurchStoryObject(scene, mapData, story, playerPosition)
     scene.objects = scene.objects or {}
     local objects = {}
@@ -1392,7 +1415,10 @@ function game:_buildStoryArea(area)
         local mapData = state and copyMapData(state.mapData)
             or MapGenerator.generateMap("church", 30, 32)
         local spawn = passageSpawn(area, mapData)
-        local scene = {mapData = mapData, spawn = spawn, objects = {}, enemies = {}}
+        local scene = {
+            mapData = mapData, spawn = spawn,
+            objects = churchStoryObjects(), enemies = {},
+        }
         updateChurchStoryObject(scene, mapData, self.story, spawn)
         return scene, nil, state
     end

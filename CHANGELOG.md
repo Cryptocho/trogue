@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 三圣一教堂场景重制
+
+- 影响的文件: `AGENTS.md`, `CHANGELOG.md`, `doc/Story/story.md`, `src/assets/church/altar.png` (新建), `src/assets/church/amanda.png` (新建), `src/assets/church/banner.png` (新建), `src/assets/church/candelabra.png`, `src/assets/church/floor_texture.png` (新建), `src/assets/church/isobel.png` (新建), `src/assets/church/mural_father.png` (新建), `src/assets/church/mural_son.png` (新建), `src/assets/church/mural_spirit.png` (新建), `src/assets/church/nave.png`, `src/assets/church/pew.png` (新建), `src/assets/church/pillar.png`, `src/assets/church/pulpit.png`, `src/assets/church/side_window.png` (新建), `src/assets/church/stained_glass.png`, `src/assets/church/wall_texture.png` (新建), `src/assets/church/objects/` (删除), `src/assets/church/scene/church_nave_night.png` (删除), `src/assets/story/church/` (删除), `src/main.lua`, `src/systems/map_renderer.lua`, `src/ui/story_art.lua`, `src/ui/story_church.lua`, `src/ui/story_images.lua`, `src/ui/story_view.lua`, `src/utils/map_generator.lua`, `tests/test_church_scene.lua` (新建), `tests/test_overworld_runtime.lua`
+- 重做 49×35 教堂室内：中轴南门与深蓝金边地毯、双排长椅、八行间隔石柱、中央祭坛与圣所石阶；北墙重绘三圣壁画（圣父居中，圣子与圣灵居右，圣灵白鸽衔麦穗朝中间）并配三联彩窗；进入教堂时整间可见，走入圣所时镜头自动上抬以完整展示壁画。
+- 使用 PixelLab 生成新的无缝地面/墙体纹理、壁画、彩窗、祭坛、讲道坛、长椅、石柱、烛台、旗帜与 NPC 立绘；移除旧版 `src/assets/church` 半成品与 `src/assets/story/church` 旧图，`church/` 路径统一解析到 `src/assets/church/`。
+- 教堂圣所加入核心 NPC 静态形象：治疗师阿曼达（胡子斑白、持权杖、教皇装束）与骑士伊索贝尔（灰白金属全身甲、未戴头盔、长发青年），暂不提供互动对话；名牌仅作场景标识，奥米乌斯重逢与森林往返不变。
+- 新增教堂场景与地图回归测试，覆盖对称布局、可行走格、祭坛/长椅/石柱碰撞、前景家具列表、侧窗绘制、资源尺寸、整间可见与静态 NPC；同步更新 `doc/Story/story.md` 的 1.4 三圣一教堂设定。
+
 ### 红林前哨室内碰撞与商品说明修正
 
 - 影响的文件: `CHANGELOG.md`, `src/story/rothenforst_interiors.lua`, `src/ui/names.lua`, `tests/test_rothenforst_interiors.lua`
