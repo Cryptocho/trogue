@@ -4,6 +4,7 @@
 
 local Coordinates = require("src.core.coordinates")
 local Terrain = require("src.core.terrain")
+local Hostility = require("src.core.hostility")
 local Viewport = require("src.ui.viewport")
 
 local InputSystem = {
@@ -1009,7 +1010,7 @@ function InputSystem:hasEnemyInSight()
 
     local actors = self.world:query({"Actor", "Position"})
     for _, actor in ipairs(actors) do
-        if not actor.components.Player then
+        if not actor.components.Player and Hostility.isHostileActor(self.world, actor.id) then
             local actorPos = actor.components.Position
             if fog then
                 if fog:isVisible(actorPos.x, actorPos.y) then return true end

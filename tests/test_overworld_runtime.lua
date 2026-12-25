@@ -443,7 +443,7 @@ return function(register)
             "leaving the side area restores and consumes the only overworld snapshot")
     end)
 
-    register("Francis greeting waits for the final step, charges once, and retaliation is lethal", function()
+    register("Francis greeting waits for the final step and his first strike only enrages him", function()
         local game = makeGame()
         startWorld(game, "guard")
         local playerId, before = walkIntoFrancis(game)
@@ -471,15 +471,146 @@ return function(register)
         end
         assert(attackIndex, "Francis offers the deliberate attack choice")
         local stats = assert(game.world:getComponent(playerId, "Stats"))
-        stats.computed.defense = 10000
-        stats.computed.damageReduction = 0.75
+        local beforeHp = stats.current.hp
         local deaths = 0
         game.events:on("EntityDied", function(data)
             if data.entity == playerId then deaths = deaths + 1 end
         end, 10000)
-        game:chooseStory(attackIndex)
-        assert(stats.current.hp == 0, "Francis retaliation is lethal through DamageRequest")
-        assert(deaths == 1, "lethal retaliation follows the standard EntityDied lifecycle")
+        local function francisEntity()
+            return findEntity(game.world, function(components)
+                return components.StoryObject and components.StoryObject.id == "francis"
+            end)
+        end
+        local function francisObject()
+            for _, object in ipairs(game.storyScene.objects) do
+                if object.id == "francis" then return object end
+            end
+        end
+        local francis = assert(francisEntity())
+        local francisHp = assert(francis.components.Stats).current.hp
+        withGuaranteedCombatHit(function()
+            assert(game:chooseStory(attackIndex))
+        end)
+        francis = assert(francisEntity())
+        assert(game.story.neutralUnits.francis.hostile == true,
+            "attacking Francis marks him hostile immediately")
+        assert(francis.components.Stats.current.hp < francisHp,
+            "the first strike is a free hit on a neutral Francis")
+        assert(francis.components.AIState and francis.components.AIState.state == "alerted",
+            "Francis starts in the one-turn hostile transition")
+        assert(stats.current.hp == beforeHp and deaths == 0,
+            "Francis no longer retaliates instantly on the attack turn")
+        assert(game.story.panel == nil and not francisObject().interactive,
+            "the attack closes the greeting and removes dialogue interaction")
+
+        settleEnemyTurn(game)
+        assert(stats.current.hp == beforeHp, "the transition turn gives the player a free first hit")
+        assert(assert(francisEntity()).components.AIState.state == "alerted",
+            "Francis still waits during the attacked turn's enemy phase")
+
+        withGuaranteedCombatHit(function()
+            game.turnSystem:consumePlayerAction({entity = playerId, action = "wait"})
+            settleEnemyTurn(game)
+        end)
+        assert(stats.current.hp < beforeHp, "Francis joins combat after one turn")
+        assert(assert(francisEntity()).components.AIState.state == "chasing")
+    end)
+
+    register("town neutral guards take a free first strike then join combat after one turn", function()
+        local game = makeGame()
+        startWorld(game, "sword")
+        stageTravel(game, "rothenforst", "village", 300)
+        local world, playerId = game.world, game:getPlayerId()
+        local function guardEntity()
+            return findEntity(world, function(components)
+                return components.StoryObject and components.StoryObject.id == "town_guard_1"
+            end)
+        end
+        local function guardObject()
+            for _, object in ipairs(game.storyScene.objects) do
+                if object.id == "town_guard_1" then return object end
+            end
+        end
+        local guard = assert(guardEntity(), "town guards exist as neutral story units")
+        local guardId = guard.id
+        local guardStats = assert(world:getComponent(guardId, "Stats"))
+        assert(world:hasComponent(guardId, "Actor") and not world:hasComponent(guardId, "AIState"))
+        assert(guardObject().interactive, "an unprovoked guard still offers guard dialogue")
+        local guardHp = guardStats.current.hp
+        local playerStats = assert(world:getComponent(playerId, "Stats"))
+        local playerHp = playerStats.current.hp
+        world:setComponent(playerId, "Position", {x = 313, y = 29})
+        game:_resetPositionTween(playerId, {x = 313, y = 29})
+        game:getSystem("FogOfWar"):update(world, 0)
+        game:updateOverworldPosition()
+        assert(not game.inputSystem:hasEnemyInSight(),
+            "unprovoked town neutrals do not count as enemies in sight")
+
+        withGuaranteedCombatHit(function()
+            game.events:emit("AbilityUse", {
+                entity = playerId, abilityId = "basic_attack", targetX = 314, targetY = 29,
+            })
+        end)
+        guardStats = assert(world:getComponent(guardId, "Stats"))
+        assert(guardStats.current.hp > 0 and guardStats.current.hp < guardHp,
+            "the free first strike damages the neutral guard")
+        assert(game.story.neutralUnits.town_guard_1.hostile == true)
+        assert(world:hasComponent(guardId, "Neutral"))
+        assert(assert(world:getComponent(guardId, "AIState")).state == "alerted")
+        assert(game.inputSystem:hasEnemyInSight(), "a provoked guard counts as a threat")
+        assert(not guardObject().interactive, "a provoked guard refuses dialogue")
+        assert(not game:interactStoryObject("town_guard_1"))
+
+        settleEnemyTurn(game)
+        assert(playerStats.current.hp == playerHp and game.story.panel == nil,
+            "the guard spends the transition turn without fighting back")
+        assert(assert(world:getComponent(guardId, "AIState")).state == "alerted")
+
+        withGuaranteedCombatHit(function()
+            game.turnSystem:consumePlayerAction({entity = playerId, action = "wait"})
+            settleEnemyTurn(game)
+        end)
+        assert(assert(world:getComponent(guardId, "AIState")).state == "chasing")
+        assert(not world:hasComponent(guardId, "Neutral"))
+        assert(playerStats.current.hp < playerHp, "the guard attacks on the next enemy phase")
+        assert(world:getComponent(guardId, "AIState")).state = "idle"
+        assert(game.inputSystem:hasEnemyInSight(),
+            "a provoked guard stays hostile after losing sight and returning idle")
+    end)
+
+    register("killing a neutral guard persists across a story scene refresh", function()
+        local game = makeGame()
+        startWorld(game, "sword")
+        stageTravel(game, "rothenforst", "village", 300)
+        local world, playerId = game.world, game:getPlayerId()
+        local function guardEntity()
+            return findEntity(world, function(components)
+                return components.StoryObject and components.StoryObject.id == "town_guard_1"
+            end)
+        end
+        local function guardObject()
+            for _, object in ipairs(game.storyScene.objects) do
+                if object.id == "town_guard_1" then return object end
+            end
+        end
+        local guard = assert(guardEntity())
+        local guardId = guard.id
+        assert(world:getComponent(guardId, "Stats")).current.hp = 1
+        world:setComponent(playerId, "Position", {x = 313, y = 29})
+        game:_resetPositionTween(playerId, {x = 313, y = 29})
+        withGuaranteedCombatHit(function()
+            game.events:emit("AbilityUse", {
+                entity = playerId, abilityId = "basic_attack", targetX = 314, targetY = 29,
+            })
+        end)
+        assert(game.story.neutralUnits.town_guard_1.dead == true)
+        assert(game.story.neutralUnits.town_guard_1.hostile == true)
+        world:processDespawns()
+        assert(not guardEntity())
+        assert(not guardObject(), "dead neutral units are removed from the scene")
+        assert(game:refreshStoryScene(true))
+        assert(not guardEntity() and not guardObject(),
+            "a dead neutral unit is not resurrected by a full overworld refresh")
     end)
 
     register("town service purchases, rest and deadline changes use live player state", function()

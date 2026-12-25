@@ -411,7 +411,8 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
     if art == 'bridge_rail' then return bridgeRail(ox, oy, fog) end
     if art == 'omi' and intro(game) then return end
     if art == 'logs' and (story.timberTaken or story.timberHandedIn) then return end
-    local x, y = feet(obj.x, obj.y, ox, oy)
+    local drawX, drawY = obj.visualX or obj.x, obj.visualY or obj.y
+    local x, y = feet(drawX, drawY, ox, oy)
     local overworld = game.currentMapType == 'overworld'
     if overworld and (x < -128 or x > Viewport.WIDTH / SCALE + 128
         or y < -64 or y > Viewport.HEIGHT / SCALE + 192) then return end
@@ -419,7 +420,7 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
     if mist >= 1 or (mist > 0 and residents[art]) then return end
     local t = game.storyClock
     if art == 'town_guard' then
-        Art.drawActor(game, 'guard', obj.x, obj.y, ox, oy, nil, nil, nil, residentFacing(game, obj))
+        Art.drawActor(game, 'guard', drawX, drawY, ox, oy, nil, nil, nil, residentFacing(game, obj))
     elseif residents[art] then
         if art == 'omi' and story.area == 'church' then
             light(x, y - 10, 74, 58, 0.28 * flicker(t))
