@@ -866,6 +866,8 @@ end
 
 function Story:interact(id)
     if type(id) ~= "string" or self.panel ~= nil or self.phase == "departed" then return nil end
+    local neutral = self.neutralUnits and self.neutralUnits[id]
+    if neutral and (neutral.dead or neutral.hostile) then return nil end
 
     if id == "elder" and self.area == "village" then
         if self.jobStatus == "not_started" then

@@ -84,7 +84,7 @@ return function(register)
         assert(prayer.serviceId == "chapel")
     end)
 
-    register("Francis greeting records directions while attack requests retaliation", function()
+    register("Francis greeting records directions while attack requests a hostile first strike", function()
         local story = makeStory("old_bridge")
         assert(RoadServices.interact(story, "francis"))
         assert(story.francisMet == true)
@@ -103,7 +103,20 @@ return function(register)
 
         assert(RoadServices.interact(story, "francis"))
         local attack = story:choose("francis_attack")
-        assert(attack and attack.type == "francis_retaliation")
+        assert(attack and attack.type == "attack_story_unit" and attack.id == "francis")
+        assert(not (attack.type == "francis_retaliation"), "Francis must not instantly retaliate")
+    end)
+
+    register("hostile or dead neutral units refuse dialogue and services", function()
+        local story = makeStory("old_bridge")
+        story.neutralUnits = {francis = {hostile = true, dead = false, hp = 40}}
+        assert(not RoadServices.interact(story, "francis"))
+        assert(story.panel == nil)
+
+        story = makeStory("rothenforst")
+        story.neutralUnits = {town_guard_1 = {hostile = true, dead = true, hp = 0}}
+        assert(not RoadServices.interact(story, "town_guard_1"))
+        assert(story.panel == nil)
     end)
 
     register("town services, guards, and lord give distinct responses or journal effects", function()

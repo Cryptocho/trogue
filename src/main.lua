@@ -30,13 +30,14 @@ local Layout2K = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
 local StoryAreas = require("src.core.story_areas")
 local StoryControls = require("src.core.story_controls")
-local StoryPrologue, StoryScenes, Overworld, StoryAudio, StoryView, StoryArt, StoryCutscene, IntroCutscene
+local StoryPrologue, StoryScenes, Overworld, StoryAudio, StoryView, StoryArt, StoryCutscene, IntroCutscene, StoryNeutralUnits
 local spawnStoryObjects, spawnStoryActors, setStoryPlayerEnergy
 
 local function loadStoryModules()
     StoryPrologue = StoryPrologue or require("src.story.prologue")
     StoryScenes = StoryScenes or require("src.story.scenes")
     Overworld = Overworld or require("src.story.overworld")
+    StoryNeutralUnits = StoryNeutralUnits or require("src.story.neutral_units")
     StoryAudio = StoryAudio or require("src.story.audio")
     StoryView = StoryView or require("src.ui.story_view")
     StoryArt = StoryArt or require("src.ui.story_art")
@@ -284,6 +285,7 @@ function game:_buildOverworldScene()
         or #scene.mapData == 0 or type(scene.objects) ~= "table" then
         return nil
     end
+    if StoryNeutralUnits then StoryNeutralUnits.decorateScene(scene, self.story) end
     return scene
 end
 
@@ -522,6 +524,7 @@ function game:initializeFreshRun()
         or #initialScene.mapData == 0 then
         return false, "Story scene builder did not provide a village map"
     end
+    if StoryNeutralUnits then StoryNeutralUnits.decorateScene(initialScene, story) end
 
     self:_clearTransitionTransients()
     if self.storyAudio and self.storyAudio.stop then self.storyAudio:stop() end
@@ -572,6 +575,7 @@ function game:initializeFreshRun()
     self.prototypes = PrototypeManagerModule.createPrototypeManager(self.world)
     self.ruleEngine = RuleEngineModule.createRuleEngine(self.world, self.events)
     self.world.ruleEngine = self.ruleEngine
+    if StoryNeutralUnits then StoryNeutralUnits.attach(self) end
 
     local candidate = {
         storyArea = self.currentMapType,
@@ -775,6 +779,7 @@ function love.update(dt)
             game.world:update(dt)
         end
         game.world:processDespawns()
+        if StoryNeutralUnits then StoryNeutralUnits.sync(game) end
 
         if isGameplayAllowed() then
             if game.currentMapType == "overworld" then
@@ -1109,6 +1114,9 @@ function love.draw()
             table.sort(yList)
             
             local function drawStoryActor(entity)
+                -- Neutral story units are drawn by StoryArt from scene objects.
+                -- Their ECS entry only carries combat/stats for AI and labels.
+                if game.world:hasComponent(entity.entityId, "StoryObject") then return end
                 local actorId, soulVariant
                 if entity.isPlayer and game.story and game.story.survivor == "guard" then
                     actorId = "guard"
@@ -1316,6 +1324,7 @@ function game:_buildStoryArea(area)
         local view = copyTable(self.story)
         view.area = area
         local scene = StoryScenes.build(view)
+        if StoryNeutralUnits then StoryNeutralUnits.decorateScene(scene, self.story) end
         return scene, nil, state
     end
     local areaDefinition = Content.get().areas[area]
@@ -1323,6 +1332,7 @@ function game:_buildStoryArea(area)
         local view = copyTable(self.story)
         view.area = area
         local scene = StoryScenes.build(view)
+        if StoryNeutralUnits then StoryNeutralUnits.decorateScene(scene, self.story) end
         return scene, nil, state
     end
 
@@ -1646,7 +1656,7 @@ function game:handleStoryCommand(command)
     if command.type == "buy_supply" then return self:purchaseStorySupply(command) end
     if command.type == "rest" then return self:restAtStoryService(command) end
     if command.type == "drink_well" then return self:drinkStoryWell(command) end
-    if command.type == "francis_retaliation" then return self:francisRetaliation() end
+    if command.type == "attack_story_unit" then return self:attackStoryUnit(command.id) end
     if command.type == "travel" then
         local arrived, reason = self:arriveStoryArea(command.area)
         if arrived then return true end
@@ -1793,23 +1803,29 @@ function game:restAtStoryService(command)
     return true
 end
 
-function game:francisRetaliation()
+function game:attackStoryUnit(id)
+    if not self.story or not self.storyScene or not self.events then return false end
+    local object
+    for _, candidate in ipairs(self.storyScene.objects or {}) do
+        if candidate.id == id then object = candidate; break end
+    end
+    if not object or not object.interactive or not object.neutral
+        or StoryNeutralUnits.isHostile(self.story, id) then
+        return false
+    end
     local playerId = self:getPlayerId()
-    local stats = playerId and self.world:getComponent(playerId, "Stats")
-    if not playerId or not stats or not self.events then return false end
-    local shield = stats.modifiers and stats.modifiers.shield
-    local lethal = math.max(1, (stats.current.hp or 0) + (shield and shield.damageAbsorb or 0) + 1)
-    local result = {}
-    self.events:emit("DamageRequest", {
-        target = playerId,
-        effectId = "francis_retaliation",
-        baseValue = lethal,
-        damageType = "physical",
-        cannotMiss = true,
-        isCollision = true,
-        result = result,
+    local position = playerId and self.world:getComponent(playerId, "Position")
+    if not position or math.max(math.abs(position.x - object.x), math.abs(position.y - object.y)) ~= 1 then
+        return false
+    end
+    if self.turnSystem and not self.turnSystem:isInputAllowed() then return false end
+    self.events:emit("AbilityUse", {
+        entity = playerId,
+        abilityId = "basic_attack",
+        targetX = object.x,
+        targetY = object.y,
     })
-    return result.success == true
+    return StoryNeutralUnits.isHostile(self.story, id)
 end
 
 function game:drinkStoryWell(command)
@@ -1924,6 +1940,7 @@ end
 
 function game:updateOverworldPosition()
     if not self.story or self.currentMapType ~= "overworld" then return false end
+    if StoryNeutralUnits then StoryNeutralUnits.sync(self) end
     local playerId = self:getPlayerId()
     local position = playerId and self.world:getComponent(playerId, "Position")
     if not position then return false end
@@ -1948,7 +1965,9 @@ function game:updateOverworldPosition()
     for _, object in ipairs(self.storyScene and self.storyScene.objects or {}) do
         if object.id == "francis" then francis = object; break end
     end
-    if not francis or math.max(math.abs(position.x - francis.x), math.abs(position.y - francis.y)) > 1 then
+    if not francis or not francis.interactive
+        or StoryNeutralUnits.isHostile(self.story, francis.id)
+        or math.max(math.abs(position.x - francis.x), math.abs(position.y - francis.y)) > 1 then
         return area ~= nil
     end
     if self.inputSystem then
@@ -1974,6 +1993,7 @@ function game:interactStoryObject(id)
         or math.max(math.abs(position.x - object.x), math.abs(position.y - object.y)) > 1 then
         return false
     end
+    if object.neutral and StoryNeutralUnits.isHostile(self.story, object.id) then return false end
     local fog = self:getSystem("FogOfWar")
     if self.currentMapType ~= "village" and fog and not fog:isVisible(object.x, object.y) then
         return false
@@ -1995,6 +2015,7 @@ function game:approachStoryObject(id)
         if candidate.id == id and candidate.interactive then object = candidate; break end
     end
     if not object then return false end
+    if object.neutral and StoryNeutralUnits.isHostile(self.story, object.id) then return false end
     local playerId = self:getPlayerId()
     local position = playerId and self.world:getComponent(playerId, "Position")
     if not position then return false end
@@ -2322,6 +2343,8 @@ function game:getSystem(systemName)
 end
 
 spawnStoryObjects = function(world, objects)
+    local turnSystem = world.getSystem and world:getSystem("TurnSystem")
+    local turnCount = turnSystem and turnSystem.getTurnCount and turnSystem:getTurnCount() or 1
     for _, object in ipairs(objects or {}) do
         if object.x and object.y and object.solid then
             local components = {
@@ -2329,7 +2352,18 @@ spawnStoryObjects = function(world, objects)
                 StoryObject = {id = object.id},
             }
             components.Solid = {}
-            world:spawn(components)
+            local neutral = false
+            if object.neutral and StoryNeutralUnits then
+                local extra = StoryNeutralUnits.combatComponents(object, turnCount)
+                if extra then
+                    for name, data in pairs(extra) do components[name] = data end
+                    neutral = true
+                end
+            end
+            local entityId = world:spawn(components)
+            if neutral and entityId and world.ruleEngine and world.ruleEngine.recalculateStats then
+                world.ruleEngine:recalculateStats(entityId)
+            end
         end
     end
 end

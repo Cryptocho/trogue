@@ -3,6 +3,7 @@
 
 local Coordinates = require("src.core.coordinates")
 local Terrain = require("src.core.terrain")
+local Hostility = require("src.core.hostility")
 
 local MovementSystem = {
     priority = 1,
@@ -269,7 +270,7 @@ function MovementSystem:_getAdjacentActors(x, y, excludeEntity)
             local entities = self.world:getSpatialHash():getAt(nx, ny)
             if entities then
                 for _, eid in ipairs(entities) do
-                    if eid ~= excludeEntity and self.world:hasComponent(eid, "Actor") then
+                    if eid ~= excludeEntity and Hostility.isHostileActor(self.world, eid) then
                         table.insert(actors, eid)
                     end
                 end

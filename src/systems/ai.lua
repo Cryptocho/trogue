@@ -29,6 +29,7 @@ function AISystem:init(world)
             local targetPos = data.target and self.world.components.Position
                 and self.world.components.Position[data.target]
             if sourceIsPlayer and targetAI and sourcePos and targetPos
+                and not self.world:hasComponent(data.target, "Neutral")
                 and self:_canSeePlayer(
                     targetPos.x, targetPos.y, sourcePos.x, sourcePos.y, data.target
                 ) then
@@ -86,6 +87,11 @@ function AISystem:update(world, dt)
         if not pos or not aiState then
             goto continue
         end
+        local stats = result.components.Stats
+        if (stats and stats.current and (stats.current.hp or 0) <= 0)
+            or self.world:hasComponent(entity, "ShouldDespawn") then
+            goto continue
+        end
 
         if self:_skipStunnedActor(entity) then
             goto continue
@@ -102,6 +108,9 @@ function AISystem:update(world, dt)
         elseif aiState.state == "alerted" then
             if turnCount - aiState.alertedTurn >= ALERT_DELAY then
                 aiState.state = "chasing"
+                if self.world:hasComponent(entity, "Neutral") then
+                    self.world:removeComponent(entity, "Neutral")
+                end
             end
             if canSee then
                 aiState.targetX = playerPos.x

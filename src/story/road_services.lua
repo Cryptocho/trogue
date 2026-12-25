@@ -222,9 +222,9 @@ local function openFrancis(story)
                         {closeChoice()}, "francis_directions")
                     return nil
                 end),
-            choice("francis_attack", "拔剑攻击", "他没有挑衅你；贸然攻击会招来致命反击",
+            choice("francis_attack", "拔剑攻击", "先手攻击；他会在一回合后还手",
                 function()
-                    return {type = "francis_retaliation"}
+                    return {type = "attack_story_unit", id = "francis"}
                 end),
             closeChoice(),
         }, "road_service_francis")
@@ -250,6 +250,8 @@ function RoadServices.interact(story, id)
     if type(story) ~= "table" or type(id) ~= "string" or story.panel ~= nil then
         return false
     end
+    local neutral = story.neutralUnits and story.neutralUnits[id]
+    if neutral and (neutral.dead or neutral.hostile) then return false end
 
     if id == "francis" then
         if story.area ~= "old_bridge" then return false end
