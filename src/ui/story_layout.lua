@@ -1,5 +1,6 @@
 local Layout = {}
 local Content = require("src.core.content")
+local WorldMap = require("src.ui.world_map")
 
 local function rect(x, y, w, h)
     return {x = x, y = y, w = w, h = h}
@@ -12,16 +13,36 @@ local hud = {
 }
 
 -- Four equal route segments. The passage is an inset, not another road cell.
+-- The road follows the six resident story regions from Thorsby to Rothenforst.
 local builtInNodes = {
-    village = rect(282, 510, 216, 248),
-    convoy = rect(1062, 510, 216, 248),
-    forest = rect(1322, 510, 216, 248),
+    village = rect(300, 510, 180, 248),
+    village_woods = rect(540, 510, 180, 248),
+    wooded_road = rect(780, 510, 180, 248),
+    convoy = rect(1020, 510, 180, 248),
+    old_bridge = rect(1260, 510, 180, 248),
+    rothenforst = rect(1500, 510, 180, 248),
+    forest = rect(1270, 810, 230, 110),
     church = rect(1160, 956, 392, 154),
 }
 builtInNodes.church.style = "landmark"
 builtInNodes.church.icon = "map_church"
 builtInNodes.church.subtitle = "林地通道"
 builtInNodes.church.labelWidth = 218
+builtInNodes.forest.style = "landmark"
+builtInNodes.forest.icon = "map_forest"
+builtInNodes.forest.labelWidth = 132
+builtInNodes.village_woods.style = "road"
+builtInNodes.village_woods.icon = "map_forest"
+builtInNodes.wooded_road.style = "road"
+builtInNodes.wooded_road.icon = "map_forest"
+builtInNodes.convoy.style = "road"
+builtInNodes.convoy.icon = "map_convoy"
+builtInNodes.old_bridge.style = "road"
+builtInNodes.old_bridge.icon = "old_bridge/bridge"
+builtInNodes.old_bridge.iconScale = 0.65
+builtInNodes.rothenforst.style = "road"
+builtInNodes.rothenforst.icon = "rothenforst/gate_tower"
+builtInNodes.rothenforst.iconScale = 1.5
 
 local areaIds = {}
 local catalog = Content.get()
@@ -133,6 +154,12 @@ function Layout.controls(game)
         if game.storyFocus and not Layout.aiming(game) then controls.interact = hud.interact end
         return controls
     end
+    if panel.worldSite then
+        return {switchMap = rect(2100, 1346, 238, 72), back = rect(2358, 1346, 168, 72)}
+    end
+    if panel.kind == 'map' and not panel.destination then
+        controls.switchMap = rect(1704, 124, 396, 84)
+    end
     local first, last = Layout.visibleChoiceRange(panel)
     for i = first, last do
         if panel.choices[i] then controls[i] = choice(panel, panel.kind == 'map' and i - first + 1 or i) end
@@ -161,7 +188,12 @@ function Layout.hitTest(game, x, y)
         end
     end
     local panel = game.story and game.story.panel
-    if panel and panel.kind == 'map' and not panel.destination then
+    if not next(controls) then return end
+    if panel and panel.worldSite then
+        for i, site in ipairs(WorldMap.sites) do
+            if Layout.contains(site, x, y) then return 'site', i end
+        end
+    elseif panel and panel.kind == 'map' and not panel.destination then
         for i, route in ipairs(panel.choices) do
             if Layout.contains(Layout.nodes[route.destination], x, y) then return 'choice', i end
         end

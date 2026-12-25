@@ -1,7 +1,30 @@
 -- Callback-driven story-panel selection, confirmation, and back controls.
 local Controls = {}
+local WorldMap = require("src.ui.world_map")
+
+local function switchMap(story)
+    local panel = story.panel
+    if not panel or panel.kind ~= "map" or panel.destination then return false end
+    if panel.worldSite then
+        panel.selected = WorldMap.route(panel) or panel.selected
+        panel.worldSite = nil
+    else
+        panel.worldSite = WorldMap.home(story.area)
+    end
+    return true
+end
 
 function Controls.attach(game)
+    -- M opens the continent. A carpenter's mark, a cancelled journey or a
+    -- failed arrival goes straight back to the local routes, as before.
+    function game:openStoryMap()
+        if self.currentMapType == "thorsby" then return false end
+        if not self.story or not self.story.openMap then return false end
+        self:cancelWorldInput()
+        self.story:openMap()
+        return switchMap(self.story)
+    end
+
     function game:handleStoryPanelKey(key)
         local panel = self.story and self.story.panel
         if not panel then return false end
@@ -10,6 +33,17 @@ function Controls.attach(game)
                 if self.skipStoryIntro then self:skipStoryIntro() end
             end
             return true
+        end
+        if panel.kind == "map" and not panel.destination then
+            if key == "tab" then return switchMap(self.story) end
+            if key == "m" then return self:backStoryPanel() end
+            if panel.worldSite and key ~= "escape" and key ~= "backspace" then
+                if (key == "enter" or key == "return" or key == "space") and WorldMap.route(panel) then
+                    return switchMap(self.story)
+                end
+                panel.worldSite = WorldMap.move(panel.worldSite, key)
+                return true
+            end
         end
         local count = #(panel.choices or {})
         local horizontalSelection = panel.kind == "selection"
@@ -52,6 +86,13 @@ function Controls.attach(game)
 
     function game:storyPanelMouse(kind, index)
         if self.storyIntro and self.storyIntro.phase == "dispatch" then return false end
+        if kind == "switchMap" then return switchMap(self.story) end
+        if kind == "site" then
+            local panel = self.story.panel
+            if not panel or not panel.worldSite or not WorldMap.sites[index] then return false end
+            panel.worldSite = index
+            return true
+        end
         if kind == "choice" then
             local panel = self.story and self.story.panel
             if panel and panel.kind == "intro" and self.storyIntro

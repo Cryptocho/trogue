@@ -90,32 +90,55 @@ local function drawSheet(g, world, id, state, points, hoveredPlus)
     end
 end
 
--- Edges end above the socket, never behind a name. Split the tips of
--- converging arrows so each prerequisite retains its own colour.
-local function drawLink(g, from, to, shift, learned, focus)
-    local x, y = from.x + from.w / 2, from.y + from.h + 4
-    local tx, ty = to.x + to.w / 2 + shift, to.y - 10
+local function linkColor(g, learned, focus)
     local c = learned and P.brassHi or P.textDim
     g.setColor(c[1], c[2], c[3], focus and 1 or learned and 0.78 or 0.42)
-    g.setLineWidth(focus and 4 or 2)
-    g.line(x, y, tx, ty - 10, tx, ty)
-    for i = 0, 3 do g.rectangle("fill", tx - 1 - i * 2, ty - 2 * i, 2 + i * 4, 2) end
+end
+
+local function drawLinks(g, nodes, ids, options, selection)
+    local positions, highlighted, stems = {}, {}, {}
+    for i, id in ipairs(ids) do positions[id] = nodes[i] end
+    for _, parent in ipairs(Trees.requires[ids[selection]]) do highlighted[parent] = true end
+
+    -- Vertical stems own the 2x2 corners. Butt the horizontal runs against
+    -- them, so even the translucent parts of a fork are painted only once.
+    for i, id in ipairs(ids) do
+        local to = nodes[i]
+        local tx, tip = to.x + to.w / 2, to.y - 10
+        local start, straight, ready = nil, nil, true
+        for _, parent in ipairs(Trees.requires[id]) do
+            local from = positions[parent]
+            local x, y = from.x + from.w / 2, from.y + from.h + 4
+            local learned = options[parent].unlocked
+            ready = ready and learned
+            local bend = stems[parent]
+            if not bend then
+                bend = math.floor((y + tip - 6) / 2)
+                stems[parent] = bend
+                linkColor(g, learned, highlighted[parent])
+                g.rectangle("fill", x - 1, y, 2, bend + 2 - y)
+            end
+            if x == tx then
+                straight = bend + 2
+            else
+                start = math.min(start or bend, bend)
+                linkColor(g, learned, i == selection)
+                g.rectangle("fill", math.min(x, tx) + 1, bend, math.abs(x - tx) - 2, 2)
+            end
+        end
+        start = straight or start
+        if start then
+            linkColor(g, ready, i == selection)
+            g.rectangle("fill", tx - 1, start, 2, tip - 6 - start)
+            for j = 0, 3 do g.rectangle("fill", tx - 1 - j * 2, tip - 2 * j, 2 + j * 4, 2) end
+        end
+    end
 end
 
 local function drawTree(g, page, options, selection, hover)
-    local nodes, ids, positions = K.nodes[page], Trees[page], {}
-    for i, id in ipairs(ids) do positions[id] = nodes[i] end
+    local nodes, ids = K.nodes[page], Trees[page]
     g.push("all")
-    for i, id in ipairs(ids) do
-        local parents = Trees.requires[id]
-        for j, parent in ipairs(parents) do
-            local shift = 0
-            if #parents == 2 then
-                shift = positions[parent].x < positions[parents[3 - j]].x and -18 or 18
-            end
-            drawLink(g, positions[parent], nodes[i], shift, options[parent].unlocked, i == selection)
-        end
-    end
+    drawLinks(g, nodes, ids, options, selection)
     g.pop()
     for i, id in ipairs(ids) do
         local node, option = nodes[i], options[id]
@@ -164,7 +187,6 @@ local function drawDetails(g, game, entity, options, id, hovered, message)
     local option = options[id]
     local def = abilityDefinition(game, id) or {id = id}
     local skillName = Names.SKILL[id] or id
-    Skin.drawArt("blade", 1908, 838, 1, 0.82)
     text(g, skillName, x, 896, 240, 31, P.text)
     local meta = "被动"
     local slot = option.slot or def.hotbarSlot

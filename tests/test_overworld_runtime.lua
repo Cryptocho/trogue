@@ -1,0 +1,555 @@
+local Terrain = require("src.core.terrain")
+local Config = require("src.config")
+
+local function makeGame()
+    local env = {}
+    for key, value in pairs(_G) do env[key] = value end
+    env.love = {
+        graphics = {getDimensions = function() return 2560, 1440 end},
+        event = {quit = function() end},
+        mouse = {getPosition = function() return 1280, 720 end},
+        keyboard = {isDown = function() return false end},
+    }
+    local baseRequire = require
+    env.require = function(name)
+        if name == "src.systems.map_renderer" or name == "src.systems.render" then
+            local module = assert(loadfile(name:gsub("%.", "/") .. ".lua", "t", env))()
+            module.init = nil
+            return module
+        end
+        return baseRequire(name)
+    end
+    local game = assert(loadfile("src/main.lua", "t", env))()
+    game.smokeMode = true
+    assert(game:initializeFreshRun())
+    game.storyIntro.phase = "ready"
+    game.storyIntro.elapsed = game.storyIntro.duration
+    return game
+end
+
+local function startWorld(game, survivor)
+    game.story.phase = "camp"
+    game.story.survivor = survivor
+    game.story.area = "village"
+    game.story.timeMinutes = 0
+    game.story.deadlineMinutes = 3 * 24 * 60
+    game.story.invitationStatus = "offered"
+    game.story.omiPresent = true
+    game.story.panel = nil
+    assert(game:startStorySurvivor(survivor))
+    assert(game.currentMapType == "overworld")
+    assert(game.storyScene and game.storyScene.mapData)
+end
+
+local function findClearSeam(game)
+    local playerId = game:getPlayerId()
+    local terrain = assert(Terrain.get(game.world))
+    for y = 6, terrain.height - 5 do
+        local clear = true
+        for x = 59, 62 do
+            if terrain:isSolid(x, y) then clear = false end
+            for _, result in ipairs(game.world:query({"Position"})) do
+                local pos, components = result.components.Position, result.components
+                if result.id ~= playerId and pos.x == x and pos.y == y
+                    and (components.Actor or components.Player or components.Solid or components.Trap) then
+                    clear = false
+                    break
+                end
+            end
+            if not clear then break end
+        end
+        if clear then return y end
+    end
+    error("no clear four-tile lane across the first chunk seam")
+end
+
+local function settleEnemyTurn(game)
+    if game.turnSystem:getPhase() == "enemy" then game.world:update(0) end
+    assert(game.turnSystem:getPhase() == "player")
+end
+
+local function withGuaranteedCombatHit(run)
+    local random = math.random
+    math.random = function(lower, upper)
+        if upper ~= nil then return lower end
+        if lower ~= nil then return 1 end
+        return 0
+    end
+    local ok, reason = pcall(run)
+    math.random = random
+    if not ok then error(reason, 0) end
+end
+
+local function movePlayer(game, dx, dy)
+    local playerId = game:getPlayerId()
+    local before = game.world:getComponent(playerId, "Position")
+    local x, y = before.x + dx, before.y + dy
+    game.events:emit("MoveAttempt", {
+        entity = playerId, dx = dx, dy = dy, isPlayer = true,
+    })
+    local after = game.world:getComponent(playerId, "Position")
+    assert(after.x == x and after.y == y, "real MoveAttempt should cross the open seam")
+    settleEnemyTurn(game)
+    game:updateOverworldPosition()
+end
+
+local function stageTravel(game, destination, from, minutes)
+    game.story.pendingTravelArea = destination
+    game.story.pendingTravelCostMinutes = minutes
+    game.story.pendingTravelFrom = from
+    local arrived, reason = game:arriveStoryArea(destination)
+    assert(arrived, reason)
+end
+
+local function chooseStory(game, choiceId)
+    for index, option in ipairs(game.story.panel and game.story.panel.choices or {}) do
+        if option.id == choiceId then return game:chooseStory(index) end
+    end
+    error("missing story choice: " .. tostring(choiceId))
+end
+
+local function walkIntoFrancis(game)
+    local playerId = game:getPlayerId()
+    game.world:setComponent(playerId, "Position", {x = 271, y = 31})
+    game:_resetPositionTween(playerId, {x = 271, y = 31})
+    game:getSystem("FogOfWar"):update(game.world, 0)
+    game:updateOverworldPosition()
+    assert(game.story.area == "old_bridge" and not game.story.panel,
+        "the staging tile is in the bridge area but outside Francis's greeting range")
+
+    local before = game.story.timeMinutes
+    game.inputSystem:startAutoMove({
+        {x = 271, y = 31}, {x = 271, y = 30}, {x = 271, y = 29},
+    }, playerId)
+    assert(game.world:getComponent(playerId, "Position").y == 30,
+        "auto-walk takes one real northward movement step")
+    game.world:update(0)
+    game:updateOverworldPosition()
+    local tween = assert(game.world:getComponent(playerId, "PositionTween"))
+    assert(not game.inputSystem.autoMoveActive,
+        "Francis proximity cancels the remaining auto-walk path immediately")
+    assert(game.story.panel == nil and tween.active,
+        "conversation waits for the final movement tween instead of freezing the old pose")
+    assert(game.story.timeMinutes == before + 3,
+        "the single movement step costs exactly three minutes")
+
+    game.world:update(Config.MOVE_DURATION)
+    game:updateOverworldPosition()
+    assert(not tween.active and tween.visualX == 271 and tween.visualY == 30,
+        "the player reaches the actual final tile before dialogue opens")
+    assert(game.story.panel and game.story.panel.context == "road_service_francis")
+    assert(game.story.francisMet == true)
+    return playerId, before
+end
+
+local function findEntity(world, predicate)
+    for _, result in ipairs(world:query({"Position"})) do
+        if predicate(result.components, result.id) then return result end
+    end
+end
+
+return function(register)
+    register("resident overworld crossing keeps one terrain and AI pursuit across a chunk seam", function()
+        local game = makeGame()
+        startWorld(game, "sword")
+        local world, renderer = game.world, game:getSystem("MapRenderer")
+        local loads, loadMap = 0, renderer.loadMap
+        renderer.loadMap = function(self, ...)
+            loads = loads + 1
+            return loadMap(self, ...)
+        end
+        local function worksiteArt()
+            for _, object in ipairs(game.storyScene.objects) do
+                if object.id == "worksite" then return object.art end
+            end
+        end
+        assert(worksiteArt() == "ruin")
+
+        game.story:interact("carpenter")
+        chooseStory(game, "carpenter_map")
+        chooseStory(game, "convoy")
+        chooseStory(game, "travel_confirm")
+        assert(game.story.area == "convoy" and game.currentMapType == "overworld")
+        game.story:interact("cart")
+        chooseStory(game, "cart_inspect")
+        chooseStory(game, "timber_take")
+        chooseStory(game, "close")
+        game.story:openMap()
+        chooseStory(game, "village")
+        chooseStory(game, "travel_confirm")
+        game.story:interact("carpenter")
+        chooseStory(game, "report_done")
+        chooseStory(game, "close")
+        assert(game.story.returnsUntilBuild == 1 and not game.story.building,
+            "a completed timber report schedules construction for the next village return")
+
+        local beforeWalk = game.story.timeMinutes
+        local playerId = game:getPlayerId()
+        local y = findClearSeam(game)
+        world:setComponent(playerId, "Position", {x = 60, y = y})
+        game:_resetPositionTween(playerId, {x = 60, y = y})
+        game:updateOverworldPosition()
+        movePlayer(game, 1, 0)
+        assert(game.story.area == "village_woods")
+        movePlayer(game, -1, 0)
+        assert(game.story.area == "village")
+        assert(game.story.building and game.story.returnsUntilBuild == 0
+            and game.story.returnsSinceReport == 1,
+            "walking out and back runs the shared Story:walkInto arrival effects")
+        assert(worksiteArt() == "frame", "the real return refreshes the rebuilt village worksite")
+        assert(game.story.timeMinutes == beforeWalk + 6,
+            "only the two real movement turns are charged; the region return adds no travel fee")
+        assert(loads == 0, "a village layout refresh keeps the resident terrain loaded")
+
+        y = findClearSeam(game)
+        world:setComponent(playerId, "Position", {x = 59, y = y})
+        game:_resetPositionTween(playerId, {x = 59, y = y})
+        game:updateOverworldPosition()
+
+        movePlayer(game, 1, 0)
+        assert(world:getComponent(playerId, "Position").x == 60)
+        assert(game.story.area == "village", "the last village column remains in the village")
+        movePlayer(game, 1, 0)
+        assert(world:getComponent(playerId, "Position").x == 61)
+        assert(game.story.area == "village_woods")
+        assert(game.story.discovered.village_woods == true)
+        assert(game.currentMapType == "overworld")
+        local fog = game:getSystem("FogOfWar")
+        assert(fog.width == 360 and fog.height == 60 and fog:isVisible(61, y),
+            "FOV follows the global coordinates without resetting at the seam")
+        assert(loads == 0, "walking across a logical area boundary must not reload the map")
+
+        local pursuer = world:spawn({
+            Actor = {prototypeId = "runtime_pursuer"},
+            Position = {x = 59, y = y},
+            AIState = {state = "chasing", targetX = 61, targetY = y},
+            Stats = {
+                base = {strength = 10, agility = 10, sensing = 10, spirit = 10, magic = 10, tenacity = 10},
+                current = {hp = 10},
+                max = {hp = 10},
+                computed = {fieldOfView = 10},
+                modifiers = {},
+            },
+        })
+        game.turnSystem:consumePlayerAction({entity = playerId, action = "wait"})
+        settleEnemyTurn(game)
+        assert(world:getComponent(pursuer, "Position").x == 60,
+            "the resident pursuer moves toward the player on the same global terrain")
+        movePlayer(game, 1, 0)
+        local pursuerPosition = world:getComponent(pursuer, "Position")
+        assert(pursuerPosition.x == 61,
+            "AI pursuit should cross the seam without a region transition or entity respawn")
+        assert(world:getComponent(pursuer, "AIState").state == "chasing")
+        assert(game.currentMapType == "overworld")
+        assert(loads == 0, "AI and player movement do not rebuild the resident terrain")
+    end)
+
+    register("distant idle overworld souls stay resident until the player approaches", function()
+        local game = makeGame()
+        startWorld(game, "sword")
+        local world, playerId = game.world, game:getPlayerId()
+        local remote = findEntity(world, function(components)
+            local pos = components.Position
+            return components.Actor and components.Actor.prototypeId == "soul"
+                and components.AIState and components.AIState.state == "idle"
+                and pos.x > 180
+        end)
+        assert(remote, "the translated convoy has a remote idle soul")
+        local initial = {
+            x = remote.components.Position.x,
+            y = remote.components.Position.y,
+        }
+        for _ = 1, 8 do
+            game.turnSystem:consumePlayerAction({entity = playerId, action = "wait"})
+            settleEnemyTurn(game)
+        end
+        local current = world:getComponent(remote.id, "Position")
+        assert(current.x == initial.x and current.y == initial.y,
+            "far idle residents should not drift while the player is elsewhere")
+        assert(world:getComponent(remote.id, "AIState").state == "idle",
+            "the parked soul stays idle rather than being reset or removed")
+    end)
+
+    register("real bandit attacks cross the chunk seam only with clear global LOS", function()
+        local game = makeGame()
+        startWorld(game, "sword")
+        local world, playerId = game.world, game:getPlayerId()
+        local terrain = assert(Terrain.get(world))
+        local y = findClearSeam(game)
+        world:setComponent(playerId, "Position", {x = 61, y = y})
+        game:_resetPositionTween(playerId, {x = 61, y = y})
+        game:updateOverworldPosition()
+        assert(game.story.area == "village_woods")
+
+        local archer = assert(game.prototypes:spawn("bandit_archer_a", {
+            Position = {x = 59, y = y},
+        }))
+        local aiState = assert(world:getComponent(archer, "AIState"))
+        aiState.state, aiState.targetX, aiState.targetY = "chasing", 61, y
+        assert(game:getSystem("AISystem"):_canSeePlayer(59, y, 61, y, archer),
+            "the resident terrain grants LOS across the chunk edge")
+        local playerStats = assert(world:getComponent(playerId, "Stats"))
+        local initialHp = playerStats.current.hp
+        local shots, damageEvents = 0, 0
+        game.events:on("AbilityUsed", function(data)
+            if data.entity == archer and data.abilityId == "bandit_bow_shot" then
+                shots = shots + 1
+            end
+        end)
+        game.events:on("DamageDealt", function(data)
+            if data.source == archer and data.target == playerId then damageEvents = damageEvents + 1 end
+        end)
+        withGuaranteedCombatHit(function()
+            game.turnSystem:consumePlayerAction({entity = playerId, action = "wait"})
+            settleEnemyTurn(game)
+        end)
+        assert(shots == 1 and damageEvents > 0 and playerStats.current.hp < initialHp,
+            "the actual bandit bow ability resolves damage across logical regions")
+
+        local row = terrain.mapData[y]
+        terrain.mapData[y] = row:sub(1, 59) .. "#" .. row:sub(61)
+        assert(not game:getSystem("AISystem"):_canSeePlayer(59, y, 61, y, archer),
+            "a global terrain wall blocks cross-seam LOS")
+        local shotsBefore, damageBefore = shots, damageEvents
+        game.turnSystem:consumePlayerAction({entity = playerId, action = "wait"})
+        settleEnemyTurn(game)
+        assert(shots == shotsBefore and damageEvents == damageBefore,
+            "the real AI does not shoot through a wall across a region seam")
+    end)
+
+    register("side-area roundtrip preserves one overworld snapshot, fog, actors and loot", function()
+        local game = makeGame()
+        startWorld(game, "sword")
+        local world = game.world
+        local playerId = game:getPlayerId()
+        local renderer = game:getSystem("MapRenderer")
+        local fog = game:getSystem("FogOfWar")
+        world:setComponent(playerId, "Position", {x = 25, y = 13})
+        game:_resetPositionTween(playerId, {x = 25, y = 13})
+        world:spawn({Position = {x = 20, y = 13}, Solid = {}})
+        local loot = world:spawn({
+            Position = {x = 35, y = 30},
+            InventoryItem = {itemId = "overworld_snapshot_test", quantity = 2},
+        })
+        local resident = world:spawn({
+            Actor = {prototypeId = "runtime_snapshot_actor"},
+            Position = {x = 42, y = 30},
+            AIState = {state = "chasing", targetX = 47, targetY = 30},
+            Stats = {
+                base = {strength = 10, agility = 10, sensing = 10, spirit = 10, magic = 10, tenacity = 10},
+                current = {hp = 10}, max = {hp = 10}, computed = {}, modifiers = {},
+            },
+        })
+        fog.explored[30][42] = true
+        local entry = {x = 25, y = 13}
+
+        stageTravel(game, "oak_hollow", "village", 120)
+        assert(game.currentMapType == "oak_hollow")
+        local oakResident = findEntity(world, function(components)
+            return components.Actor and components.Actor.prototypeId == "soul"
+        end)
+        assert(oakResident, "the side area has a living actor to persist")
+        oakResident.components.AIState.state = "chasing"
+        oakResident.components.AIState.targetX = 321
+        oakResident.components.AIState.targetY = 322
+        local snapshot = assert(game.storyAreaStates.overworld)
+        assert(#snapshot.mapData == 60 and #snapshot.mapData[1] == 360)
+        assert(snapshot.entryPos.x == entry.x and snapshot.entryPos.y == entry.y)
+        assert(snapshot.explored[30][42] == true)
+        assert(snapshot.entityIds and #snapshot.entityIds > 0)
+        assert(game.storyAreaStates.overworld == snapshot,
+            "all global residents and exploration share one physical world snapshot")
+
+        stageTravel(game, "village", "oak_hollow", 120)
+        assert(game.world == world, "side-area transitions keep the same ECS world instance")
+        assert(game.currentMapType == "overworld")
+        assert(game.storyAreaStates.overworld == nil, "restoring the resident world consumes its snapshot")
+        local restoredPlayer = assert(world:getComponent(playerId, "Position"))
+        assert(not (restoredPlayer.x == 20 and restoredPlayer.y == 13),
+            "fast travel must not land on a restored blocking entity")
+        assert(require("src.story.overworld").areaAt(restoredPlayer.x, restoredPlayer.y) == "village",
+            "a safe fallback must remain inside the selected travel destination")
+        assert(renderer.mapType == "overworld" and renderer.width == 360 and renderer.height == 60)
+        assert(fog.explored[30][42] == true, "world exploration survives the side-area roundtrip")
+        assert(findEntity(world, function(components, id)
+            return id ~= loot and components.InventoryItem
+                and components.InventoryItem.itemId == "overworld_snapshot_test"
+                and components.InventoryItem.quantity == 2
+                and components.Position.x == 35 and components.Position.y == 30
+        end), "loose world loot retains its global position and stack")
+        local restoredActor = findEntity(world, function(components)
+            return components.Actor and components.Actor.prototypeId == "runtime_snapshot_actor"
+        end)
+        assert(restoredActor and restoredActor.components.AIState.targetX == 47,
+            "AI state is restored rather than regenerated at the area boundary")
+        local restoredActorCount = 0
+        for _, result in ipairs(world:query({"Actor"})) do
+            if result.components.Actor.prototypeId == "runtime_snapshot_actor" then
+                restoredActorCount = restoredActorCount + 1
+            end
+        end
+        assert(restoredActorCount == 1, "restoration must not duplicate resident entities")
+        assert(findEntity(world, function(components)
+            return components.Solid and components.Position.x == 20 and components.Position.y == 13
+        end), "the restored blocker remains in the world at its authored position")
+
+        stageTravel(game, "oak_hollow", "village", 120)
+        assert(game.world == world)
+        assert(game.currentMapType == "oak_hollow")
+        local oakActor = findEntity(world, function(components)
+            return components.Actor and components.Actor.prototypeId == "soul"
+                and components.AIState and components.AIState.targetX == 321
+        end)
+        assert(oakActor and oakActor.components.AIState.targetY == 322,
+            "re-entering a side area restores saved AI state without regenerating actors")
+
+        local worldState = assert(game.storyAreaStates.overworld)
+        local originalRows = {}
+        for y, row in ipairs(worldState.mapData) do originalRows[y] = row end
+        for y = 1, #worldState.mapData do worldState.mapData[y] = ("#"):rep(360) end
+        local sidePlayerPosition = game.world:getComponent(playerId, "Position")
+        local before = {x = sidePlayerPosition.x, y = sidePlayerPosition.y}
+        local beforeTime, beforeArea = game.story.timeMinutes, game.story.area
+        game.story.pendingTravelArea = "village"
+        game.story.pendingTravelCostMinutes = 120
+        game.story.pendingTravelFrom = "oak_hollow"
+        local arrived = game:arriveStoryArea("village")
+        assert(not arrived, "a blocked destination world must reject fast travel")
+        assert(game.currentMapType == "oak_hollow" and game.story.area == beforeArea)
+        assert(game.story.timeMinutes == beforeTime and game.story.pendingTravelArea == "village",
+            "failed safe travel must not consume time or clear the pending route")
+        sidePlayerPosition = game.world:getComponent(playerId, "Position")
+        assert(sidePlayerPosition.x == before.x and sidePlayerPosition.y == before.y,
+            "failed safe travel leaves the player and side-area ECS intact")
+        worldState.mapData = originalRows
+        stageTravel(game, "village", "oak_hollow", 120)
+        assert(game.currentMapType == "overworld")
+
+        game.story.omiAtChurch = true
+        stageTravel(game, "forest", "village", 240)
+        assert(game.currentMapType == "forest")
+        assert(game.storyAreaStates.overworld, "the forest side area keeps one global world snapshot")
+        stageTravel(game, "church", "forest", 0)
+        assert(game.currentMapType == "church")
+        local forestReturn = game.storyAreaStates.forest.entryPos
+        assert(game:returnFromChurch())
+        local afterChurch = world:getComponent(playerId, "Position")
+        assert(game.currentMapType == "forest")
+        assert(afterChurch.x == forestReturn.x and afterChurch.y == forestReturn.y,
+            "church interior return preserves the original forest entry tile")
+        stageTravel(game, "village", "forest", 240)
+        assert(game.currentMapType == "overworld")
+        assert(game.storyAreaStates.overworld == nil,
+            "leaving the side area restores and consumes the only overworld snapshot")
+    end)
+
+    register("Francis greeting waits for the final step, charges once, and retaliation is lethal", function()
+        local game = makeGame()
+        startWorld(game, "guard")
+        local playerId, before = walkIntoFrancis(game)
+        local closeIndex
+        for index, option in ipairs(game.story.panel.choices) do
+            if option.id == "close" then closeIndex = index end
+        end
+        assert(closeIndex and game:chooseStory(closeIndex))
+        assert(game.story.panel == nil)
+        assert(game.story.timeMinutes == before + 3,
+            "closing the greeting does not charge another turn")
+        movePlayer(game, 0, 1)
+        assert(game.world:getComponent(playerId, "Position").y == 31)
+        assert(game.story.panel == nil and game.story.timeMinutes == before + 6,
+            "walking continues normally after closing the dialogue")
+        game:updateOverworldPosition()
+        assert(game.story.panel == nil, "a met Francis does not automatically reopen dialogue")
+
+        game = makeGame()
+        startWorld(game, "sword")
+        playerId = walkIntoFrancis(game)
+        local attackIndex
+        for index, option in ipairs(game.story.panel.choices) do
+            if option.id == "francis_attack" then attackIndex = index end
+        end
+        assert(attackIndex, "Francis offers the deliberate attack choice")
+        local stats = assert(game.world:getComponent(playerId, "Stats"))
+        stats.computed.defense = 10000
+        stats.computed.damageReduction = 0.75
+        local deaths = 0
+        game.events:on("EntityDied", function(data)
+            if data.entity == playerId then deaths = deaths + 1 end
+        end, 10000)
+        game:chooseStory(attackIndex)
+        assert(stats.current.hp == 0, "Francis retaliation is lethal through DamageRequest")
+        assert(deaths == 1, "lethal retaliation follows the standard EntityDied lifecycle")
+    end)
+
+    register("town service purchases, rest and deadline changes use live player state", function()
+        local game = makeGame()
+        startWorld(game, "guard")
+        game.story.gold = 200
+        stageTravel(game, "rothenforst", "village", 300)
+        local travelTime = game.story.timeMinutes
+        local playerId = game:getPlayerId()
+        local function approach(x, y, id)
+            game.world:setComponent(playerId, "Position", {x = x, y = y})
+            game:_resetPositionTween(playerId, {x = x, y = y})
+            game:getSystem("FogOfWar"):update(game.world, 0)
+            assert(game:interactStoryObject(id), "adjacent live service should open")
+        end
+
+        approach(353, 43, "market")
+        local choiceIndex
+        for index, option in ipairs(game.story.panel.choices) do
+            if option.itemId == "consumable_bandage" then choiceIndex = index end
+        end
+        assert(choiceIndex, "the market offers the real consumable item")
+        assert(game:chooseStory(choiceIndex))
+        assert(game.story.gold == 190)
+        assert(game.story.panel.context == "road_service_market"
+            and game.story.panel.text:find("你的金币：190 G", 1, true),
+            "purchase feedback retains the reopened market and updated balance")
+        local inventory = assert(game.world:getComponent(playerId, "Inventory"))
+        local bought = false
+        for _, item in pairs(inventory.items) do
+            if item.itemId == "consumable_bandage" then bought = true end
+        end
+        assert(bought, "the purchased catalog item is placed in the live inventory")
+
+        game.story.panel = nil
+        local stats = assert(game.world:getComponent(playerId, "Stats"))
+        stats.current.hp, stats.current.energy = 1, 0
+        approach(321, 54, "chapel")
+        choiceIndex = nil
+        for index, option in ipairs(game.story.panel.choices) do
+            if option.id == "chapel_pray" then choiceIndex = index end
+        end
+        assert(choiceIndex and game:chooseStory(choiceIndex))
+        assert(stats.current.hp == 13 and stats.current.energy == 6,
+            "chapel restoration is resolved through the normal capped heal/energy pipeline")
+        assert(game.story.timeMinutes == travelTime + 60)
+        assert(game.story.panel.context == "road_service_chapel")
+
+        game.story.panel = nil
+        stats.current.hp, stats.current.energy = 1, 0
+        game.story.timeMinutes = game.story.deadlineMinutes - 1
+        game.story.invitationStatus = "offered"
+        game.story.omiPresent, game.story.omiAtChurch = true, false
+        approach(321, 43, "tavern")
+        choiceIndex = nil
+        for index, option in ipairs(game.story.panel.choices) do
+            if option.id == "tavern_rest" then choiceIndex = index end
+        end
+        assert(choiceIndex and game:chooseStory(choiceIndex))
+        assert(game.story.timeMinutes == game.story.deadlineMinutes - 1 + 480)
+        assert(game.story.omiPresent == false and game.story.noteAvailable == true,
+            "crossing the deadline retains the prologue's expiry state changes")
+        assert(game.story.panel.context == "road_service_tavern"
+            and game.story.panel.text:find("休息了 480 分钟", 1, true),
+            "rest feedback may reopen the service without erasing deadline outcomes")
+
+        game.story.phase = "departed"
+        game.story.panel = {kind = "ending", context = "departure_ending", text = "ending remains"}
+        assert(not game:reopenStoryService("tavern", "must not replace ending"))
+        assert(game.story.panel.text == "ending remains",
+            "a service response never overwrites an existing ending panel")
+    end)
+end

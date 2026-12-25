@@ -8,6 +8,8 @@ local Art = {}
 local floor, sin, pi = math.floor, math.sin, math.pi
 -- The nine 32px guard cels have boots centered at this source-pixel x.
 local GUARD_FOOT_PIVOT_X = 13.5
+-- Every soul palette variant shares a pose looking to the source image's right.
+local SOUL_NATIVE_RIGHT = true
 
 local function feet(tx, ty, ox, oy)
     return (tx - 0.5) * TILE + ox, ty * TILE + oy
@@ -92,10 +94,7 @@ function Art.hasCustomGround(area)
         and (type(area.drawGround) == 'function' or type(area.ground) == 'table')
 end
 
-local function road(ox, oy, fog)
-    local g = love.graphics
-    local plate = Images.get('road')
-    g.draw(plate, ox, oy)
+local function roadDetails(ox, oy)
     -- The narrowing end, not a quest marker, points east into the woods.
     local x, y = feet(20, 12, ox, oy)
     effect('ruts', x - 76, y - 7, 118, 38, 0.54, -0.16)
@@ -103,7 +102,29 @@ local function road(ox, oy, fog)
     effect('blood', x + 67, y - 2, 52, 8, 0.8, -0.09)
     effect('blood', x + 105, y - 5, 29, 5, 0.7, 0.12)
     effect('blood', x - 22, y - 39, 49, 10, 0.96, 0.52)
-    maskFog(plate, ox, oy, fog)
+end
+
+local function villageDetails(game, ox, oy)
+    local story = game.story
+    -- Keep the fallen figures on the road during the opening dialogue,
+    -- even though the combat actors have already left the world.
+    if story.phase == 'intro' and game.storyIntro and game.storyIntro.phase == 'ready' then
+        for _, kill in ipairs(IntroCutscene.kills) do
+            local x, y = feet(kill.down.x, kill.down.y, ox, oy)
+            Art.drawSoul(x, y, kill.id, 15, kill.to.x > IntroCutscene.OMIUS.x)
+        end
+    end
+    if story.phase ~= 'intro' then
+        local x, y = feet(19, 12, ox, oy)
+        local glow = flicker(game.storyClock)
+        groundDetail('hearthstones', 19, 11.7, ox, oy, 3, 0.06, 0.7)
+        groundDetail('cloth', 14.4, 11.75, ox, oy, 4, 0.15, 0.8)
+        groundDetail('campcloth', 29.6, 16.5, ox, oy, 3, -0.17, 1)
+        groundDetail('cloth', 15, 17.9, ox, oy, 3, -0.15, 0.7)
+        groundDetail('campcloth', 22.8, 18.4, ox, oy, 3, 0.13, 0.92)
+        light(x, y - 6, 248, 190, 0.43 * glow)
+        light(x, y - 10, 108, 88, 0.38 * glow)
+    end
 end
 
 function Art.drawGround(game, ox, oy, fog)
@@ -122,28 +143,75 @@ function Art.drawGround(game, ox, oy, fog)
         end
         maskFog(plate, ox, oy, fog)
     elseif story.area == 'convoy' then
-        road(ox, oy, fog)
+        local plate = Images.get('road')
+        g.draw(plate, ox, oy)
+        roadDetails(ox, oy)
+        maskFog(plate, ox, oy, fog)
     elseif story.area == 'village' then
         g.draw(Images.get('ash'), ox, oy)
-        -- Keep the fallen figures on the road during the opening dialogue,
-        -- even though the combat actors have already left the world.
-        if story.phase == 'intro' and game.storyIntro and game.storyIntro.phase == 'ready' then
-            for _, kill in ipairs(IntroCutscene.kills) do
-                local x, y = feet(kill.down.x, kill.down.y, ox, oy)
-                Art.drawSoul(x, y, kill.id, 15, kill.to.x > IntroCutscene.OMIUS.x)
+        villageDetails(game, ox, oy)
+    end
+    g.setColor(1, 1, 1, 1)
+end
+
+-- The old plates and the river cross many cells. Clip horizontal runs in
+-- world space so the tween, the camera zoom and the fog agree to the pixel.
+-- Ground is darkened later by MapRenderer; the foreground rail is not.
+local function clipExplored(fog, ox, oy, x1, x2, y1, y2, level)
+    local g = love.graphics
+    g.stencil(function()
+        for y = y1, y2 do
+            local first
+            for x = x1, x2 + 1 do
+                local mist = x <= x2 and fog:getFogAlpha(x, y) or 1
+                if mist < 1 and (not level or mist == level) then
+                    first = first or x
+                elseif first then
+                    g.rectangle('fill', ox + (first - 1) * TILE, oy + (y - 1) * TILE,
+                        (x - first) * TILE, TILE)
+                    first = nil
+                end
             end
         end
-        if story.phase ~= 'intro' then
-            local x, y = feet(19, 12, ox, oy)
-            local glow = flicker(game.storyClock)
-            groundDetail('hearthstones', 19, 11.7, ox, oy, 3, 0.06, 0.7)
-            groundDetail('cloth', 14.4, 11.75, ox, oy, 4, 0.15, 0.8)
-            groundDetail('campcloth', 29.6, 16.5, ox, oy, 3, -0.17, 1)
-            groundDetail('cloth', 15, 17.9, ox, oy, 3, -0.15, 0.7)
-            groundDetail('campcloth', 22.8, 18.4, ox, oy, 3, 0.13, 0.92)
-            light(x, y - 6, 248, 190, 0.43 * glow)
-            light(x, y - 10, 108, 88, 0.38 * glow)
-        end
+    end, 'replace', 1)
+    g.setStencilTest('equal', 1)
+end
+
+local BANK, BRIDGE_TOP = 264, 28
+function Art.drawOverworldGround(game, ox, oy, fog, x1, x2, y1, y2)
+    local village = x1 <= 40 and y1 <= 24
+    local convoy = x1 <= 230 and x2 >= 191 and y1 <= 42 and y2 >= 19
+    local river = x1 <= BANK + 13 and x2 >= BANK
+    if not (village or convoy or river) then return end
+    local g = love.graphics
+    if fog then clipExplored(fog, ox, oy, x1, x2, y1, y2) end
+    g.setColor(1, 1, 1, 1)
+    if village then
+        g.draw(Images.get('overworld/ash'), ox, oy)
+        if game then villageDetails(game, ox, oy) end
+    elseif convoy then
+        local x, y = ox + 190 * TILE, oy + 18 * TILE
+        g.draw(Images.get('overworld/road'), x, y)
+        roadDetails(x, y)
+    elseif river then
+        local x = ox + (BANK - 1) * TILE
+        g.draw(Images.get('old_bridge/river'), x, oy)
+        g.draw(Images.get('old_bridge/bridge'), x, oy + (BRIDGE_TOP - 1) * TILE)
+    end
+    if fog then g.setStencilTest() end
+    g.setColor(1, 1, 1, 1)
+end
+
+local function bridgeRail(ox, oy, fog)
+    local x, y = ox + (BANK - 1) * TILE, oy + (BRIDGE_TOP - 1) * TILE
+    if x > Viewport.WIDTH / SCALE or x + 14 * TILE < 0
+        or y > Viewport.HEIGHT / SCALE or y + 7 * TILE < 0 then return end
+    local g = love.graphics
+    for level = 0, (fog and 0.5 or 0), 0.5 do
+        if fog then clipExplored(fog, ox, oy, BANK, BANK + 13, BRIDGE_TOP, BRIDGE_TOP + 6, level) end
+        g.setColor(1 - level, 1 - level, 1 - level, 1)
+        g.draw(Images.get('old_bridge/rail'), x, y)
+        if fog then g.setStencilTest() end
     end
     g.setColor(1, 1, 1, 1)
 end
@@ -163,13 +231,47 @@ local faded = {oak = true, stump = true, stump2 = true, ruin3 = true, ruin = tru
     courtyard = true, hearth = true,
     home = true, rubble = true, trough = true, cinders = true}
 local body = {soldier1 = true, soldier2 = true, soldier3 = true, driver = true}
-local residents = {omi = true, elder = true, smith = true, seated = true, hammer = true}
+local residents = {omi = true, elder = true, smith = true, seated = true, hammer = true,
+    lord = true, town_guard = true, francis = true,
+    refugee1 = true, refugee2 = true, refugee3 = true, refugee4 = true, refugee5 = true}
+local facesRight = {refugee1 = true, refugee2 = true, refugee3 = true, refugee4 = true}
+local buildings = {blacksmith = true, tailor = true, weapons = true, tavern = true,
+    guild = true, market = true, chapel = true, lord_hall = true, gate_tower = true, wall = true}
 
 -- Only the cloth or wall covering a substantial part of another sprite
 -- warrants fading. The ends of the guy ropes and the overhanging floor are
 -- not a roof. In particular one dropped item mustn't erase two tents.
-local function clearForeground(protected, obj, x, y, w, h)
+-- A gate or roof can span seven cells. Clear only the ink around a protected
+-- sprite, not the entire facade when a shoulder touches its transparent corner.
+-- Work in the image's local world pixels so camera tween and zoom cancel out.
+local cutoutShader
+local function cutouts(holes, w, h)
+    cutoutShader = cutoutShader or love.graphics.newShader([[
+        extern vec2 size;
+        extern int count;
+        extern vec4 holes[8];
+        vec4 effect(vec4 color, Image tex, vec2 uv, vec2 screen) {
+            vec4 pixel = Texel(tex, uv) * color;
+            float opacity = 1.0;
+            for (int i = 0; i < 8; ++i) {
+                if (i >= count) break;
+                vec4 hole = holes[i];
+                float d = distance(uv * size, hole.xy) - hole.z;
+                opacity = min(opacity, mix(hole.w, 1.0, smoothstep(0.0, 10.0, d)));
+            }
+            pixel.a *= opacity;
+            return pixel;
+        }
+    ]])
+    cutoutShader:send('size', {w, h})
+    cutoutShader:send('count', #holes)
+    cutoutShader:send('holes', unpack(holes))
+    love.graphics.setShader(cutoutShader)
+end
+
+local function clearForeground(protected, obj, x, y, w, h, flip, localFade)
     local left, right, top, bottom = x - w / 2, x + w / 2, y - h, y
+    local holes
     if obj.art == 'hall' then
         bottom = y - 12
     elseif obj.art:match('^tent') then
@@ -179,13 +281,20 @@ local function clearForeground(protected, obj, x, y, w, h)
         if not box.row or box.row < obj.y then
             local overlapX = math.min(box.x + box.w, right) - math.max(box.x, left)
             local overlapY = math.min(box.y + box.h, bottom) - math.max(box.y, top)
-            if overlapX > 0 and overlapY > 0
-                and overlapX * overlapY > box.w * box.h * 0.30 then
+            if localFade and overlapX > -8 and overlapY > -8 then
+                holes = holes or {}
+                -- If a crowd fills the entire roof, clear it as a whole.
+                if #holes == 8 then return 0.23 end
+                local dx = box.x + box.w / 2 - x
+                holes[#holes + 1] = {w / 2 + (flip and -dx or dx), box.y + box.h / 2 - top,
+                    math.max(box.w, box.h) * 0.55, box.row and 0.14 or 0.4}
+            elseif overlapX > 0 and overlapY > 0
+                    and overlapX * overlapY > box.w * box.h * 0.30 then
                 return box.row and 0.23 or 0.45
             end
         end
     end
-    return 1
+    return 1, holes
 end
 
 local function campfire(x, y, t)
@@ -199,7 +308,31 @@ local function campfire(x, y, t)
     effect('dust', x + 3 * sin(t * 3), y - 22 - 18 * rise, 15, 17, 0.65 * sin(pi * rise))
 end
 
-local function resident(game, art, x, y, t)
+local function residentFacing(game, obj)
+    local player = game.playerId and game.world:getComponent(game.playerId, 'Position')
+    if player then
+        local dx, dy = player.x - obj.x, player.y - obj.y
+        if dx ~= 0 and math.max(math.abs(dx), math.abs(dy)) <= 1 then
+            obj.facingRight = dx > 0
+        end
+    end
+    if obj.facingRight == nil then obj.facingRight = facesRight[obj.art] or false end
+    return obj.facingRight
+end
+
+local function resident(game, art, x, y, t, faceRight)
+    if art:match('^refugee') then
+        y = y - (sin(t * 2 + art:byte(-1)) > 0.8 and 0.6 or 0)
+        shade(x, y - 2, 35, 14, 0.92)
+        stamp(art, x, y, 3, nil, 1, faceRight ~= (facesRight[art] or false))
+        return
+    elseif art == 'lord' or art == 'francis' then
+        local name = art == 'lord' and 'rothenforst/lord' or 'old_bridge/francis'
+        if art == 'francis' then y = y - 7 end -- leaning against the northern pier
+        shade(x, y - 1, 35, 10, 0.92)
+        stamp(name, x, y, 3, nil, 1, faceRight)
+        return
+    end
     local frame, size = 0, 3
     if game.story.area == 'village' and game.story.phase == 'camp' then
         if art == 'elder' then x, y = x + 1, y + 2 end
@@ -216,15 +349,17 @@ local function resident(game, art, x, y, t)
         if cycle < reach * 2 then frame = math.min(cycle, reach * 2 - cycle) end
     end
     shade(x, y - 1, 35, 10, 0.92)
-    stamp(art, x, y, size, frame)
+    stamp(art, x, y, size, frame, nil, faceRight)
     if art == 'hammer' then
         stamp('craft', x, y + 6, 3)
         if frame == 7 or frame == 8 then effect('dust', x, y - 6, 13, 7, 0.95) end
     end
 end
 
-local function prop(art, obj, x, y, t, protected, mist)
-    local size = scale[art] or 3
+local function prop(art, obj, x, y, t, protected, mist, overworld)
+    local building = buildings[art]
+    local name = building and 'rothenforst/' .. art or art
+    local size = building and SCALE or scale[art] or 3
     local brightness = faded[art] and 0.9 or 1
     local flip = obj.id == 'gable' or obj.id == 'shell' or obj.id == 'scraps'
     if art == 'hall' then y = y + 26
@@ -233,16 +368,19 @@ local function prop(art, obj, x, y, t, protected, mist)
     elseif art == 'oak' or art == 'pine' or art == 'stump' then
         flip = (obj.x + obj.y) % 2 == 0
         if obj.x % 3 == 0 then size = size - 1 end
-    elseif art:match('^refugee') then
-        y = y - (sin(t * 2 + obj.x) > 0.8 and 0.6 or 0)
     end
-    local w, h = Images.get(art):getDimensions()
+    local w, h = Images.get(name):getDimensions()
     w, h = w * size / SCALE, h * size / SCALE
-    local alpha = clearForeground(protected, obj, x, y, w, h)
-    if art ~= 'home' and art ~= 'hall' then
+    local alpha, holes = clearForeground(protected, obj, x, y, w, h, flip,
+        overworld and (w >= 48 or h >= 48))
+    if building then
+        if art ~= 'wall' then shade(x, y - 7, w * 1.85, 60, alpha * 0.96) end
+    elseif art ~= 'home' and art ~= 'hall' then
         shade(x, y - 0.16 * h, 2 * w, 0.95 * h, alpha * 0.9)
     end
-    stamp(art, x, y, size, nil, alpha, flip, brightness * (1 - mist))
+    if holes then cutouts(holes, w, h) end
+    stamp(name, x, y, size, nil, alpha, flip, brightness * (1 - mist))
+    if holes then love.graphics.setShader() end
     if art == 'hall' then
         local f = flicker(t)
         light(x - 50, y - 40, 96, 86, 0.34 * f * alpha)
@@ -270,17 +408,23 @@ end
 
 function Art.drawObject(game, obj, ox, oy, fog, protected)
     local art, story = obj.art, game.story
+    if art == 'bridge_rail' then return bridgeRail(ox, oy, fog) end
     if art == 'omi' and intro(game) then return end
     if art == 'logs' and (story.timberTaken or story.timberHandedIn) then return end
-    local mist = story.area ~= 'village' and fog and fog:getFogAlpha(obj.x, obj.y) or 0
-    if mist >= 1 or (mist > 0 and residents[art]) then return end
     local x, y = feet(obj.x, obj.y, ox, oy)
+    local overworld = game.currentMapType == 'overworld'
+    if overworld and (x < -128 or x > Viewport.WIDTH / SCALE + 128
+        or y < -64 or y > Viewport.HEIGHT / SCALE + 192) then return end
+    local mist = (overworld or story.area ~= 'village') and fog and fog:getFogAlpha(obj.x, obj.y) or 0
+    if mist >= 1 or (mist > 0 and residents[art]) then return end
     local t = game.storyClock
-    if residents[art] then
+    if art == 'town_guard' then
+        Art.drawActor(game, 'guard', obj.x, obj.y, ox, oy, nil, nil, nil, residentFacing(game, obj))
+    elseif residents[art] then
         if art == 'omi' and story.area == 'church' then
             light(x, y - 10, 74, 58, 0.28 * flicker(t))
         end
-        resident(game, art, x, y, t)
+        resident(game, art, x, y, t, residentFacing(game, obj))
     elseif art == 'fire' then
         campfire(x, y, t)
     elseif art == 'table' or art == 'note' then
@@ -294,7 +438,7 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
         shade(x, y - 6, 52, 21, 0.8)
         stamp(art, x, y + 2, 3, nil, 1, false, 1 - mist)
     else
-        prop(art, obj, x, y, t, protected, mist)
+        prop(art, obj, x, y, t, protected, mist, overworld)
     end
     love.graphics.setColor(1, 1, 1, 1)
 end
@@ -307,7 +451,7 @@ function Art.drawSoul(x, y, variant, frame, flip)
     stamp('soul', x, y, 3, (variant - 1) * 16 + frame, 1, flip, 1 - 0.16 * fallen)
 end
 
-local function wolf(game, x, y, ox, oy, action, p)
+local function wolf(game, x, y, ox, oy, action, p, faceRight)
     local cue = game.storyAction
     local sx, sy = 0, 0
     if cue and cue.targetX and cue.targetY then
@@ -316,7 +460,7 @@ local function wolf(game, x, y, ox, oy, action, p)
     end
     local name = action or 'howl'
     local side = math.abs(sx) > 2
-    local flip = side and sx > 0
+    if side then faceRight = sx > 0 end
     local frame = 0
     shade(x, y - 2, 50, 12, 1)
     if action == 'howl' then
@@ -343,15 +487,15 @@ local function wolf(game, x, y, ox, oy, action, p)
     end
     -- The original 64px sprite has an 8px transparent safety border in
     -- every 80px motion cel. The resting position must not jump on attack.
-    stamp(name, x, y + 16 / SCALE, 2, frame, 1, flip)
+    stamp(name, x, y + 16 / SCALE, 2, frame, 1, faceRight == true)
 end
 
-function Art.drawActor(game, id, tx, ty, ox, oy, action, progress, soulVariant, flip)
+function Art.drawActor(game, id, tx, ty, ox, oy, action, progress, soulVariant, faceRight)
     local x, y = feet(tx, ty, ox, oy)
     if id == 'guard' then
         shade(x, y - 1, 35, 10, 0.92)
         stamp('guard', x, y, 3, floor(game.storyClock * 5) % 9,
-            nil, flip, nil, GUARD_FOOT_PIVOT_X)
+            nil, faceRight == true, nil, GUARD_FOOT_PIVOT_X)
     elseif id == 'soul' then
         if intro(game) then return true end
         local player = game.playerId and game.world:getComponent(game.playerId, 'Position')
@@ -359,9 +503,16 @@ function Art.drawActor(game, id, tx, ty, ox, oy, action, progress, soulVariant, 
         local moving = tx % 1 ~= 0 or ty % 1 ~= 0
         local frame = moving and 2 + floor(game.storyClock * 30) % 6
             or floor(game.storyClock * 1.6 + variant * 0.7) % 2
-        Art.drawSoul(x, y, variant, frame, player and tx > player.x)
+        if faceRight == nil then
+            if player then
+                faceRight = player.x > tx
+            else
+                faceRight = SOUL_NATIVE_RIGHT
+            end
+        end
+        Art.drawSoul(x, y, variant, frame, faceRight ~= SOUL_NATIVE_RIGHT)
     elseif id == 'wolf' then
-        wolf(game, x, y, ox, oy, action, progress or 0)
+        wolf(game, x, y, ox, oy, action, progress or 0, faceRight)
     else
         return false
     end

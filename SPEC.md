@@ -10,14 +10,14 @@ The player can investigate the missing convoy, decide what to bring back, and se
 
 ## M5.0 — The road and the passing of days
 
-- The world map connects Thorsby to the road toward Rothenforst. Show the player's location, the route, known destinations and the time a journey will cost before the player sets out. A world-map cell represents travel between places, not a single step in combat.
+- The world map shows the player's location, known destinations and the road toward Rothenforst. Show the cost of a map journey before the player confirms it. A world-map cell represents a region, not a single step in combat.
 - The player can leave the village, explore the forest, visit the church and return. Named locations keep their geography across visits. Defeated enemies stay dead, surviving enemies retain their condition, items stay where they were left, and explored terrain remains familiar. Story events can change specific places without replacing the rest of the area.
 - The player can tell which day it is, how much time remains to answer 奥米乌斯, and when a journey or rest would take them past the deadline. Time advances through actions in the world, never through time spent reading, choosing dialogue, inspecting equipment or planning a route.
 - The three-day offer and the carpenter's request are independent. The player has time to investigate the convoy and return before the deadline, but may also stay in Thorsby after the offer expires. Neither helping the village nor hunting the wolf is a condition for answering 奥米乌斯.
 
 ### The bandit camp
 
-Once the camp phase begins, the world map also marks the bandit camp (强盗的营地), a small forest clearing two cells (two hours) from Thorsby with a way back. Its fixed layout holds the chief's hide tent, a cooking fire, a weapon rack, a loot heap, palisades and the surrounding woodland. The party is rolled when the camp is first entered: three to four melee bandits (pitchfork or blade), one or two shortbow archers, and one of two bandit chiefs (巴尔哈 or 巴伯). Surviving and defeated bandits persist across map trips like the other named places.
+Once the camp phase begins, the world map also marks the bandit camp (强盗的营地), a small forest clearing reached by a two-hour map journey from Thorsby, with a way back. Its fixed layout holds the chief's hide tent, a cooking fire, a weapon rack, a loot heap, palisades and the surrounding woodland. The party is rolled when the camp is first entered: three to four melee bandits (pitchfork or blade), one or two shortbow archers, and one of two bandit chiefs (巴尔哈 or 巴伯). Surviving and defeated bandits persist across map trips like the other named places.
 
 The camp is an available destination and encounter, not a finished questline. The chiefs' signature skills, special drops and the elder's later random job are not part of this delivery, and no quest or canonical outcome is implied.
 
@@ -55,7 +55,7 @@ At first, the landmarks are burnt trees, collapsed houses and the places where p
 
 ## M5.3 — The missing convoy
 
-The carpenter's mark lies **three world-map cells from Thorsby on the road toward Rothenforst**. At the site, four 游魂 roam among an overturned timber cart, blood on the ground, three dead soldiers and a dead driver.
+The carpenter marks the **third wilderness chunk from Thorsby on the road toward Rothenforst**. At the site, four 游魂 roam among an overturned timber cart, blood on the ground, three dead soldiers and a dead driver.
 
 The player can inspect the bodies and the cart. The soldiers bear claw marks. The driver is distinguishable from the escort. The cart, scattered timber and blood trail let the player form a suspicion before any dialogue explains the scene. The dead and the wreck remain after combat.
 
@@ -85,7 +85,7 @@ Missing the appointment is a different route through the story, not a game over.
 
 ## M5.5 — The Mad Blue Wolf
 
-The wolf is an optional encounter in the forest **one world-map cell east of the convoy**. The claw marks and a howl from the east invite investigation. The player can follow the sound, retreat or walk home with the timber. The wolf no longer waits at an unrelated random destination or ends the run on death.
+The wolf is an optional encounter in the eastern forest off the main road from the convoy. The claw marks and a howl from the east invite investigation. The player can follow the sound, retreat or walk home with the timber. The wolf no longer waits at an unrelated random destination or ends the run on death.
 
 The Church teaches people to recite scripture before sleep to resist the whispers of the gods. Beasts do not say those prayers. Let the player encounter that belief through the people of this world and recognize its implications in the wolf's behavior.
 
@@ -117,10 +117,27 @@ A worn dirt path leads through the trees to the church entrance. Dry grass and w
 
 The forest varies between runs. Within a run, the bends in the path, individual trees and even small clusters of flowers stay where the player remembers them. Tree crowns fade when they obscure a combatant or dropped item. The roots remain visible so the player can tell which tile the trunk blocks.
 
+## Follow-on milestone — The road to Rothenforst
+
+- The outdoor world is continuous across adjacent **60×60-tile chunks**, with **three to four wilderness chunks** between neighboring towns. The first road has four: Thorsby (`village`) → village woods (`village_woods`) → wooded road (`wooded_road`) → convoy site (`convoy`) → old stone bridge (`old_bridge`) → Rothenforst (`rothenforst`). The entire road is walkable without opening the map or accepting 奥米乌斯's invitation.
+- Walking and click-to-move cross outdoor chunk borders without a scene transition; the terrain and camera remain continuous. Sight, attacks and enemy pursuit can cross borders under the usual terrain and combat rules. Revisiting preserves geography, explored terrain, enemy state and items left behind; scripted story changes still happen where they belong. Dungeons and building interiors remain separate spaces reached through entrances.
+- Each consumed turn advances the story clock by **three minutes**, in town, outdoors and indoors alike. Crossing a border adds no time beyond the step itself. Reading and planning do not consume a turn; confirmed map journeys and rest still spend their stated durations.
+- **M** shows the player's location and discovered destinations. Reaching a road location on foot discovers it; an atlas landmark or story marker can give directions without unlocking travel. Fast travel remains optional on available routes between discovered locations, with the time cost shown before confirmation.
+
+### The old stone bridge
+
+The old stone bridge crosses the river that separates Thorsby and Rothenforst. 「深红」弗诺西斯 (Francis) rests by the parapet. He looks tired and unkempt, but is an upright veteran Church knight sent to guard remote towns. His relic, 烬炎残片, grants great fire power at the cost of burning its bearer to death; the bridge encounter does not require an explanation or display of it.
+
+On approaching, the player can talk or choose to attack. Francis greets a traveler and gives directions to Rothenforst. If attacked, he turns hostile and kills the player immediately. Talking does not start combat and is not a condition for crossing.
+
+### Rothenforst (红林前哨)
+
+The second town is an established settlement, in contrast to Thorsby's refugee camp. It has a smithy, tailor, weapon shop, tavern, branch of the Assassins' Guild, market and small chapel. Guards are stationed there, and a local lord governs it.
+
 ## Story boundaries
 
-- The playable opening begins in Thorsby after the shipwreck. The shipwreck itself awaits the separate account referenced in the story. The full survivor roster, their backgrounds and the exact relationship between turns, travel and days remain open.
-- The blacksmith referral and the journey toward the next town are story leads. Axe production, the next town's interior and the wider faction conflicts are beyond this prologue. Gold and reputation have a local meaning here; a full trading or faction system is not required.
+- The playable opening begins in Thorsby after the shipwreck. The shipwreck itself awaits the separate account referenced in the story. The full survivor roster and their backgrounds remain open.
+- The blacksmith referral is a lead, not a promise of axe production. The prologue's two outcomes for 奥米乌斯 remain intact; the follow-on road opens Rothenforst to exploration without extending those branches. It does not require new building interiors or resolve wider faction conflicts. Gold and reputation have a local meaning here; a full trading or faction system is not required.
 - The elder's later random job is not part of the first village job. The story names 林间低语 and 强盗 but leaves the third alternative and their outcomes unwritten. No additional quest or canonical outcome is implied.
 - The bandit camp is available as a map destination and encounter only: its chiefs use the shared bandit strike, and their named skills, special loot and the elder's later random job are not implemented.
 - The prologue does not introduce a separate SAN system or rewrite the Greatsword and wolf combat rules.

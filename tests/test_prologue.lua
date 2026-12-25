@@ -88,7 +88,7 @@ local function addTests(register)
         equal(sword.survivor, "sword")
         equal(sword.phase, "camp")
         truthy(sword:advanceTurn())
-        equal(sword.timeMinutes, 1, "one world turn advances one minute")
+        equal(sword.timeMinutes, 3, "one world turn advances three minutes")
     end)
 
     register("elder and carpenter independently start the marked timber request", function()
@@ -161,7 +161,7 @@ local function addTests(register)
         equal(type(summary.time), "string")
         equal(type(summary.deadline), "string")
         equal(type(summary.objective), "string")
-        equal(summary.location, "旧路")
+        equal(summary.location, "木料旧路")
     end)
 
     register("convoy inspection, optional east clue, reconsidered cargo, and timber reward", function()
@@ -366,7 +366,7 @@ local function addTests(register)
         equal(story.timeMinutes, 0, "reading the map and journal is free")
 
         local journalCountBeforeRest = #story.journalEntries
-        for _ = 1, 72 * 60 - 8 * 60 do truthy(story:advanceTurn()) end
+        for _ = 1, (72 * 60 - 8 * 60) / 3 do truthy(story:advanceTurn()) end
         equal(story.invitationStatus, "offered")
         equal(story.timeMinutes, 72 * 60 - 8 * 60)
         story:interact("fire")
@@ -445,7 +445,7 @@ local function addTests(register)
 
     register("church remains discoverable by exploration before reading the note", function()
         local story = start("sword")
-        for _ = 1, 72 * 60 do truthy(story:advanceTurn()) end
+        for _ = 1, (72 * 60) / 3 do truthy(story:advanceTurn()) end
         equal(story.invitationStatus, "missed")
         equal(story.noteRead, false)
         local startTime = story.timeMinutes
@@ -492,7 +492,7 @@ local function addTests(register)
         story:interact("carpenter")
         choose(story, "carpenter_map")
         story:back()
-        for _ = 1, 72 * 60 - 30 do truthy(story:advanceTurn()) end
+        for _ = 1, (72 * 60 - 30) / 3 do truthy(story:advanceTurn()) end
         equal(story.invitationStatus, "offered")
         story:openMap()
         choose(story, "convoy")

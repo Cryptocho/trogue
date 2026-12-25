@@ -213,6 +213,35 @@ return function(register)
         end)
     end)
 
+    register("game-over heading uses the current story site and victory wording stays fixed", function()
+        withLove(function(_, calls)
+            local game = {
+                world = {},
+                gameState = "gameover",
+                story = {summary = function() return {location = "老石桥"} end},
+            }
+            assertTrue(GameHUD.draw(game))
+            local printed = {}
+            for _, call in ipairs(calls.prints) do printed[#printed + 1] = call.text end
+            assertTrue(table.concat(printed, "\n"):find("你倒在了老石桥", 1, true) ~= nil,
+                "death card should name the current story site")
+
+            game.gameState = "victory"
+            assertTrue(GameHUD.draw(game))
+            printed = {}
+            for _, call in ipairs(calls.prints) do printed[#printed + 1] = call.text end
+            assertTrue(table.concat(printed, "\n"):find("狂怒蓝狼已倒下", 1, true) ~= nil,
+                "victory wording is unchanged")
+
+            game.gameState, game.story = "gameover", nil
+            assertTrue(GameHUD.draw(game))
+            printed = {}
+            for _, call in ipairs(calls.prints) do printed[#printed + 1] = call.text end
+            assertTrue(table.concat(printed, "\n"):find("你倒下了", 1, true) ~= nil,
+                "missing story location uses neutral wording")
+        end)
+    end)
+
     register("live HUD instance normalizes its palette and paints the terminal snapshot without a player", function()
         withLove(function(_, calls)
             local instance = GameHUD.create()
@@ -481,7 +510,53 @@ return function(register)
         end)
     end)
 
-    register("tree links, weapon previews and mutually exclusive unlocks use progression", function()
+    register("weapon trees share 2px branches and a single centred arrow per destination", function()
+        withLove(function(_, calls)
+            local modal = CharacterModal.create()
+            local game = {world = makeWorld(1)}
+            modal:open()
+            local function check(page, selection)
+                modal:setTab(page)
+                local nodes = Layout.K.nodes[page]
+                local focus = nodes[selection]
+                modal:handleMouse(focus.x + 68, focus.y + 36, 1, game)
+                assertTrue(modal.selection == selection)
+                calls.rects, calls.lines = {}, {}
+                modal:draw(game)
+                assertTrue(#calls.lines == 0, "no diagonal strokes")
+                local ink, arrows = {}, 0
+                for _, r in ipairs(calls.rects) do
+                    -- Ignore the cursor ring around the selected socket.
+                    if r.y < focus.y - 2 or r.y >= focus.y + focus.h
+                        or r.x < focus.x or r.x >= focus.x + focus.w then
+                        assertTrue(r.w == 2 or r.h == 2, "selection must not thicken a branch")
+                        if r.w == 14 then arrows = arrows + 1 end
+                        for y = r.y, r.y + r.h - 1 do
+                            for x = r.x, r.x + r.w - 1 do
+                                local pixel = y * Layout.W + x
+                                assertTrue(not ink[pixel], "overdraw brightens a shared junction")
+                                ink[pixel] = true
+                            end
+                        end
+                    end
+                end
+                local expected = 0
+                for i, id in ipairs(Trees[page]) do
+                    if #Trees.requires[id] > 0 then
+                        expected = expected + 1
+                        local node = nodes[i]
+                        local tip = (node.y - 10) * Layout.W + node.x + node.w / 2
+                        assertTrue(ink[tip - 1] and ink[tip], "missing centred tip for " .. id)
+                    end
+                end
+                assertTrue(arrows == expected, "one arrowhead per destination")
+            end
+            check("greatsword", 4)
+            check("dagger", 5)
+        end)
+    end)
+
+    register("weapon previews and mutually exclusive unlocks use progression", function()
         withLove(function(_, calls)
             local world, modal = makeWorld(1), CharacterModal.create()
             local progression = require("src.core.progression").create(world)
@@ -491,7 +566,7 @@ return function(register)
                 assertTrue(modal:handleMouse(box.x + box.w / 2, box.y + box.h / 2, 1, game, progression))
             end
             local function draw()
-                calls.lines, calls.prints = {}, {}
+                calls.prints = {}
                 modal:draw(game, progression)
                 local printed = {}
                 for _, line in ipairs(calls.prints) do printed[line.text] = true end
@@ -499,11 +574,9 @@ return function(register)
             end
             modal:open()
             draw()
-            assertTrue(#calls.lines == 14, "every sword prerequisite connects to its child")
             click(Layout.K.tabs.dagger)
             click(Layout.K.nodes.dagger[7])
             local preview = draw()
-            assertTrue(#calls.lines == 11)
             assertTrue(preview["弱点攻击 · 未学"] and preview["嗜血 · 未学"])
             click(Layout.K.skillAction)
             assertTrue(not ability.abilities.dg_parry, "an unavailable preview cannot spend a point")

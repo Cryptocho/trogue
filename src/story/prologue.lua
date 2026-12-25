@@ -1,9 +1,11 @@
 local Story = {}
 local Content = require("src.core.content")
+local Overworld = require("src.story.overworld")
 
 local DEADLINE_MINUTES = 72 * 60
 local REST_MINUTES = 8 * 60
 local CELL_TRAVEL_MINUTES = 60
+local TURN_MINUTES = 3
 local WELL_COOLDOWN_MINUTES = 4 * 60
 local WELL_HP_RESTORE = 4
 local WELL_ENERGY_RESTORE = 8
@@ -23,13 +25,25 @@ local SMITH_STOCK = {
 
 local AREA_NAMES = {
     village = "索尔比",
-    convoy = "旧路",
+    village_woods = "村外林地",
+    wooded_road = "林间旧路",
+    convoy = "木料旧路",
+    old_bridge = "老石桥",
+    rothenforst = "红林前哨",
     forest = "东侧林地",
     church = "三圣一教堂",
 }
+local OVERWORLD_AREA_ORDER = {
+    "village", "village_woods", "wooded_road", "convoy", "old_bridge", "rothenforst",
+}
+local OVERWORLD_AREA_INDEX = Overworld.index
 local BUILT_IN_AREA_IDS = {
     village = true,
+    village_woods = true,
+    wooded_road = true,
     convoy = true,
+    old_bridge = true,
+    rothenforst = true,
     forest = true,
     church = true,
     thorsby = true,
@@ -303,7 +317,8 @@ local function markTimberRoute(story)
     if story.jobStatus == "not_started" then requestTimberJob(story) end
     if story.jobStatus ~= "requested" then return false end
     story.jobStatus = "marked"
-    appendJournal(story, "timber-route", "木匠在地图上标出索尔比外三格、通往罗森福斯的旧路。")
+    story:discover("convoy")
+    appendJournal(story, "timber-route", "木匠在地图上标出索尔比外三格、通往红林前哨的旧路。")
     return true
 end
 
@@ -502,10 +517,17 @@ local function destinationCost(from, to)
     if destination and destination.travelCosts and destination.travelCosts[from] ~= nil then
         return destination.travelCosts[from]
     end
+    local fromIndex, toIndex = OVERWORLD_AREA_INDEX[from], OVERWORLD_AREA_INDEX[to]
+    if fromIndex ~= nil and toIndex ~= nil then
+        return math.abs(toIndex - fromIndex) * CELL_TRAVEL_MINUTES
+    end
     return costs[from] and costs[from][to]
 end
 
 local function destinationKnown(story, destination)
+    if OVERWORLD_AREA_INDEX[destination] ~= nil then
+        return destination == story.area or (story.discovered and story.discovered[destination] == true)
+    end
     local area = contentAreas[destination]
     if area then return not area.isKnown or area.isKnown(story) end
     local source = contentAreas[story.area]
@@ -542,7 +564,7 @@ local function mapChoice(story, destination)
     else
         local route
         if destination == "convoy" and story.area == "village" then
-            route = "罗森福斯方向"
+            route = "红林前哨方向"
         elseif destination == "convoy" and story.area == "forest" then
             route = "回木料旧路"
         elseif destination == "forest" and story.area == "convoy" then
@@ -567,10 +589,12 @@ local function mapChoice(story, destination)
 end
 
 local function openMapPanel(story)
-    local order = {village = 1, convoy = 4, forest = 5, church = 6}
+    local order = {}
+    for index, id in ipairs(OVERWORLD_AREA_ORDER) do order[id] = index end
+    order.forest, order.church = 7, 8
     for index, id in ipairs(pluginAreaIds) do
         local area = contentAreas[id]
-        order[id] = area.mapOrder or (6 + index)
+        order[id] = area.mapOrder or (8 + index)
     end
     local destinations = {}
     for id, position in pairs(order) do
@@ -584,14 +608,15 @@ local function openMapPanel(story)
     local choices = {}
     for _, entry in ipairs(destinations) do
         local id = entry.id
-        if id == story.area or (destinationKnown(story, id) and destinationCost(story.area, id) ~= nil) then
+        if id == story.area or (destinationKnown(story, id)
+            and destinationCost(story.area, id) ~= nil) then
             choices[#choices + 1] = mapChoice(story, id)
         end
     end
     if #choices == 0 then choices[1] = mapChoice(story, story.area) end
 
-    local text = "选择已知地点；每段路程的方向与耗时都列在目的地旁。确认前仍可返回。"
-    setPanel(story, "map", "索尔比周边", nil, nil, text, choices, nil, "map")
+    local text = "地图只列出已发现的地点；步行仍可沿路继续探索。确认前仍可返回。"
+    setPanel(story, "map", "周边地图", nil, nil, text, choices, nil, "map")
 end
 
 local function openTravelConfirm(story, destination)
@@ -782,6 +807,7 @@ end
 function Story.create()
     local story = {
         area = "village",
+        discovered = {village = true},
         phase = "intro",
         survivor = nil,
         selectedSurvivor = nil,
@@ -829,6 +855,9 @@ function Story.create()
         back = Story.back,
         advanceTurn = Story.advanceTurn,
         arrive = Story.arrive,
+        walkInto = Story.walkInto,
+        discover = Story.discover,
+        advanceTime = Story.advanceTime,
         summary = Story.summary,
     }
     showIntroduction(story)
@@ -948,6 +977,8 @@ function Story:interact(id)
         return nil
     end
 
+    local handled, command = require("src.story.road_services").interact(self, id)
+    if handled then return command end
     return nil
 end
 
@@ -1000,7 +1031,7 @@ function Story:choose(index)
     panel.selected = selectedIndex
     local id = option.id
 
-    if panel.pluginInteraction then
+    if panel.pluginInteraction or type(option.onChoose) == "function" then
         if id == "close" then
             closePanel(self)
             return nil
@@ -1308,7 +1339,7 @@ function Story:choose(index)
     end
 
     if panel.kind == "dialogue" and panel.context == "fire_rest" and id == "rest_confirm" then
-        addMinutes(self, REST_MINUTES)
+        self:advanceTime(REST_MINUTES)
         closePanel(self)
         return nil
     end
@@ -1322,6 +1353,10 @@ end
 
 function Story:back()
     if not self.panel then return false end
+    if self.panel.kind == "map" and self.panel.context == "travel_confirm" then
+        self:choose("travel_cancel")
+        return true
+    end
     if self.panel.kind == "ending" then return false end
     if self.panel.kind == "intro" then return false end
     if self.panel.kind == "selection" then
@@ -1339,7 +1374,53 @@ end
 
 function Story:advanceTurn()
     if self.phase ~= "camp" or self.panel ~= nil then return false end
-    addMinutes(self, 1)
+    return self:advanceTime(TURN_MINUTES)
+end
+
+function Story:advanceTime(minutes)
+    if self.phase ~= "camp" or type(minutes) ~= "number" or minutes ~= minutes
+        or minutes < 0 or minutes >= math.huge or minutes % 1 ~= 0 then
+        return false
+    end
+    addMinutes(self, minutes)
+    return true
+end
+
+function Story:discover(area)
+    if type(area) ~= "string" or area == "" then return false end
+    self.discovered = self.discovered or {}
+    local alreadyKnown = self.discovered[area] == true
+    self.discovered[area] = true
+    return not alreadyKnown
+end
+
+local function applyArrivalEffects(story, area, from)
+    story.area = area
+    story:discover(area)
+
+    if area == "convoy" and (story.jobStatus == "marked" or story.jobStatus == "at_site") then
+        story.jobStatus = "at_site"
+    end
+
+    if area == "village" and from ~= "village" and story.returnsUntilBuild
+        and story.returnsUntilBuild > 0 then
+        story.returnsSinceReport = story.returnsSinceReport + 1
+        story.returnsUntilBuild = math.max(0, story.returnsUntilBuild - 1)
+        if story.returnsUntilBuild == 0 and not story.building then
+            story.building = true
+            story.jobStatus = "building"
+            appendJournal(story, "house-frame", "木匠从火堆旁搬到工地，一座木屋的框架在废墟上立起。")
+        end
+    end
+
+    invitationExpired(story)
+end
+
+function Story:walkInto(area)
+    if OVERWORLD_AREA_INDEX[area] == nil then return false end
+    if area == self.area then return false end
+    local from = self.area
+    applyArrivalEffects(self, area, from)
     return true
 end
 
@@ -1357,6 +1438,9 @@ function Story:arrive(area)
     elseif (from == "forest" and area == "church")
         or (from == "church" and area == "forest") then
         travelMinutes = 0
+    elseif contentAreas[from] ~= nil
+        and OVERWORLD_AREA_INDEX[area] ~= nil and area == self.sideReturnArea then
+        travelMinutes = 0
     elseif from == "village" and area == "forest" and self.omiAtChurch then
         travelMinutes = 4 * CELL_TRAVEL_MINUTES
     elseif from == "convoy" and area == "forest"
@@ -1366,24 +1450,17 @@ function Story:arrive(area)
         return false
     end
 
-    self.area = area
     self.timeMinutes = self.timeMinutes + travelMinutes
-
-    if area == "convoy" and (self.jobStatus == "marked" or self.jobStatus == "at_site") then
-        self.jobStatus = "at_site"
+    if area == "church" and from == "forest" then
+        self.sideReturnArea = "forest"
+    elseif from == "church" and area == "forest" then
+        self.sideReturnArea = nil
+    elseif contentAreas[area] ~= nil and OVERWORLD_AREA_INDEX[from] ~= nil then
+        self.sideReturnArea = from
+    elseif OVERWORLD_AREA_INDEX[area] ~= nil and from ~= area then
+        self.sideReturnArea = nil
     end
-
-    if area == "village" and from ~= "village" and self.returnsUntilBuild and self.returnsUntilBuild > 0 then
-        self.returnsSinceReport = self.returnsSinceReport + 1
-        self.returnsUntilBuild = math.max(0, self.returnsUntilBuild - 1)
-        if self.returnsUntilBuild == 0 and not self.building then
-            self.building = true
-            self.jobStatus = "building"
-            appendJournal(self, "house-frame", "木匠从火堆旁搬到工地，一座木屋的框架在废墟上立起。")
-        end
-    end
-
-    invitationExpired(self)
+    applyArrivalEffects(self, area, from)
     return true
 end
 

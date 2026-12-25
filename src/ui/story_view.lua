@@ -1,6 +1,7 @@
 local Skin = require('src.ui.skin')
 local Images = require('src.ui.story_images')
 local Layout = require('src.ui.story_layout')
+local WorldMap = require('src.ui.world_map')
 local Viewport = require('src.ui.viewport')
 local Names = require('src.ui.names')
 local CutsceneView = require('src.ui.story_cutscene')
@@ -59,12 +60,13 @@ local function button(r, label, detail, selected, hovered, disabled, centeredLab
         Skin.drawSoftPlate(r.x, r.y, r.w, r.h, 0.76)
         x = x + 6
     end
-    if selected and not disabled and r.w >= 320 then
+    if selected and r.w >= 320 then
         local left = centeredLabel and r.x + floor((r.w - 320) / 2) or x - 26
-        art('vermilion', left, top, 1, hovered and 1 or 0.73)
+        art('vermilion', left, top, 1, disabled and 0.58 or hovered and 1 or 0.73)
     end
-    if r.h >= 85 or active then
-        local opacity = active and (selected and 1 or 0.80) or 0.43
+    if r.h >= 85 or active or selected then
+        local opacity = selected and disabled and 0.58
+            or active and (selected and 1 or 0.80) or 0.43
         art('dart', x - 42, top + floor((size - 32) / 2), 1, opacity)
     end
     text(label, x, top, r.w - 64, size, ink, 'left', true)
@@ -102,7 +104,7 @@ end
 
 local function plate(game, obj)
     if not obj.interactive or obj.id == 'fire' then return end
-    if game.story.area == 'church' then
+    if game.currentMapType == 'overworld' or game.story.area == 'church' then
         local fog = game:getSystem('FogOfWar')
         if fog and not fog:isVisible(obj.x, obj.y) then return end
     elseif game.story.area ~= 'village' then return end
@@ -141,8 +143,9 @@ function View.pickObject(game, x, y)
 end
 
 local function nameplates(v)
-    if v.story.area ~= 'village' and v.story.area ~= 'church' then return end
     local game = v.game
+    local inOverworld = game.currentMapType == 'overworld'
+    if not inOverworld and v.story.area ~= 'village' and v.story.area ~= 'church' then return end
     if not game.lastCameraX or not game.storyScene then return end
     if v.story.area == 'church' then
         local map, fog = game:getSystem('MapRenderer'), game:getSystem('FogOfWar')
@@ -209,11 +212,28 @@ local function hud(v)
     end
 end
 
+local serviceArt = {
+    road_service_tailor = {image = 'rothenforst/tailor', scale = 4},
+    road_service_weapons = {image = 'rothenforst/weapons', scale = 4},
+    road_service_market = {image = 'rothenforst/market', scale = 4},
+    road_service_tavern = {image = 'rothenforst/tavern', scale = 3},
+    road_service_chapel = {image = 'rothenforst/chapel', scale = 3.5},
+    road_service_guild = {image = 'rothenforst/guild', scale = 4},
+    road_service_guild_note = {image = 'rothenforst/guild', scale = 4},
+    road_service_lord = {image = 'rothenforst/lord', scale = 10},
+    road_service_lord_introduction = {image = 'rothenforst/lord', scale = 10},
+}
+
 local function inspectArt(v, x, y)
     local p = v.panel
     local id = (p.context or ''):match('^body_(.+)')
+    local service = serviceArt[p.context]
     if id then
         centered(id, x + 192, y + 192, 6)
+    elseif service then
+        centered(service.image, x + 192, y + 192, service.scale)
+    elseif p.context == 'road_service_francis' or p.context == 'francis_directions' then
+        centered('old_bridge/francis', x + 192, y + 192, 6, 0)
     elseif p.context == 'oak_hatchet' or p.context == 'oak_bundle' then
         centered(p.context, x + 192, y + 192, 10)
     elseif p.context == 'well' then
@@ -366,14 +386,60 @@ local function selection(v)
 end
 
 local location = {
-    village = '索尔比', convoy = '旧路', forest = '东侧林地',
+    village = '索尔比', village_woods = '村外林地', wooded_road = '林间旧路',
+    convoy = '木料旧路', old_bridge = '老石桥', rothenforst = '红林前哨',
+    forest = '东侧林地',
     church = '三圣一教堂',
 }
 for id, area in pairs(Content.get().areas) do location[id] = area.name end
 
+-- The authored six-region road is distinct from smaller side routes.
+local roadAreas = {'village', 'village_woods', 'wooded_road', 'convoy', 'old_bridge', 'rothenforst'}
+local roadArea = {}
+for _, id in ipairs(roadAreas) do roadArea[id] = true end
+
+-- Trace a discovered side route without presenting every atlas landmark as connected.
+local function sideRoad(from, to, active)
+    local fromNode, toNode = Layout.nodes[from], Layout.nodes[to]
+    if not fromNode or not toNode or (roadArea[from] and roadArea[to]) then return end
+    local x1, y1 = fromNode.x + fromNode.w / 2, fromNode.y + fromNode.h / 2
+    local x2, y2 = toNode.x + toNode.w / 2, toNode.y + toNode.h / 2
+    local dx, dy = x2 - x1, y2 - y1
+    local steps = math.ceil(math.sqrt(dx * dx + dy * dy) / 16)
+    for i = 1, steps - 1 do
+        local t = i / steps
+        local x, y = x1 + dx * t, y1 + dy * t
+        fill(floor(x) - 3, floor(y) - 3, 6, 6, P.brassHi, active and 1 or 0.68)
+    end
+end
+
+local function mainRoad(known, target)
+    local furthest = 1
+    for index, id in ipairs(roadAreas) do
+        if known[id] then furthest = math.max(furthest, index) end
+    end
+    local targetIndex
+    for index, id in ipairs(roadAreas) do
+        if id == target then targetIndex = index; break end
+    end
+    for index = 1, furthest - 1 do
+        local from, to = Layout.nodes[roadAreas[index]], Layout.nodes[roadAreas[index + 1]]
+        local x1, x2 = from.x + from.w / 2, to.x + to.w / 2
+        local active = targetIndex and index < targetIndex
+        local color = active and P.focus or P.brassHi
+        local dashCount = math.floor((x2 - x1) / 18)
+        for dash = 1, dashCount do
+            fill(floor(x1 + dash * 18 - 12), 658, 12, 4, color, active and 1 or 0.72)
+        end
+    end
+end
+
 local function atlas(v)
     local panel, story = v.panel, v.story
     local known = {village = true, [story.area] = true}
+    for id, discovered in pairs(story.discovered or {}) do
+        if discovered then known[id] = true end
+    end
     local target = panel.destination
     for i, route in ipairs(panel.choices) do
         if route.destination then
@@ -391,15 +457,13 @@ local function atlas(v)
         if not area.isKnown or area.isKnown(story) then known[id] = true end
     end
     if not art('atlas', 196, 236) then image('atlas', 196, 236, 2) end
-    local routeLength = known.forest and 4 or known.convoy and 3 or 0
-    if routeLength > 0 then
-        text('罗森福斯方向', 524, 582, 482, 25, P.brassHi, 'center', true)
-        for i = 1, routeLength do
-            local x = 390 + (i - 1) * 260
-            for dash = 1, 12 do fill(x + 20 * dash, 662, 12, 4, P.brassHi) end
-            if i < 3 or (i == 3 and not known.convoy) then
-                fill(x + 252, 656, 16, 16, P.brassHi)
-                fill(x + 256, 660, 8, 8, P.voidHi)
+    mainRoad(known, target)
+    if panel.destination then
+        sideRoad(story.area, panel.destination, true)
+    else
+        for _, route in ipairs(panel.choices) do
+            if not roadArea[route.destination] then
+                sideRoad(story.area, route.destination, route.destination == target)
             end
         end
     end
@@ -422,6 +486,15 @@ local function atlas(v)
                     text(r.subtitle, labelX, r.y + 88, labelWidth, 22, P.text)
                 end
                 if active then art('dart', labelX - 38, r.y + 38, 1) end
+            elseif r.style == 'road' then
+                local cx = r.x + r.w / 2
+                centered(r.icon or 'map_forest', cx, r.y + 70, r.iconScale or 1.5)
+                fill(cx - 12, r.y + 142, 24, 24, here and P.focus or P.brassHi)
+                if not here then fill(cx - 7, r.y + 147, 14, 14, P.voidHi) end
+                text(name, r.x, r.y + 184, r.w, 27, ink, 'center', true)
+                if here then text('当前位置', r.x, r.y + 226, r.w, 22, P.focus, 'center', true) end
+                if active then art('dart', cx - 48 - floor(Skin.getFont(27):getWidth(name) / 2),
+                    r.y + 184, 1) end
             else
                 local cx = r.x + r.w / 2
                 centered(r.icon or ('map_' .. id), cx, r.y + 70, 2)
@@ -437,9 +510,49 @@ local function atlas(v)
     end
 end
 
+local function worldLabel(site, selected)
+    local w = Skin.getFont(25):getWidth(site.name)
+    local x, y = site.cx - floor(w / 2), site.cy + (site.cy < 720 and -72 or 42)
+    Skin.drawSoftPlate(x - 23, y - 12, w + 46, 49, 0.84)
+    text(site.name, x, y, w, 25, selected and P.focus or P.text, 'center', true)
+    if selected then art('dart', site.cx - 68, site.cy - 16, 1) end
+end
+
+local function worldAtlas(v, summary)
+    art('world_atlas', 0, 0)
+    local panel, here = v.panel, WorldMap.home(v.story.area)
+    local site, home = WorldMap.sites[panel.worldSite], WorldMap.sites[here]
+    local hovered = WorldMap.sites[v.hover]
+    art('world_ink', 0, 0)
+    art('world_banner', home.cx + 22, home.cy - 36)
+    worldLabel(site, true)
+    if hovered and hovered ~= site then worldLabel(hovered, false) end
+
+    art('compass', 40, 26, 1)
+    text('世界地图', 110, 32, 180, 38, P.brassHi, 'left', true)
+    text(Skin.fit(Skin.getFont(24), '所在位置  ·  ' .. summary.location, 262),
+        292, 46, 262, 24, P.text, 'left', true)
+    text(summary.time .. '    ' .. summary.deadline, 44, 94, 520, 23, P.text, 'left', true)
+
+    text(site.name, 42, 1220, 240, 36, P.focus, 'left', true)
+    text(site.caption, 70 + Skin.getFont(36):getWidth(site.name), 1231, 312, 23, P.brassHi, 'left', true)
+    paragraph(site.note, 44, 1280, 540, 74, 24, P.text, 10)
+    local route = WorldMap.route(panel)
+    text(route and 'Enter  查看当地路线' or '尚无前往此地的路线',
+        44, 1370, 550, 23, route and P.focus or P.textDim, 'left', true)
+
+    text('W A S D  或点击地标查阅', 1810, 1370, 290, 23, P.text, 'left', true)
+    button(v.controls.switchMap, 'Tab   索尔比周边', nil, false, v.hover == 'switchMap', false, true)
+    button(v.controls.back, 'Esc  合上', nil, false, v.hover == 'back', false, true)
+end
+
 local function map(v)
     local summary, p = v.story:summary(), v.panel
+    if p.worldSite then return worldAtlas(v, summary) end
     atlas(v)
+    if v.controls.switchMap then
+        button(v.controls.switchMap, 'Tab   世界地图', nil, false, v.hover == 'switchMap')
+    end
     text(p.title, 1704, 246, 620, 43, P.brassHi)
     text(summary.time, 1704, 320, 620, 26, P.text)
     text(summary.deadline, 1704, 365, 620, 24, P.brassHi)
@@ -615,7 +728,7 @@ function View.draw(game)
     g.push('all')
     if panel then
         local draw = views[panel.kind]
-        fill(0, 0, 2560, 1440, P.void, draw and 0.90 or 0.09)
+        fill(0, 0, 2560, 1440, P.void, panel.worldSite and 1 or draw and 0.90 or 0.09)
         if draw then draw(v) else conversation(v) end
     else
         hud(v)
