@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 三圣一教堂出口重入修复
+
+- 影响的文件: `CHANGELOG.md`, `src/core/story_areas.lua`, `tests/test_overworld_runtime.lua`
+- 区域落点筛选把教堂/村庄的出口格视为过渡触发格，不再将其作为安全落点；离开教堂时区域快照也不再记录站在出口格上的位置。
+- 修复从教堂南侧出口返回森林后，再次走到林地教堂入口会落在教堂出口格上、下一帧立刻被弹回森林的问题；现在重入会落在南门内侧的中央过道。
+- 补充离开教堂后从林地入口重入的回归测试。
+
 ### 三圣一教堂调试传送门
 
 - 影响的文件: `CHANGELOG.md`, `src/story/scenes.lua`, `src/story/prologue.lua`, `src/main.lua`

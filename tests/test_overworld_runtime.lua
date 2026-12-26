@@ -880,8 +880,23 @@ return function(register)
         end
         assert(solids == 2, "both static residents block movement")
 
+        -- Leaving through the south exit and stepping back onto the forest
+        -- gate must land inside the nave, not on the church exit trigger.
+        local exit = assert(Terrain.get(game.world).exitPos)
+        game.world:setComponent(playerId, "Position", {x = exit.x, y = exit.y})
         assert(game:returnFromChurch())
         assert(game.currentMapType == "forest")
         assert(fog.viewRange == 7, "leaving the church restores the forest view radius")
+        local forestTerrain = assert(Terrain.get(game.world))
+        local entrance = assert(forestTerrain.entrancePos)
+        game.world:setComponent(playerId, "Position", {x = entrance.x, y = entrance.y})
+        assert(game:loadChurchMap())
+        assert(game.currentMapType == "church" and game.story.area == "church")
+        local reentered = game.world:getComponent(playerId, "Position")
+        local churchTerrain = assert(Terrain.get(game.world))
+        assert(not churchTerrain:isExitTile(reentered.x, reentered.y),
+            "re-entering the church must not land on its exit trigger")
+        assert(reentered.x == 25 and reentered.y == 33,
+            "the south door lands one tile north of the exit")
     end)
 end
