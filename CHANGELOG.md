@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 树洞地宫设定同步与文档补充
+
+- 影响的文件: `CHANGELOG.md`, `doc/Story/story.md`
+- 同步 GitHub `origin/cryptocho` 的橡木洞石造地宫、探查动作与村外林地种子湖泊改动，并保留本地教堂、铁匠商店等改动。
+- 在 `doc/Story/story.md` 的「林间低语」任务下补充树洞地宫设定：树洞入口通往五间石室与走廊、12 只游魂、伐木斧与木柴捆线索、三具可搜查村民尸体及随机 1–2 级装备/0–20 G/任务物品「索尔比的书信」、4 处隐蔽铁刺陷阱与东北石室隐藏石门、探查能力规则与进度持久化，以及石门后续区域、贵重遗物和任务最终结算尚未实装。
+
 ### 索尔比铁匠仓库式商店与快捷买卖
 
 - 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/story/merchant_stock.lua`, `src/story/prologue.lua`, `src/ui/shop_ui.lua`, `src/ui/story_layout.lua`, `tests/test_shop_ui.lua`, `tests/test_village_services.lua`
