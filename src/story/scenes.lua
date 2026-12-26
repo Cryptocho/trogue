@@ -6,6 +6,8 @@ local Content = require("src.core.content")
 
 local function village(story, scene, block, place)
     scene.spawn = {x = 20, y = 13}
+    -- Debug portal: step off the spawn tile and press F to enter the church.
+    place('church_portal', 'rift', 21, 13, true, '三圣一教堂传送门')
     -- The ruined main street curves west through a roofless house. Its table
     -- is visible before the appointment, but only the letter can be read.
     place('house', 'home', 9, 10)

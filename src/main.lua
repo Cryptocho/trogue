@@ -1717,6 +1717,21 @@ function game:handleStoryCommand(command)
     if command.type == "rest" then return self:restAtStoryService(command) end
     if command.type == "drink_well" then return self:drinkStoryWell(command) end
     if command.type == "attack_story_unit" then return self:attackStoryUnit(command.id) end
+    if command.type == "church_portal" then
+        local story = self.story
+        if not story or story.area ~= "village" then return false end
+        story.pendingTravelArea = "church"
+        story.pendingTravelCostMinutes = 0
+        story.pendingTravelFrom = "forest"
+        local arrived, reason = self:arriveStoryArea("church")
+        if not arrived then
+            story.pendingTravelArea = nil
+            story.pendingTravelCostMinutes = nil
+            story.pendingTravelFrom = nil
+            print("教堂传送门失败: " .. tostring(reason))
+        end
+        return arrived
+    end
     if command.type == "travel" then
         local arrived, reason = self:arriveStoryArea(command.area)
         if arrived then return true end

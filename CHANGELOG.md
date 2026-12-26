@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 三圣一教堂调试传送门
+
+- 影响的文件: `CHANGELOG.md`, `src/story/scenes.lua`, `src/story/prologue.lua`, `src/main.lua`
+- 调试用途：索尔比出生点 (20,13) 旁新增金色裂隙「三圣一教堂传送门」（21,13），靠近按 F 可直接抵达三圣一教堂；不消耗旅途时间，保留原有教堂流程与出口返回森林。
+
 ### 中立NPC名牌与技能指向攻击
 
 - 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/systems/input.lua`, `src/story/neutral_units.lua`, `src/story/overworld.lua`, `src/story/scenes.lua`, `src/ui/game_hud.lua`, `tests/test_controls.lua`, `tests/test_hud_art.lua`, `tests/test_overworld_land.lua`, `tests/test_overworld_runtime.lua`

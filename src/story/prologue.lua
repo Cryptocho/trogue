@@ -962,6 +962,10 @@ function Story:interact(id)
         return nil
     end
 
+    if id == "church_portal" and self.area == "village" then
+        return {type = "church_portal"}
+    end
+
     if id == "note" and self.area == "village" and self.noteAvailable then
         setPanel(self, "note", "桌上的字条", nil, nil,
             "字迹匆忙：“我先走一步。若想再谈，请到三圣一教堂找我。”",
