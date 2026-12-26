@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 索尔比铁匠仓库式商店与快捷买卖
+
+- 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/story/merchant_stock.lua`, `src/story/prologue.lua`, `src/ui/shop_ui.lua`, `src/ui/story_layout.lua`, `tests/test_shop_ui.lua`, `tests/test_village_services.lua`
+- 索尔比铁匠的「购买武器」不再打开旧式对话选项列表，而是关闭对话并打开与红林前哨一致的仓库式商店：左侧 10×8 货架摆放短剑 35 G、长矛 40 G、钉锤 50 G、铁剑 70 G，可拖入右侧背包空格或按 Enter 买入；打造武器的拒绝对话保持不变。
+- 商店浮层新增 Shift+左键快捷键：按住 Shift 左键点击商品立即买入到最近的空格；按住 Shift 左键点击背包中的物品立即出售，获得基础价一半的金币并移入商店货架供再次购买。任务物品、已装备物品与货架已满时拒绝出售，满包或金币不足时买入失败且不扣款。
+- 商店详情卡会显示背包物品的回收价与快捷出售提示；移除旧的 `shop` 面板布局、`buy_weapon`/`purchaseStoryWeapon`/`openSmithShop` 代码路径。
+- 补充仓库式铁匠商店、真实游戏 LÖVE 鼠标事件下的 Shift 快捷买入/卖出、失败回滚与 2K 布局回归测试。
+
 ### 三圣一教堂出口重入修复
 
 - 影响的文件: `CHANGELOG.md`, `src/core/story_areas.lua`, `tests/test_overworld_runtime.lua`

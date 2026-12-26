@@ -187,4 +187,40 @@ return function(register)
             assert(game.shopSession == nil, "the visible leave button closes the shop")
         end)
     end)
+
+    register("merchant overlay shift-click buys goods and sells backpack items", function()
+        withLove(function(_, calls)
+            local world, inventory = makeWorld()
+            local story = {gold = 100, merchantStocks = {}}
+            local game = {story = story, world = world, playStoryCue = function() end}
+            assert(ShopUI.open(game, "village_smith"))
+            local session = game.shopSession
+            local source = Layout.shopCell(1, 1)
+            assert(ShopUI.handleMousePress(source.x + 20, source.y + 20, 1, game, true))
+            assert(session.drag == nil, "quick buy must not start a drag")
+            assert(story.gold == 65)
+            assert(MerchantStock.remainingCount(story, "village_smith") == 3)
+            assert(session.message and session.message:find("购得", 1, true)
+                and session.message:find("-35 G", 1, true))
+            local key = inventory.slots[1][1]
+            assert(key and inventory.items[key].itemId == "weapon_shortsword")
+
+            local target = Layout.bagCell(1, 1)
+            assert(ShopUI.handleMouseMoved(target.x + 20, target.y + 20, game))
+            assert(ShopUI.draw(game))
+            assert(printed(calls, "回收价"))
+            assert(printed(calls, "17 G"))
+            assert(printed(calls, "Shift + 左键"))
+
+            assert(ShopUI.handleMousePress(target.x + 20, target.y + 20, 1, game, true))
+            assert(story.gold == 82, "quick sell pays half the base price")
+            assert(inventory.slots[1][1] == nil and next(inventory.items) == nil)
+            assert(session.message and session.message:find("售出", 1, true)
+                and session.message:find("+17 G", 1, true))
+            assert(MerchantStock.remainingCount(story, "village_smith") == 4,
+                "the sold item is placed back into the warehouse")
+            assert(ShopUI.handleMousePress(target.x + 20, target.y + 20, 1, game, true) == false,
+                "shift-clicking an empty bag cell does nothing")
+        end)
+    end)
 end

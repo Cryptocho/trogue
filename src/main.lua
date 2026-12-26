@@ -1713,7 +1713,6 @@ function game:handleStoryCommand(command)
     if command.type == "enter_interior" then return self:enterInterior(command.area) end
     if command.type == "exit_interior" then return self:exitInterior() end
     if command.type == "open_shop" then return self:openMerchantShop(command.shopId) end
-    if command.type == "buy_weapon" then return self:purchaseStoryWeapon(command) end
     if command.type == "rest" then return self:restAtStoryService(command) end
     if command.type == "drink_well" then return self:drinkStoryWell(command) end
     if command.type == "attack_story_unit" then return self:attackStoryUnit(command.id) end
@@ -1835,42 +1834,16 @@ function game:addPlayerItem(itemId)
     return true
 end
 
-function game:purchaseStoryWeapon(command)
-    local story = self.story
-    if not story then return false end
-    local price = tonumber(command.price) or 0
-    local itemName = command.name or "武器"
-    if price < 0 or (story.gold or 0) < price then
-        self:reopenStoryService(command.serviceId, "金币不够。", true)
-        return false
-    end
-    local added, reason = self:addPlayerItem(command.itemId)
-    if not added then
-        self:reopenStoryService(command.serviceId, reason .. "，" .. itemName .. "放不下。", true)
-        return false
-    end
-    story.gold = (story.gold or 0) - price
-    self:reopenStoryService(
-        command.serviceId, "你买下了" .. itemName .. "（-" .. price .. " G），已放进背包。", true)
-    return true
-end
-
-function game:reopenStoryService(serviceId, message, fallbackToSmith)
+function game:reopenStoryService(serviceId, message)
     local story = self.story
     if not story then return false end
     local opened = false
     if serviceId then
         local services = require("src.story.road_services")
         opened = services.interact and services.interact(story, serviceId) == true or false
-    elseif fallbackToSmith and story.openSmithShop then
-        story:openSmithShop(message)
-        return story.panel ~= nil
     end
     if opened and story.panel and message then
         story.panel.text = message
-        if story.panel.kind == "shop" then
-            story.panel.text = story.panel.text .. "\n\n你的金币：" .. tostring(story.gold or 0) .. " G"
-        end
     end
     return opened
 end
@@ -2376,7 +2349,9 @@ function love.mousepressed(x, y, button)
     x, y = Viewport.mouseToLogical(x, y, love.graphics)
     if not x then return end
     if game.shopSession then
-        ShopUI.handleMousePress(x, y, button, game)
+        local shiftDown = love.keyboard and love.keyboard.isDown
+            and (love.keyboard.isDown("lshift") or love.keyboard.isDown("rshift"))
+        ShopUI.handleMousePress(x, y, button, game, shiftDown == true)
         return
     end
     if game.story and game.story.panel then

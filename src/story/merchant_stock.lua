@@ -1,9 +1,30 @@
--- Rothenforst merchant stock and drag-purchase transactions.
+-- Merchant stock, drag-purchase and quick-sell transactions.
 -- Warehouses reuse the player's backpack grid shape so the shop UI can draw
 -- both grids with the same cells and footprints.
 local ItemDef = require("src.data.definitions.item")
 
 local MerchantStock = {}
+
+-- Standard shop prices for items that can also be sold back by the player.
+-- Sell value is half of this price (minimum 1 G).
+MerchantStock.BASE_PRICES = {
+    weapon_greatsword = 100,
+    weapon_dagger = 30,
+    weapon_shortsword = 35,
+    weapon_battle_axe = 80,
+    weapon_spear = 40,
+    weapon_mace = 50,
+    weapon_longbow = 90,
+    weapon_fire_wand = 85,
+    weapon_longsword = 65,
+    weapon_iron_sword = 70,
+    consumable_bandage = 10,
+    consumable_health_potion = 28,
+    consumable_energy_potion = 25,
+    equipment_leather_armor = 48,
+    equipment_iron_helmet = 45,
+    equipment_chainmail = 110,
+}
 
 MerchantStock.SHOPS = {
     blacksmith = {
@@ -55,6 +76,19 @@ MerchantStock.SHOPS = {
             {itemId = "consumable_health_potion", price = 28, row = 2, col = 1},
             {itemId = "consumable_health_potion", price = 28, row = 2, col = 2},
             {itemId = "consumable_health_potion", price = 28, row = 2, col = 3},
+        },
+    },
+    village_smith = {
+        id = "village_smith",
+        title = "铁匠铺",
+        merchantName = "铁匠",
+        art = "shop_blacksmith",
+        greeting = "炉火早熄了，这些是从火场里抢出来的旧兵器。看中哪件，拖进右边行囊就算成交。",
+        stock = {
+            {itemId = "weapon_shortsword", price = 35, row = 1, col = 1},
+            {itemId = "weapon_spear", price = 40, row = 1, col = 3},
+            {itemId = "weapon_mace", price = 50, row = 1, col = 5},
+            {itemId = "weapon_iron_sword", price = 70, row = 1, col = 6},
         },
     },
 }
@@ -224,6 +258,65 @@ function MerchantStock.buy(story, shopId, inv, itemKey, row, col)
     return true, nil, {
         itemId = item.itemId, key = newKey,
         row = targetRow, col = targetCol, price = item.price or 0,
+    }
+end
+
+local RARITY_FALLBACK_PRICES = {
+    common = 20, uncommon = 40, rare = 60,
+}
+
+function MerchantStock.basePrice(itemId)
+    local price = MerchantStock.BASE_PRICES[itemId]
+    if price then return price end
+    for _, shop in pairs(MerchantStock.SHOPS) do
+        for _, entry in ipairs(shop.stock or {}) do
+            if entry.itemId == itemId and entry.price then return entry.price end
+        end
+    end
+    local def = ItemDef.builtin[itemId]
+    if not def then return 0 end
+    return RARITY_FALLBACK_PRICES[def.rarity] or 20
+end
+
+function MerchantStock.sellPrice(itemId)
+    local def = ItemDef.builtin[itemId]
+    if not def or def.type == "quest" then return 0 end
+    return math.max(1, math.floor(MerchantStock.basePrice(itemId) / 2))
+end
+
+function MerchantStock.validateSell(story, shopId, inv, itemKey)
+    local shop = MerchantStock.SHOPS[shopId]
+    if not shop or not inv then return false, "商店不可用" end
+    local item = inv.items and inv.items[itemKey]
+    if not item then return false, "背包里没有这件物品" end
+    local def = ItemDef.builtin[item.itemId]
+    if not def then return false, "未知物品" end
+    if def.type == "quest" then return false, "任务物品不能出售" end
+    if not item.row or item.row < 1 or not item.col or item.col < 1 then
+        return false, "装备中的物品不能出售"
+    end
+    local price = MerchantStock.sellPrice(item.itemId)
+    if price <= 0 then return false, "这件物品不能出售" end
+    local warehouse = MerchantStock.ensure(story, shopId)
+    local row, col = MerchantStock.firstFreeSlot(warehouse, def.gridWidth, def.gridHeight)
+    if not row then return false, "商店货架已满" end
+    return true, nil, row, col, item, def, price, MerchantStock.basePrice(item.itemId)
+end
+
+function MerchantStock.sell(story, shopId, inv, itemKey)
+    local ok, reason, row, col, item, def, price, basePrice =
+        MerchantStock.validateSell(story, shopId, inv, itemKey)
+    if not ok then return false, reason end
+    local warehouse = MerchantStock.ensure(story, shopId)
+    local newKey = gridPlaceItem(warehouse, item.itemId, row, col,
+        def.gridWidth, def.gridHeight)
+    if not newKey then return false, "商店货架已满" end
+    warehouse.items[newKey].price = basePrice
+    gridRemoveItem(inv, itemKey, def)
+    story.gold = (story.gold or 0) + price
+    return true, nil, {
+        itemId = item.itemId, key = newKey,
+        row = row, col = col, price = price,
     }
 end
 

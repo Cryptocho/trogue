@@ -1,6 +1,7 @@
 -- Merchant warehouse overlay: a backpack-shaped shop grid on the left, the
--- player's real bag on the right, and drag-to-buy between them. All fixed
--- screen rectangles live in src/ui/layout_2k.lua.
+-- player's real bag on the right, drag-to-buy between them, and
+-- Shift+left-click shortcuts for quick buy/sell. All fixed screen rectangles
+-- live in src/ui/layout_2k.lua.
 local Skin = require("src.ui.skin")
 local Layout = require("src.ui.layout_2k")
 local Names = require("src.ui.names")
@@ -39,6 +40,38 @@ local function firstStockCell(warehouse)
     return 1, 1
 end
 
+local function setMessage(session, text, kind)
+    session.message = text
+    session.messageKind = kind or "info"
+end
+
+local function buyItem(game, session, key, row, col)
+    local inv = playerInventory(game.world)
+    local ok, reason, result = MerchantStock.buy(
+        game.story, session.shopId, inv, key, row, col)
+    if ok then
+        setMessage(session, string.format("购得 %s（-%d G）",
+            Names.item(result.itemId), result.price), "good")
+        if game.playStoryCue then game:playStoryCue("reward") end
+    else
+        setMessage(session, reason or "无法购买。", "error")
+    end
+    return ok, result
+end
+
+local function sellItem(game, session, key)
+    local inv = playerInventory(game.world)
+    local ok, reason, result = MerchantStock.sell(game.story, session.shopId, inv, key)
+    if ok then
+        setMessage(session, string.format("售出 %s（+%d G）",
+            Names.item(result.itemId), result.price), "good")
+        if game.playStoryCue then game:playStoryCue("reward") end
+    else
+        setMessage(session, reason or "无法出售。", "error")
+    end
+    return ok, result
+end
+
 function ShopUI.open(game, shopId)
     local shop = MerchantStock.SHOPS[shopId]
     if not game or not game.story or not shop then return nil end
@@ -53,6 +86,8 @@ function ShopUI.open(game, shopId)
         cursorCol = cursorCol,
         mx = nil, my = nil,
         onShopGrid = false,
+        onBagGrid = false,
+        bagRow = nil, bagCol = nil,
         drag = nil,
         message = nil,
         messageKind = "info",
@@ -133,14 +168,17 @@ function ShopUI.handleMouseMoved(x, y, game)
     session.mx, session.my = x, y
     session._inventory = playerInventory(game.world)
     local row, col = ShopUI.shopCellAt(x, y)
+    local bagRow, bagCol = ShopUI.bagCellAt(x, y)
     session.onShopGrid = row ~= nil
+    session.onBagGrid = bagRow ~= nil
+    session.bagRow, session.bagCol = bagRow, bagCol
     if row and not session.drag then
         session.cursorRow, session.cursorCol = row, col
     end
     return true
 end
 
-function ShopUI.handleMousePress(x, y, button, game)
+function ShopUI.handleMousePress(x, y, button, game, shiftDown)
     local session = game and game.shopSession
     if not session then return false end
     session.mx, session.my = x, y
@@ -148,8 +186,7 @@ function ShopUI.handleMousePress(x, y, button, game)
     if button == 2 then
         if session.drag then
             session.drag = nil
-            session.message = "已取消拖拽。"
-            session.messageKind = "info"
+            setMessage(session, "已取消拖拽。", "info")
         else
             ShopUI.close(game)
         end
@@ -161,6 +198,27 @@ function ShopUI.handleMousePress(x, y, button, game)
         return true
     end
     local cellRow, cellCol = ShopUI.shopCellAt(x, y)
+    local bagRow, bagCol = ShopUI.bagCellAt(x, y)
+    session.onShopGrid = cellRow ~= nil
+    session.onBagGrid = bagRow ~= nil
+    session.bagRow, session.bagCol = bagRow, bagCol
+    if shiftDown then
+        if cellRow then
+            local key, item = ShopUI.itemAt(session, cellRow, cellCol)
+            if not key or not item then return false end
+            buyItem(game, session, key)
+            return true
+        end
+        if bagRow then
+            local inv = session._inventory
+            local key = inv and inv.slots and inv.slots[bagRow]
+                and inv.slots[bagRow][bagCol]
+            if not key then return false end
+            sellItem(game, session, key)
+            return true
+        end
+        return false
+    end
     if cellRow then
         local key, item = ShopUI.itemAt(session, cellRow, cellCol)
         if key and item then
@@ -172,7 +230,7 @@ function ShopUI.handleMousePress(x, y, button, game)
                     offsetCol = cellCol - item.col,
                 }
                 session.cursorRow, session.cursorCol = item.row, item.col
-                session.message = nil
+                setMessage(session, nil, "info")
                 return true
             end
         end
@@ -190,17 +248,7 @@ function ShopUI.handleMouseRelease(x, y, button, game)
     local drag = session.drag
     session.drag = nil
     if not row or not inv then return false end
-    local ok, reason, result = MerchantStock.buy(
-        game.story, session.shopId, inv, drag.key, row, col)
-    if ok then
-        session.message = string.format("购得 %s（-%d G）",
-            Names.item(result.itemId), result.price)
-        session.messageKind = "good"
-        if game.playStoryCue then game:playStoryCue("reward") end
-    else
-        session.message = reason or "无法购买。"
-        session.messageKind = "error"
-    end
+    local ok = buyItem(game, session, drag.key, row, col)
     return ok
 end
 
@@ -217,8 +265,7 @@ function ShopUI.handleKey(key, game)
     if key == "escape" or key == "backspace" then
         if session.drag then
             session.drag = nil
-            session.message = "已取消拖拽。"
-            session.messageKind = "info"
+            setMessage(session, "已取消拖拽。", "info")
         else
             ShopUI.close(game)
         end
@@ -240,22 +287,10 @@ function ShopUI.handleKey(key, game)
     elseif key == "return" or key == "enter" or key == "space" then
         local stockKey, item = ShopUI.itemAt(session, session.cursorRow, session.cursorCol)
         if not stockKey or not item then
-            session.message = "这里没有商品。"
-            session.messageKind = "info"
+            setMessage(session, "这里没有商品。", "info")
             return true
         end
-        local inv = playerInventory(game.world)
-        local ok, reason, result = MerchantStock.buy(
-            game.story, session.shopId, inv, stockKey)
-        if ok then
-            session.message = string.format("购得 %s（-%d G）",
-                Names.item(result.itemId), result.price)
-            session.messageKind = "good"
-            if game.playStoryCue then game:playStoryCue("reward") end
-        else
-            session.message = reason or "无法购买。"
-            session.messageKind = "error"
-        end
+        buyItem(game, session, stockKey)
         return true
     end
     return false
@@ -345,12 +380,19 @@ local function drawCenter(g, game, session, world)
     Skin.drawSoftPlate(info.x + 18, 428, info.w - 36, 154, 0.56)
     drawParagraph(g, session.def.greeting, info.x + 44, 452, info.w - 88, 26, PAL.text, 8)
 
-    local item = nil
+    local item, side = nil, nil
     if session.drag then
-        item = session.drag.item
+        item, side = session.drag.item, "drag"
     else
-        local _, selected = ShopUI.itemAt(session, session.cursorRow, session.cursorCol)
-        item = selected
+        local key, selected = ShopUI.itemAt(session, session.cursorRow, session.cursorCol)
+        local inv = playerInventory(world)
+        if session.onBagGrid and not session.onShopGrid and inv then
+            local bagKey = inv.slots[session.bagRow] and inv.slots[session.bagRow][session.bagCol]
+            local bagItem = bagKey and inv.items[bagKey]
+            if bagItem then item, side = bagItem, "bag" end
+        elseif key and selected then
+            item, side = selected, "shop"
+        end
     end
 
     -- Item detail / instructions card.
@@ -371,24 +413,42 @@ local function drawCenter(g, game, session, world)
             drawParagraph(g, Names.ITEM_DESC[def.id] or "", cardX + 28, cardY + 164 + infoHeight,
                 cardW - 56, 21, PAL.textDim, 6)
             local priceY = cardY + cardH - 64
-            drawText(g, "售价", cardX + 32, priceY, 100, 23, PAL.textDim)
-            drawText(g, tostring(item.price) .. " G", cardX + 130, priceY, cardW - 168, 28,
-                (story.gold or 0) >= (item.price or 0) and PAL.brassHi or PAL.danger,
-                "right", true)
-            local hint = session.drag
-                and "松开鼠标放在右侧背包空格即可购买"
-                or "按住左键拖到右侧背包空格购买，或按 Enter 买入"
+            local priceLabel, priceValue, priceColor, hint
+            if side == "bag" then
+                local sellPrice = MerchantStock.sellPrice(item.itemId)
+                priceLabel = "回收价"
+                if sellPrice > 0 then
+                    priceValue = tostring(sellPrice) .. " G"
+                    priceColor = PAL.brassHi
+                    hint = "Shift + 左键点击背包物品快速出售"
+                else
+                    priceValue = def.type == "quest" and "不可出售" or "不能出售"
+                    priceColor = PAL.danger
+                    hint = def.type == "quest" and "任务物品不能出售"
+                        or "商店不收这件物品"
+                end
+            else
+                priceLabel = "售价"
+                priceValue = tostring(item.price or 0) .. " G"
+                priceColor = (story.gold or 0) >= (item.price or 0) and PAL.brassHi or PAL.danger
+                hint = session.drag
+                    and "松开鼠标放在右侧背包空格即可购买"
+                    or "按住左键拖到右侧背包空格购买，Shift+左键快速购买，或按 Enter 买入"
+            end
+            drawText(g, priceLabel, cardX + 32, priceY, 100, 23, PAL.textDim)
+            drawText(g, priceValue, cardX + 130, priceY, cardW - 168, 28,
+                priceColor, "right", true)
             drawText(g, hint, cardX + 32, cardY + cardH - 112, cardW - 64, 21, PAL.textDim)
         end
     else
         drawText(g, "商店仓库", cardX + 32, cardY + 28, cardW - 64, 30, PAL.brassHi)
         local lines = {
             "把货架上的物品拖进右侧背包空格即可购买。",
-            "键盘：方向键或 WASD 选择物品，Enter 买入到最近的空格。",
-            "按住左键拖拽；右键或 Esc 取消拖拽；Esc 或下方按钮离开。",
+            "Shift+左键商品快速购买；Shift+左键行囊物品快速出售。",
+            "方向键/WASD 选择，Enter 买入到最近的空格；Esc 或下方按钮离开。",
         }
         for index, line in ipairs(lines) do
-            drawParagraph(g, line, cardX + 32, cardY + 96 + (index - 1) * 82,
+            drawParagraph(g, line, cardX + 32, cardY + 96 + (index - 1) * 108,
                 cardW - 64, 24, PAL.text, 8)
         end
     end
@@ -401,8 +461,8 @@ local function drawCenter(g, game, session, world)
             or session.messageKind == "good" and PAL.good or PAL.text
         drawText(g, session.message, info.x, 1132, info.w, 26, color, "center", true)
     else
-        drawText(g, "拖拽左侧货物到右侧行囊完成购买", info.x, 1132, info.w, 23,
-            PAL.textDim, "center")
+        drawText(g, "拖拽左侧货物到右侧行囊完成购买 · Shift+左键快速买卖",
+            info.x, 1132, info.w, 21, PAL.textDim, "center")
     end
 
     local leave = Layout.SHOP.leave
@@ -474,6 +534,16 @@ function ShopUI.draw(game)
     drawGridItems(world, inv, Layout.bagCell, {
         rows = Layout.BAG.rows, cols = Layout.BAG.cols,
     })
+    if not session.drag and session.onBagGrid and inv then
+        local slotRow = inv.slots[session.bagRow]
+        local bagKey = slotRow and slotRow[session.bagCol]
+        local bagItem = bagKey and inv.items[bagKey]
+        local def = bagItem and ItemDef.builtin[bagItem.itemId]
+        if def then
+            local box = footprintBox(bagItem, def, Layout.bagCell)
+            Skin.drawFocusRing(box.x, box.y, box.w, "hover", box.h)
+        end
+    end
 
     -- Drop preview while dragging from the warehouse.
     if session.drag and session.mx and session.my then
