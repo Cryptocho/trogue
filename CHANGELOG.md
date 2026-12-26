@@ -53,6 +53,27 @@ All notable changes to this project will be documented in this file.
 - 商人货架改为与玩家背包同构的 10×8 仓库网格：左键按住商品拖到右侧背包空格即购买，校验金币与格子占用后放置到指定格、扣除金币并移出库存；右键或 Esc 取消拖拽，方向键/WASD 选择商品后 Enter 买入到最近空格，Esc 或离开按钮关闭商店。
 - 商店价格、品质、占格与中文属性/描述直接展示在中央详情卡；背包面板保留现有图标、品质底色与占格样式。补充室内可达性、仓库布局、拖拽/键盘购买、失败回滚、室内往返与门槛离开回归测试。
 
+### 探查与瞄准、自动移动互斥
+
+- 影响的文件: `CHANGELOG.md`, `src/main.lua`, `tests/test_oak_hollow.lua`
+- 瞄准或自动移动期间，按 R 或点击探查不再消耗回合或揭示陷阱，原有瞄准和行走路线保持不变。
+
+### 橡木洞石造地宫与探查
+
+- 影响的文件: `CHANGELOG.md`, `SPEC.md`,
+  `src/assets/story/oak_body.png` (新建), `src/assets/story/oak_door.png` (新建), `src/assets/story/oak_ground.png`, `src/assets/story/oak_letter.png` (新建), `src/assets/story/oak_search.png` (新建), `src/assets/story/oak_trap.png` (新建),
+  `src/content/areas/oak_hollow/plugin.lua`, `src/core/story_controls.lua`, `src/data/definitions/item.lua`, `src/main.lua`, `src/systems/render.lua`, `src/ui/names.lua`, `src/ui/skin.lua`, `src/ui/story_art.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`,
+  `tests/test_icon_registry.lua`, `tests/test_inventory_view.lua`, `tests/test_oak_hollow.lua`, `tests/test_sprite_render.lua`, `tests/test_story_view.lua`
+- 橡木洞的树洞入口通往石造地宫，12 只游魂分布在房间和走廊。保留「林间低语」的伐木斧和木柴捆线索。
+- 三具村民尸体各可搜出一件随机的 1–2 级装备和 0–20 G；其中随机一具另有任务物品「索尔比的书信」。返回地宫不会重新生成遗物，暂不加入贵重物品。
+- 按 R 或点击 HUD 的「探查」消耗 1 回合，只揭示半径 5 格内当前可见的隐蔽物。地宫有 4 处会造成伤害的陷阱和一道隐蔽石门；石门发现后仍无法开启，探查结果往返保留。
+
+### 索尔比村外林地的湖与绕行路线
+
+- 影响的文件: `CHANGELOG.md`, `src/story/overworld.lua`, `src/systems/map_renderer.lua`, `src/ui/story_art.lua`, `src/assets/story/wild_lake.png` (新建), `src/assets/story/wild_reeds.png` (新建), `src/assets/story/wild_rock.png` (新建), `tests/test_overworld_land.lua`
+- 村外林地按本局种子生成湖泊，部分野外道路和林木随种子变化，同一局重建保持一致；城镇、车队遗址和老石桥等地标不变，不随机化整个世界。
+- 北岸主路和南侧绕行小路均可步行，深水和浅滩都不可通行。新增 PixelLab 湖水过渡瓦片、芦苇和苔石素材，以及种子稳定性、路线连通和水域阻挡的回归测试。
+
 ### 中立单位战斗与一回合敌意过渡
 
 - 影响的文件: `CHANGELOG.md`, `SPEC.md`, `src/core/hostility.lua` (新建), `src/story/neutral_units.lua` (新建), `src/story/road_services.lua`, `src/story/prologue.lua`, `src/main.lua`, `src/systems/ai.lua`, `src/systems/input.lua`, `src/systems/movement.lua`, `src/ui/story_art.lua`, `tests/test_overworld_runtime.lua`, `tests/test_road_services.lua`

@@ -311,12 +311,18 @@ function RenderSystem:drawGroundItems(world, offsetX, offsetY, fogOfWar)
     end
     for _, result in ipairs(world:query({"Position", "Trap"})) do
         local pos = result.components.Position
-        if not result.components.ShouldDespawn and (not fogOfWar or fogOfWar:isVisible(pos.x, pos.y)) then
-            local sprite = self:getSprite("assets/sprites/forest_snare.png")
+        local trap = result.components.Trap
+        if not result.components.ShouldDespawn
+            and (trap.hidden ~= true or trap.detected == true)
+            and (not fogOfWar or fogOfWar:isVisible(pos.x, pos.y)) then
+            local path = trap.art and ("assets/story/" .. trap.art .. ".png")
+                or "assets/sprites/forest_snare.png"
+            local sprite = self:getSprite(path)
             if sprite then
-                -- Two screen pixels per art pixel (32 px across), set just
+                -- Three screen pixels per authored art pixel, set just
                 -- below the tile centre rather than upright at its front edge.
-                local scale = 2 / Viewport.WORLD_SCALE
+                local scale = trap.art and 3 or 2
+                scale = scale / Viewport.WORLD_SCALE
                 local size = 16 * scale
                 local x, y = Coordinates.tileToWorld(pos.x, pos.y)
                 x = x + offsetX + (tile - size) / 2

@@ -34,6 +34,7 @@ local paths = {
     boss = "assets/ui/insignia_wolf.png",
     satchel = "assets/ui/insignia_satchel.png",
     texVoid = "assets/ui/tex_void.png",
+    oak_search = "assets/story/oak_search.png",
 }
 
 local imageCache = {}
