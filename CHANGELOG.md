@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 探查与瞄准、自动移动互斥
+
+- 影响的文件: `CHANGELOG.md`, `src/main.lua`, `tests/test_oak_hollow.lua`
+- 瞄准或自动移动期间，按 R 或点击探查不再消耗回合或揭示陷阱，原有瞄准和行走路线保持不变。
+
 ### 橡木洞石造地宫与探查
 
 - 影响的文件: `CHANGELOG.md`, `SPEC.md`,

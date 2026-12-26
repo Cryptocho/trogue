@@ -447,6 +447,53 @@ return function(register)
             "the dungeon must retain explored fog")
     end)
 
+    for _, mode in ipairs({"aim", "auto"}) do
+        for _, control in ipairs({"keyboard", "mouse"}) do
+            register("search ignores " .. control .. " during " .. mode, function()
+                local game, env = makeGame()
+                assertTrue(game:startStorySurvivor("sword"))
+                game.story.phase, game.story.panel = "camp", nil
+                local input, turn = game.inputSystem, game.turnSystem
+                local world, player = game.world, game:getPlayerId()
+                local pos = world:getComponent(player, "Position")
+                local x, y = pos.x, pos.y
+                local trap = world:spawn({
+                    Position = {x = x, y = y + 1},
+                    Trap = {hidden = true, detected = false, damage = 12},
+                })
+                if mode == "aim" then
+                    env.love.keypressed("1")
+                    assertTrue(input:isInAimMode())
+                else
+                    input:startAutoMove({{x=x, y=y}, {x=x+1, y=y}, {x=x+2, y=y}}, player)
+                    assertTrue(turn:endEnemyTurn())
+                    assertTrue(input.autoMoveActive and input._pendingAutoMove)
+                end
+                game:getSystem("FogOfWar"):update(world, 0)
+                assertTrue(turn:isInputAllowed())
+                local before, ability = turn.turnCount, input.pendingAbilityId
+                if control == "keyboard" then
+                    env.love.keypressed("r")
+                else
+                    local sx, sy = assert(Layout.target(game, "search"))
+                    env.love.mousepressed(sx, sy, 1)
+                end
+                assertTrue(turn:isInputAllowed())
+                assertEqual(turn.turnCount, before)
+                assertFalse(world:getComponent(trap, "Trap").detected)
+                if mode == "aim" then
+                    assertTrue(input:isInAimMode())
+                    assertEqual(input.pendingAbilityId, ability)
+                else
+                    assertTrue(input.autoMoveActive and input._pendingAutoMove)
+                    game:getSystem("TweenSystem"):update(world, 0.25)
+                    input:update(world, 0.01)
+                    assertEqual(world:getComponent(player, "Position").x, x + 2)
+                end
+            end)
+        end
+    end
+
     register("oak search uses keyboard and mouse, spends one turn, and leaves the stone door sealed", function()
         local game, env = makeGame()
         assertTrue(game:startStorySurvivor("sword"))

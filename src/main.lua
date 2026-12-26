@@ -1910,6 +1910,9 @@ function game:attackStoryUnit(id)
 end
 
 function game:searchNearby()
+    -- Keep the HUD click consumed without interrupting the pending action.
+    local input = self.inputSystem
+    if input and (input:isInAimMode() or input.autoMoveActive) then return false end
     local playerId = self:getPlayerId()
     local turn = self.turnSystem
     local position = playerId and self.world:getComponent(playerId, "Position")
