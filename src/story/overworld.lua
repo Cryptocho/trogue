@@ -415,6 +415,224 @@ local function addRoadsideGrowth(scene, points, seed)
     end
 end
 
+local function distanceField(scene, includeRoad, points)
+    local dist, queue = {}, {}
+    for y = 1, Overworld.height do
+        dist[y] = {}
+    end
+    local function seed(x, y)
+        if inBounds(x, y) and dist[y][x] == nil then
+            dist[y][x] = 0
+            queue[#queue + 1] = {x = x, y = y}
+        end
+    end
+    if includeRoad then
+        for y = 1, Overworld.height do
+            for x = 1, Overworld.width do
+                if scene.ground[y][x] == "road" then seed(x, y) end
+            end
+        end
+    end
+    for _, point in ipairs(points or {}) do seed(point.x, point.y) end
+    local head = 1
+    while head <= #queue do
+        local cell = queue[head]
+        head = head + 1
+        local nextDistance = dist[cell.y][cell.x] + 1
+        for _, delta in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
+            local nx, ny = cell.x + delta[1], cell.y + delta[2]
+            if inBounds(nx, ny) and dist[ny][nx] == nil then
+                dist[ny][nx] = nextDistance
+                queue[#queue + 1] = {x = nx, y = ny}
+            end
+        end
+    end
+    return dist
+end
+
+local function wildlifeNearbyTrees(scene, x, y, radius)
+    local count = 0
+    for dy = -radius, radius do
+        for dx = -radius, radius do
+            local tx, ty = x + dx, y + dy
+            if inBounds(tx, ty) and scene._cells[ty][tx] == "^" then
+                count = count + 1
+            end
+        end
+    end
+    return count
+end
+
+local function wildlifeNearbyShore(scene, x, y, radius)
+    for dy = -radius, radius do
+        for dx = -radius, radius do
+            local tx, ty = x + dx, y + dy
+            if inBounds(tx, ty) and scene.ground[ty][tx] == "shore" then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function addWildlife(scene, seed)
+    local roadDist = distanceField(scene, true)
+    local obstacleSeeds = {{x = scene.spawn.x, y = scene.spawn.y}}
+    for _, object in ipairs(scene.objects) do
+        obstacleSeeds[#obstacleSeeds + 1] = {x = object.x, y = object.y}
+    end
+    for _, spawn in pairs(scene.spawns or {}) do
+        obstacleSeeds[#obstacleSeeds + 1] = {x = spawn.x, y = spawn.y}
+    end
+    for _, enemy in ipairs(scene.enemies or {}) do
+        obstacleSeeds[#obstacleSeeds + 1] = {x = enemy.x, y = enemy.y}
+    end
+    local objectDist = distanceField(scene, false, obstacleSeeds)
+    local animals = {}
+
+    local function place(spec)
+        local candidates = {}
+        local seen = {}
+        local clearance = math.max(spec.spacing or 2, 3)
+        for _, box in ipairs(spec.bounds) do
+            for y = box.y1, box.y2 do
+                for x = box.x1, box.x2 do
+                    local key = y * 1000 + x
+                    if not seen[key] then
+                        seen[key] = true
+                        local ground = scene.ground[y] and scene.ground[y][x]
+                        if scene._cells[y][x] == "."
+                            and spec.grounds[ground]
+                            and (objectDist[y][x] or 999) > clearance then
+                            local score = spec.score(x, y, ground)
+                            if score then
+                                candidates[#candidates + 1] = {x = x, y = y, score = score}
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        table.sort(candidates, function(a, b)
+            if a.score ~= b.score then return a.score > b.score end
+            if a.y ~= b.y then return a.y < b.y end
+            return a.x < b.x
+        end)
+        local placed = 0
+        for _, candidate in ipairs(candidates) do
+            if placed >= spec.count then break end
+            local free = true
+            for _, other in ipairs(animals) do
+                local distance = math.max(math.abs(other.x - candidate.x),
+                    math.abs(other.y - candidate.y))
+                if distance <= math.max(spec.spacing or 2, 2) then
+                    free = false
+                    break
+                end
+            end
+            if free then
+                placed = placed + 1
+                local id = spec.prefix .. "_" .. tostring(placed)
+                addObject(scene, id, spec.art, candidate.x, candidate.y, false)
+                local object = scene.objects[#scene.objects]
+                object.facingRight = stableNoise(candidate.x, candidate.y, seed + 113) % 2 == 0
+                animals[#animals + 1] = {x = candidate.x, y = candidate.y}
+            end
+        end
+        return placed
+    end
+
+    local grass = {grass = true}
+    local grassOrShore = {grass = true, shore = true}
+    local noise = function(x, y, salt) return stableNoise(x, y, seed + salt) / 1000003 end
+
+    place({
+        art = "wild_hare", prefix = "wildlife_hare", count = 5, spacing = 2,
+        grounds = grassOrShore,
+        bounds = {{x1 = 44, x2 = 178, y1 = 8, y2 = 52}},
+        score = function(x, y)
+            local rd = roadDist[y][x]
+            if not rd or rd < 2 or rd > 7 then return nil end
+            return 1 - math.abs(rd - 4) * 0.12 + noise(x, y, 201) * 0.5
+        end,
+    })
+
+    place({
+        art = "wild_squirrel", prefix = "wildlife_squirrel", count = 5, spacing = 3,
+        grounds = grass,
+        bounds = {{x1 = 44, x2 = 178, y1 = 6, y2 = 52}},
+        score = function(x, y)
+            local rd = roadDist[y][x]
+            if not rd or rd < 1 or rd > 9 then return nil end
+            local trees = wildlifeNearbyTrees(scene, x, y, 2)
+            if trees < 2 then return nil end
+            return 1 - math.abs(rd - 4) * 0.08 + math.min(trees, 5) * 0.04
+                + noise(x, y, 211) * 0.5
+        end,
+    })
+
+    place({
+        art = "wild_fox", prefix = "wildlife_fox", count = 3, spacing = 5,
+        grounds = grass,
+        bounds = {{x1 = 62, x2 = 180, y1 = 8, y2 = 52}},
+        score = function(x, y)
+            local rd = roadDist[y][x]
+            if not rd or rd < 2 or rd > 9 then return nil end
+            return 1 - math.abs(rd - 5) * 0.09 + noise(x, y, 221) * 0.6
+        end,
+    })
+
+    place({
+        art = "wild_stag", prefix = "wildlife_stag_lake", count = 2, spacing = 6,
+        grounds = grassOrShore,
+        bounds = {{x1 = 60, x2 = 128, y1 = 10, y2 = 56}},
+        score = function(x, y)
+            if not wildlifeNearbyShore(scene, x, y, 4) then return nil end
+            return (scene.ground[y][x] == "shore" and 0.15 or 0)
+                + noise(x, y, 231) * 0.8
+        end,
+    })
+
+    place({
+        art = "wild_stag", prefix = "wildlife_stag_old", count = 1, spacing = 6,
+        grounds = grass,
+        bounds = {{x1 = 138, x2 = 180, y1 = 10, y2 = 50}},
+        score = function(x, y)
+            local rd = roadDist[y][x]
+            if not rd or rd < 2 or rd > 9 then return nil end
+            local trees = wildlifeNearbyTrees(scene, x, y, 2)
+            if trees < 2 then return nil end
+            return 1 - math.abs(rd - 5) * 0.08 + noise(x, y, 241) * 0.6
+        end,
+    })
+
+    place({
+        art = "wild_stag_ancient", prefix = "wildlife_ancient_stag", count = 1, spacing = 8,
+        grounds = grass,
+        bounds = {{x1 = 120, x2 = 240, y1 = 8, y2 = 52}},
+        score = function(x, y)
+            local rd = roadDist[y][x]
+            if not rd or rd < 5 then return nil end
+            local trees = wildlifeNearbyTrees(scene, x, y, 3)
+            if trees < 3 then return nil end
+            return noise(x, y, 251) + math.min(trees, 8) * 0.015
+        end,
+    })
+
+    place({
+        art = "wild_wolf", prefix = "wildlife_wolf", count = 2, spacing = 8,
+        grounds = grass,
+        bounds = {{x1 = 130, x2 = 240, y1 = 8, y2 = 52}},
+        score = function(x, y)
+            local rd = roadDist[y][x]
+            if not rd or rd < 5 then return nil end
+            local trees = wildlifeNearbyTrees(scene, x, y, 3)
+            if trees < 1 then return nil end
+            return noise(x, y, 261) + math.min(trees, 6) * 0.02
+        end,
+    })
+end
+
 local function addFarm(scene, x1, y1, x2, y2)
     -- The dedicated crop ground kind is visual-only, so walking through a
     -- field remains possible and the painter can draw continuous furrows.
@@ -675,6 +893,7 @@ function Overworld.build(story)
     -- The plaza and continuous frontage streets, rather than stray paving,
     -- make the destination read as a connected town.
     addTown(scene)
+    addWildlife(scene, runSeed)
 
     for y = 1, Overworld.height do
         scene.mapData[y] = table.concat(scene._cells[y])

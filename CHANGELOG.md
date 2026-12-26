@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 林地新增 PixelLab 野生动物与待机动画
+
+- 影响的文件: `CHANGELOG.md`, `src/assets/story/wild_hare.png` (新建), `src/assets/story/wild_squirrel.png` (新建), `src/assets/story/wild_fox.png` (新建), `src/assets/story/wild_wolf.png` (新建), `src/assets/story/wild_stag.png` (新建), `src/assets/story/wild_stag_ancient.png` (新建), `src/story/overworld.lua`, `src/ui/story_art.lua`
+- 使用 PixelLab 生成并多轮筛选六套侧视像素动物：棕色野兔、红松鼠、赤狐、灰狼、赤鹿与古林巨角鹿；每套均带 5–9 帧循环待机动画（呼吸、抖耳、甩尾、啃橡果、踱步等），在 2K 场景以整数 2× 像素比例绘制以贴合现有世界美术。
+- 在 `Overworld.build` 中按本局种子生成 19 只非阻挡、非交互的野生动物：野兔 5、红松鼠 5、赤狐 3、赤鹿 3（湖岸 2 + 老林 1）、古林巨角鹿 1、灰狼 2。它们分布在道路旁、近树林、湖岸与深林，避开出生点、敌人、既有物件与水域；同一局重建位置和朝向稳定，不影响碰撞与寻路。
+- `StoryArt` 增加野生动物动画条带渲染与接地阴影，随 `storyClock` 播放待机帧、按种子朝向翻转并遵循战争迷雾。使用脚本验证 24 个种子下六种动物数量均完整生成。
+
 ### 树洞地宫设定同步与文档补充
 
 - 影响的文件: `CHANGELOG.md`, `doc/Story/story.md`

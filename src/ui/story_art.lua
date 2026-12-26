@@ -273,6 +273,17 @@ for art in pairs(staticResidents) do residents[art] = true end
 local facesRight = {refugee1 = true, refugee2 = true, refugee3 = true, refugee4 = true}
 local buildings = {blacksmith = true, tailor = true, weapons = true, tavern = true,
     guild = true, market = true, chapel = true, lord_hall = true, gate_tower = true, wall = true}
+-- Ambient wildlife sprites are horizontal strips of square animation cels.
+-- Source pixels stay on an integer 2x grid so they read crisply beside the
+-- authored 2K world props.
+local wildlife = {
+    wild_hare = {scale = 2, fps = 5, shadow = {28, 8}},
+    wild_squirrel = {scale = 2, fps = 5, shadow = {26, 8}},
+    wild_fox = {scale = 2, fps = 5, shadow = {30, 8}},
+    wild_wolf = {scale = 2, fps = 4, shadow = {42, 11}},
+    wild_stag = {scale = 2, fps = 4, shadow = {44, 11}},
+    wild_stag_ancient = {scale = 2, fps = 3, shadow = {46, 11}},
+}
 
 -- Only the cloth or wall covering a substantial part of another sprite
 -- warrants fading. The ends of the guy ropes and the overhanging floor are
@@ -400,6 +411,18 @@ local function resident(game, art, x, y, t, faceRight)
     end
 end
 
+local function wildlifeProp(art, obj, x, y, t, mist)
+    local spec = wildlife[art]
+    local image = Images.get(art)
+    local cell = image:getHeight()
+    local frames = math.max(1, floor(image:getWidth() / cell + 0.5))
+    local phase = ((obj.x * 17 + obj.y * 29) % 97) / 97
+    local frame = frames > 1 and floor(t * spec.fps + phase) % frames or 0
+    local brightness = 1 - mist
+    shade(x, y - 1, spec.shadow[1], spec.shadow[2], 0.8 * brightness)
+    stamp(art, x, y, spec.scale, frame, 1, obj.facingRight == false, brightness)
+end
+
 local function prop(art, obj, x, y, t, protected, mist, overworld)
     local building = buildings[art]
     local name = building and 'rothenforst/' .. art or art
@@ -494,6 +517,8 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
         stamp(art, x, y, 3, nil, 1 - mist)
     elseif art == 'oak_door' then
         stamp(art, x, y, 5, nil, 1 - mist)
+    elseif wildlife[art] then
+        wildlifeProp(art, obj, x, y, t, mist)
     else
         prop(art, obj, x, y, t, protected, mist, overworld)
     end
