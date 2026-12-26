@@ -306,10 +306,17 @@ return function(register)
             "the market stall itself is scenery; its vendor is the interaction")
         for _, id in ipairs({"town_guard_1", "town_guard_2"}) do
             local guard = objectById(scene, id)
+            assertEqual(guard.label, "守卫", id .. " displays its profession")
+            assertTrue(guard.interactive, id .. " remains conversational")
             assertTrue(reach[tileKey(guard.x, guard.y + 1)],
                 id .. " must be approachable from the town entrance")
         end
-        assertFalse(objectById(scene, "townsfolk_1").interactive, "generic resident has no false interaction prompt")
+        for _, id in ipairs({"townsfolk_1", "townsfolk_2", "townsfolk_3"}) do
+            local resident = objectById(scene, id)
+            assertFalse(resident.interactive, id .. " has no false interaction prompt")
+            assertEqual(resident.label, "村民", id .. " displays its profession")
+            assertTrue(resident.staticLabel, id .. " shows a static nameplate")
+        end
 
         for _, spec in ipairs({
             {"blacksmith", 5, 3}, {"tailor", 5, 3}, {"weapons", 5, 3},
@@ -430,5 +437,19 @@ return function(register)
         local reach = reachableFrom(scene, blocked, scene.spawn)
         assertTrue(objectHasReachableApproach(well, reach), "well keeps an approach tile")
         assertTrue(objectHasReachableApproach(carpenter, reach), "carpenter is reachable after construction")
+    end)
+
+    register("non-functional village residents are named villagers without interaction prompts", function()
+        local scene = Scenes.build(makeStory())
+        local count = 0
+        for _, object in ipairs(scene.objects) do
+            if object.id:match("^refugee%d+$") then
+                count = count + 1
+                assertEqual(object.label, "村民", object.id .. " displays its profession")
+                assertTrue(object.staticLabel, object.id .. " shows a static nameplate")
+                assertFalse(object.interactive, object.id .. " is not interactive")
+            end
+        end
+        assertEqual(count, 5, "all non-functional village residents remain in the scene")
     end)
 end

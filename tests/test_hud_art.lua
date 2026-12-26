@@ -213,6 +213,94 @@ return function(register)
         end)
     end)
 
+    register("hovering a neutral story NPC shows its name instead of an enemy card", function()
+        withLove(function(_, calls)
+            local function hoverWorld(entity)
+                local base = makeWorld(1)
+                local player = {}
+                for _, name in ipairs({"Player", "Stats", "Ability", "Weapon", "Buffs"}) do
+                    player[name] = base.getComponent(base, 1, name)
+                end
+                local entities = {[1] = player, [7] = entity}
+                return {
+                    query = function(_, names)
+                        if names[1] == "Player" then
+                            return {{id = 1, entityId = 1, components = {
+                                Player = player.Player, Position = {x = 5, y = 5}}}}
+                        end
+                        return {}
+                    end,
+                    getComponent = function(_, id, name)
+                        return entities[id] and entities[id][name]
+                    end,
+                    hasComponent = function(_, id, name)
+                        return entities[id] ~= nil and entities[id][name] ~= nil
+                    end,
+                }
+            end
+            local function neutralEntity(id, name, interactive)
+                local entity = {
+                    Actor = {prototypeId = "neutral_" .. id, displayName = name},
+                    Stats = {base = {}, computed = {}, modifiers = {},
+                        current = {hp = 26, energy = 20}, max = {hp = 26, energy = 20}},
+                    Neutral = {id = id}, StoryObject = {id = id}, Buffs = {activeBuffs = {}},
+                }
+                return entity, {id = id, interactive = interactive, label = name}
+            end
+            local function printedText()
+                local out = {}
+                for _, entry in ipairs(calls.prints) do
+                    out[#out + 1] = entry.text
+                end
+                return table.concat(out, "\n")
+            end
+
+            local entity, object = neutralEntity("townsfolk_1", "村民", false)
+            local game = {
+                world = hoverWorld(entity), gameState = "playing",
+                turnSystem = {turnCount = 7}, story = {area = "rothenforst"},
+                storyScene = {objects = {object}}, hoveredEntity = {id = 7},
+            }
+            assertTrue(GameHUD.draw(game))
+            local neutralText = printedText()
+            assertTrue(neutralText:find("村民", 1, true) ~= nil,
+                "the neutral hover card names the villager")
+            assertTrue(neutralText:find("不会主动攻击", 1, true) ~= nil,
+                "the neutral hover card explains the villager is non-hostile")
+            assertTrue(not neutralText:find("敌人", 1, true),
+                "a neutral villager must not be described as an enemy")
+
+            calls.prints = {}
+            local guard, guardObject = neutralEntity("town_guard_1", "守卫", true)
+            game.world = hoverWorld(guard)
+            game.storyScene = {objects = {guardObject}}
+            assertTrue(GameHUD.draw(game))
+            local guardText = printedText()
+            assertTrue(guardText:find("守卫", 1, true) ~= nil
+                and guardText:find("可交谈", 1, true) ~= nil,
+                "the guard keeps its profession name and dialogue prompt")
+            assertTrue(not guardText:find("敌人", 1, true),
+                "an unprovoked guard must not be described as an enemy")
+
+            calls.prints = {}
+            local hostile, hostileObject = neutralEntity("town_guard_1", "守卫", true)
+            hostile.Neutral = nil
+            hostile.AIState = {state = "chasing"}
+            hostile.Stats.current.hp = 30
+            hostile.Stats.max.hp = 44
+            game.world = hoverWorld(hostile)
+            game.storyScene = {objects = {hostileObject}}
+            assertTrue(GameHUD.draw(game))
+            local hostileText = printedText()
+            assertTrue(hostileText:find("守卫", 1, true) ~= nil,
+                "a provoked guard keeps its name on the enemy card")
+            assertTrue(hostileText:find("生命  30/44", 1, true) ~= nil,
+                "hostility switches the hover card back to combat stats")
+            assertTrue(not hostileText:find("敌人", 1, true),
+                "a provoked guard is named rather than shown as generic enemy")
+        end)
+    end)
+
     register("game-over heading uses the current story site and victory wording stays fixed", function()
         withLove(function(_, calls)
             local game = {

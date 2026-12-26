@@ -54,6 +54,13 @@ local function addObject(scene, id, art, x, y, solid, label)
     }
 end
 
+local function addStaticResident(scene, id, art, x, y, label)
+    addObject(scene, id, art, x, y, true, label)
+    local object = scene.objects[#scene.objects]
+    object.interactive = false
+    object.staticLabel = true
+end
+
 local function copySceneObjects(target, source, dx, dy)
     for _, object in ipairs(source.objects or {}) do
         local copy = {}
@@ -280,8 +287,8 @@ local function addTown(scene)
     blockFootprint(scene, 311, 37, 3, 3)
     addObject(scene, "gate_tower_south", "gate_tower", 311, 37, false)
 
-    addObject(scene, "town_guard_1", "town_guard", 314, 29, true, "卫兵")
-    addObject(scene, "town_guard_2", "town_guard", 314, 35, true, "卫兵")
+    addObject(scene, "town_guard_1", "town_guard", 314, 29, true, "守卫")
+    addObject(scene, "town_guard_2", "town_guard", 314, 35, true, "守卫")
 
     -- Seven public facilities face the streets, with the lord's hall beyond
     -- the lower square. Object IDs are the interaction keys used by Story;
@@ -337,9 +344,9 @@ local function addTown(scene)
 
     -- Ordinary villagers share the old refugee sprites but are deliberately
     -- non-interactive: they add life without implying a new named character.
-    addObject(scene, "townsfolk_1", "refugee1", 330, 28, true)
-    addObject(scene, "townsfolk_2", "refugee2", 357, 44, true)
-    addObject(scene, "townsfolk_3", "refugee3", 347, 29, true)
+    addStaticResident(scene, "townsfolk_1", "refugee1", 330, 28, "村民")
+    addStaticResident(scene, "townsfolk_2", "refugee2", 357, 44, "村民")
+    addStaticResident(scene, "townsfolk_3", "refugee3", 347, 29, "村民")
 end
 
 local function buildVillage(story, scene)

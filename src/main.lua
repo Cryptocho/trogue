@@ -2408,17 +2408,6 @@ function love.mousepressed(x, y, button)
     end
     if game.story and button == 1 and game.inputSystem
         and not game.inputSystem:isInAimMode() and canWorldInput() then
-        local tileX, tileY = game.inputSystem:_screenToWorldTile(x, y)
-        local playerId = game:getPlayerId()
-        local targetId = tileX and game.inputSystem:getEntityAt(tileX, tileY, playerId)
-        if targetId and game.world:hasComponent(targetId, "Actor") then
-            game.inputSystem:handleClick(x, y)
-            game.selectedAbility = game.inputSystem:getPendingAbility()
-            return
-        end
-    end
-    if game.story and button == 1 and game.inputSystem
-        and not game.inputSystem:isInAimMode() and canWorldInput() then
         local picked = StoryView and StoryView.pickObject
             and StoryView.pickObject(game, x, y)
         if picked and game:approachStoryObject(picked) then return end

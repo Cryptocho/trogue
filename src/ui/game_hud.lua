@@ -8,6 +8,7 @@ local Viewport = require("src.ui.viewport")
 local Ability = require("src.data.definitions.ability")
 local Items = require("src.data.definitions.item")
 local LimbDamage = require("src.components.limb_damage")
+local Hostility = require("src.core.hostility")
 local P, text = Skin.PAL, Skin.text
 
 local GameHUD = {BUFF_ICONS = Names.BUFF_ICONS}
@@ -180,6 +181,26 @@ local function drawInspect(g, game, playerId)
     end
     local actor = world:getComponent(id, "Actor")
     if not actor or not world:getComponent(id, "Stats") then return end
+    if world:getComponent(id, "Neutral") and not Hostility.isHostileActor(world, id) then
+        local storyObject = world:getComponent(id, "StoryObject")
+        local displayName = actor.displayName
+        if type(displayName) ~= "string" or displayName == "" then
+            displayName = storyObject and storyObject.id
+                or Names.ACTOR[actor.prototypeId] or "居民"
+        end
+        local object
+        if storyObject and game.storyScene then
+            for _, candidate in ipairs(game.storyScene.objects or {}) do
+                if candidate.id == storyObject.id then object = candidate; break end
+            end
+        end
+        marginalia(box.x, box.y, box.w, 112)
+        text(g, displayName, x, y, 228, 26, P.text)
+        text(g, "中立", x + 200, y + 3, w - 200, 22, P.brassHi, "right")
+        text(g, object and object.interactive and "可交谈" or "不会主动攻击",
+            x, y + 44, w, 21, P.text)
+        return
+    end
     local active = Names.statuses(world:getComponent(id, "Buffs"))
     local stats = Names.combatStats(world, id, game.weaponSystem)
     local boss = actor.isBoss or (game.visibleBoss and game.visibleBoss.id == id)
@@ -191,7 +212,8 @@ local function drawInspect(g, game, playerId)
         end
     end
     marginalia(box.x, box.y, box.w, 136 + math.ceil(#active / 2) * 41 + (#injured > 0 and 36 or 0))
-    text(g, Names.actor(actor.prototypeId), x, y, 228, 26, P.text)
+    text(g, Names.ACTOR[actor.prototypeId] or actor.displayName or "敌人",
+        x, y, 228, 26, P.text)
     text(g, boss and "首领" or "生命  " .. stats.hp, x + 220, y + 3, w - 220, 22, P.brassHi, "right")
     Skin.drawArt("sprig", x, y + 31, 1, 0.60)
     -- Enemy attacks may use a fixed effect instead of Strike. State weapon

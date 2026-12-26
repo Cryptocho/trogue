@@ -24,7 +24,7 @@ local function makeGame()
     assert(game:initializeFreshRun())
     game.storyIntro.phase = "ready"
     game.storyIntro.elapsed = game.storyIntro.duration
-    return game
+    return game, env
 end
 
 local function startWorld(game, survivor)
@@ -611,6 +611,81 @@ return function(register)
         assert(game:refreshStoryScene(true))
         assert(not guardEntity() and not guardObject(),
             "a dead neutral unit is not resurrected by a full overworld refresh")
+    end)
+
+    register("neutral residents show profession names and attack only through a selected skill", function()
+        local game, env = makeGame()
+        startWorld(game, "sword")
+        stageTravel(game, "rothenforst", "village", 300)
+        local world, playerId = game.world, game:getPlayerId()
+        local input, fog = game.inputSystem, game:getSystem("FogOfWar")
+        local guardObject, villagerObject
+        for _, object in ipairs(game.storyScene.objects) do
+            if object.id == "town_guard_1" then guardObject = object end
+            if object.id == "townsfolk_1" then villagerObject = object end
+        end
+        assert(guardObject and guardObject.label == "守卫" and guardObject.interactive,
+            "the town guard displays its profession and remains conversational")
+        assert(villagerObject and villagerObject.label == "村民"
+            and villagerObject.staticLabel and not villagerObject.interactive,
+            "the ordinary resident displays a static profession name")
+
+        local function findNeutral(id)
+            return assert(findEntity(world, function(components)
+                return components.StoryObject and components.StoryObject.id == id
+            end), id .. " should exist as a neutral ECS unit")
+        end
+        local function place(x, y)
+            world:setComponent(playerId, "Position", {x = x, y = y})
+            game:_resetPositionTween(playerId, {x = x, y = y})
+            fog:update(world, 0)
+            game:updateOverworldPosition()
+        end
+
+        local guard, villager = findNeutral("town_guard_1"), findNeutral("townsfolk_1")
+        assert(world:getComponent(guard.id, "Actor").displayName == "守卫")
+        assert(world:getComponent(villager.id, "Actor").displayName == "村民")
+        local villagerHp = assert(world:getComponent(villager.id, "Stats")).current.hp
+
+        -- A plain mouse click on a non-functional villager must not attack.
+        place(329, 28)
+        input._screenToWorldTile = function() return 330, 28 end
+        withGuaranteedCombatHit(function() env.love.mousepressed(1280, 720, 1) end)
+        assert(world:getComponent(villager.id, "Stats").current.hp == villagerHp,
+            "plain click must not damage a neutral villager")
+        assert(not (game.story.neutralUnits.townsfolk_1
+            and game.story.neutralUnits.townsfolk_1.hostile))
+        assert(game.story.panel == nil, "static villagers do not open dialogue")
+        assert(game.turnSystem:isInputAllowed(),
+            "clicking a neutral villager must not consume the player turn")
+
+        -- Clicking an interactive guard opens dialogue instead of attacking.
+        place(313, 29)
+        input._screenToWorldTile = function() return 314, 29 end
+        withGuaranteedCombatHit(function() env.love.mousepressed(1280, 720, 1) end)
+        assert(game.story.panel
+            and game.story.panel.context == "road_service_town_guard_1",
+            "clicking an unprovoked guard should open guard dialogue")
+        assert(not (game.story.neutralUnits.town_guard_1
+            and game.story.neutralUnits.town_guard_1.hostile),
+            "the dialogue click must not provoke the guard")
+        assert(game:backStoryPanel())
+
+        -- Selecting the basic attack skill first, then clicking, attacks.
+        place(313, 29)
+        input._screenToWorldTile = function() return 314, 29 end
+        env.love.keypressed("1")
+        assert(input:isInAimMode() and input:getPendingAbility() == "basic_attack",
+            "the basic attack skill enters aim mode before targeting")
+        guard = findNeutral("town_guard_1")
+        local guardHp = assert(world:getComponent(guard.id, "Stats")).current.hp
+        withGuaranteedCombatHit(function() env.love.mousepressed(1280, 720, 1) end)
+        assert(game.story.neutralUnits.town_guard_1
+            and game.story.neutralUnits.town_guard_1.hostile == true,
+            "a skill-targeted click provokes the neutral guard")
+        assert(assert(world:getComponent(guard.id, "Stats")).current.hp < guardHp,
+            "the selected basic attack damages the neutral guard")
+        assert(not input:isInAimMode(), "committing the attack clears aim mode")
     end)
 
     register("town service purchases, rest and deadline changes use live player state", function()

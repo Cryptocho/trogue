@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 中立NPC名牌与技能指向攻击
+
+- 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/systems/input.lua`, `src/story/neutral_units.lua`, `src/story/overworld.lua`, `src/story/scenes.lua`, `src/ui/game_hud.lua`, `tests/test_controls.lua`, `tests/test_hud_art.lua`, `tests/test_overworld_land.lua`, `tests/test_overworld_runtime.lua`
+- 未敌对的中立故事 NPC 悬停时显示 NPC 名称与「中立」卡片（可交谈或不会主动攻击），不再显示敌人血条卡；被激怒后仍然保留姓名并切回战斗信息。
+- 非功能性村民统一显示职业名「村民」（索尔比难民与红林前哨镇民），红林前哨门卫显示「守卫」并保留可交谈性；普通村民显示静态名牌且不可直接互动。
+- 鼠标单击不再直接普通攻击：未选择技能时点击中立村民不触发攻击或消耗回合，点击可交谈守卫会接近并打开对话；必须先选择普通攻击或攻击技能，再点击目标才会攻击。
+
 ### 三圣一教堂场景重制
 
 - 影响的文件: `AGENTS.md`, `CHANGELOG.md`, `doc/Story/story.md`, `src/assets/church/altar.png` (新建), `src/assets/church/amanda.png` (新建), `src/assets/church/banner.png` (新建), `src/assets/church/candelabra.png`, `src/assets/church/floor_texture.png` (新建), `src/assets/church/isobel.png` (新建), `src/assets/church/mural_father.png` (新建), `src/assets/church/mural_son.png` (新建), `src/assets/church/mural_spirit.png` (新建), `src/assets/church/nave.png`, `src/assets/church/pew.png` (新建), `src/assets/church/pillar.png`, `src/assets/church/pulpit.png`, `src/assets/church/side_window.png` (新建), `src/assets/church/stained_glass.png`, `src/assets/church/wall_texture.png` (新建), `src/assets/church/objects/` (删除), `src/assets/church/scene/church_nave_night.png` (删除), `src/assets/story/church/` (删除), `src/main.lua`, `src/systems/map_renderer.lua`, `src/ui/story_art.lua`, `src/ui/story_church.lua`, `src/ui/story_images.lua`, `src/ui/story_view.lua`, `src/utils/map_generator.lua`, `tests/test_church_scene.lua` (新建), `tests/test_overworld_runtime.lua`
