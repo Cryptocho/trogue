@@ -1145,11 +1145,13 @@ function Story:choose(index)
         setPanel(self, "dialogue", "风暴旧伤", "奥米乌斯", "omi",
             "每逢风暴，我那背上的伤痕就隐隐作痛。我也曾在海难后独自漂泊。",
             {choice("camp_leave", "我知道了"), choice("omi_leave", "我准备好了", "确认后便一同启程")},
-            "每逢风暴，我那背上的伤痕就隐隐作痛...", "omi_answer")
+            "每逢风暴，我那背上的伤痕就隐隐作痛...", "omi_answer_short")
         return nil
     end
 
-    if panel.kind == "dialogue" and (panel.context == "omi_village" or panel.context == "omi_answer") and id == "omi_leave" then
+    if panel.kind == "dialogue"
+        and (panel.context == "omi_village" or panel.context == "omi_answer"
+            or panel.context == "omi_answer_short") and id == "omi_leave" then
         showDepartureConfirm(self)
         return nil
     end

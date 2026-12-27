@@ -602,6 +602,7 @@ function game:initializeFreshRun()
         self.prototypes:load("src.data.prototypes.entities")
         RunSystems.installContent(self.ruleEngine, content)
         initGameWorld(nextRunId, candidate)
+        if self.storyAudio and self.storyAudio.attach then self.storyAudio:attach(self) end
     end)
     if not ok then
         for _, field in ipairs(RUN_STATE_FIELDS) do self[field] = previous[field] end
@@ -1298,8 +1299,8 @@ function game:getPlayerId()
     return players[1].id
 end
 
-function game:playStoryCue(cue)
-    if self.storyAudio and self.storyAudio.play then return self.storyAudio:play(cue) end
+function game:playStoryCue(cue, options)
+    if self.storyAudio and self.storyAudio.play then return self.storyAudio:play(cue, options) end
     return false
 end
 
@@ -1779,6 +1780,7 @@ function game:lootOakBody(bodyId)
     self.world:setComponent(playerId, "Inventory", staged)
     self.story.gold = (self.story.gold or 0) + (body.loot.gold or 0)
     body.lootClaimed = true
+    self:playStoryCue("loot")
     local state = self.storyAreaStates and self.storyAreaStates.oak_hollow
     if state then state.scene = copyTable(self.storyScene) end
 
@@ -1957,6 +1959,7 @@ function game:searchNearby()
     if door then
         door.hidden = false
         door.discovered = true
+        self:playStoryCue("door")
         local state = self.storyAreaStates and self.storyAreaStates.oak_hollow
         if state then state.scene = copyTable(self.storyScene) end
     end
@@ -1999,6 +2002,7 @@ function game:drinkStoryWell(command)
     end
     local panel = self.story and self.story.panel
     if panel and panel.context == "well" then
+        self:playStoryCue("drink")
         local parts = {}
         if healed > 0 then parts[#parts + 1] = "生命恢复 " .. healed .. " 点" end
         if restored > 0 then parts[#parts + 1] = "精力恢复 " .. restored .. " 点" end
