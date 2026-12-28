@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 索尔比开场对话
+
+- 影响的文件: `CHANGELOG.md`, `src/ui/story_view.lua`, `tests/test_story_view.lua`
+- 仅调整奥米乌斯开场呼唤：对话暗带降至屏高约 24%，缩小肖像、姓名与正文，保留废墟剪影和笔触边缘。章节标题缩小后在第 3 秒开始淡出，第 4 秒消失。
+- 移除副标题，将继续提示合并为「点击任意处或按 Enter 继续」。保留全屏点击、Enter 和空格操作，过场和声音时序不变。
+
 ### 幸存者选择退出确认
 
 - 影响的文件: `CHANGELOG.md`, `src/core/story_controls.lua`, `src/main.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `tests/test_story_runtime_callbacks.lua`

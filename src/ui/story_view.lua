@@ -314,19 +314,22 @@ local function introDialogue(v)
         love.graphics.rectangle('fill', 0, 1440 - bar, 2560, 2)
     end
     local dy = floor((1 - appear) * 64)
-    if not art('ruins', 0, 256 + dy, nil, appear) then
-        fill(0, 938 + dy, 2560, 502, P.void, 0.98 * appear)
+    -- The ragged edge of the 2x ruins sits 674 px below the asset's origin.
+    local top = 1094 + dy
+    if not art('ruins', 0, top - 674, nil, appear) then
+        fill(0, top, 2560, 346, P.void, 0.98 * appear)
     end
-    Skin.drawSoftPlate(984, 24, 592, 120, 0.70 * appear)
-    text('序章    索尔比', 900, 54, 760, 46, C(P.brassHi), 'center', true)
-    art('sprig', 1030, 108, 1, 0.8 * appear)
-    art('omi_face', 242, 832 + dy, 3, appear)
-    text('奥米乌斯', 850, 994 + dy, 550, 46, C(P.brassHi), 'left', true)
-    if p.title and p.title ~= '奥米乌斯' then
-        text(p.title, 1360, 1008 + dy, 366, 26, C(P.textDim), 'right')
+    local chapter = 1 - smoothstep01((timer or 0) - 3)
+    if chapter > 0 then
+        Skin.drawSoftPlate(1058, 24, 444, 90, 0.70 * appear * chapter)
+        text('序章    索尔比', 1058, 46, 444, 35, C(P.brassHi, chapter), 'center')
+        art('sprig', 1093, 87, 0.75, 0.8 * appear * chapter)
     end
-    art('sprig', 838, 1054 + dy, 1, 0.72 * appear)
-    local rows = lines(p.text, 1100, 42)
+    art('omi_face', 374, top - 100, 2.25, appear)
+    text(p.speaker, 850, top + 106, 550, 40, C(P.brassHi), 'left', true)
+    art('sprig', 840, top + 156, 0.8, 0.72 * appear)
+    local width, size = 900, 37
+    local rows = lines(p.text, width, size)
     local total = 0
     for _, row in ipairs(rows) do total = total + charCount(row) end
     local budget = floor(total * typed + 0.5)
@@ -334,16 +337,15 @@ local function introDialogue(v)
         if budget <= 0 then break end
         local shown = prefixChars(row, budget)
         budget = budget - charCount(row)
-        text(shown, 850, 1104 + dy + (i - 1) * 59, 1100, 42, C(P.text))
+        text(shown, 850, top + 198 + (i - 1) * 52, width, size, C(P.text))
     end
     if typed >= 1 then
         local pulse = 0.72 + 0.22 * math.sin((game.storyClock or 0) * 3.4)
-        local px, py = 1840, 1078 + dy
-        art('vermilion', px, py + 36, 1, 0.62 * pulse * appear)
-        art('dart', px + 26, py + 6, 1, pulse * appear)
-        text('点击继续', px + 76, py + 4, 320, 38, C(P.focus, 0.76 + 0.24 * pulse), 'left', true)
+        local px, py = 1800, top + 202
+        art('vermilion', px + 56, py + 30, 1, 0.62 * pulse)
+        art('dart', px, py - 2, 1, pulse)
+        text('点击任意处或按 Enter 继续', px + 44, py, 380, 28, C(P.focus, 0.76 + 0.24 * pulse), 'left', true)
     end
-    text('点击任意处 / Enter', 850, 1346 + dy, 760, 22, C(P.textDim, 0.88))
 end
 
 local function conversation(v)
@@ -367,13 +369,12 @@ local function conversation(v)
         text(p.title, 1360, 1008, 366, 26, P.textDim, 'right')
     end
     art('sprig', 838, 1054, 1, 0.72)
-    paragraph(p.text, 850, 1104, 900, 198, p.kind == 'intro' and 42 or 34, P.text, 17)
+    paragraph(p.text, 850, 1104, 900, 198, 34, P.text, 17)
     if p.reward then
         local earned = string.format('金币  +%d G      索尔比声望  +%d', p.reward.gold, p.reward.reputation)
         text(earned, 850, 1294, 880, 28, P.focus)
     end
-    text(p.kind == 'intro' and 'Enter  回应' or 'W / S  选择     Enter  确认',
-        850, 1350, 760, 22, P.textDim)
+    text('W / S  选择     Enter  确认', 850, 1350, 760, 22, P.textDim)
     actionButtons(v)
 end
 

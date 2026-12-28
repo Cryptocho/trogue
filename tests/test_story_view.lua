@@ -1,5 +1,5 @@
 return function(register)
-    register("town service panels use their own aspect-preserving art and mark disabled selection", function()
+    local function withPanelView(check)
         local names = {
             "src.ui.skin", "src.ui.story_images", "src.ui.story_layout", "src.ui.world_map",
             "src.ui.viewport", "src.ui.names", "src.ui.story_cutscene", "src.core.content",
@@ -9,7 +9,7 @@ return function(register)
         for _, name in ipairs(names) do previous[name] = package.loaded[name] end
         local previousView = package.loaded["src.ui.story_view"]
         local previousLove = rawget(_G, "love")
-        local artCalls, imageCalls, textCalls = {}, {}, {}
+        local artCalls, imageCalls, textCalls
 
         local palette = {
             void = {0, 0, 0}, text = {1, 1, 1}, textDim = {0.5, 0.5, 0.5},
@@ -86,6 +86,44 @@ return function(register)
 
         local ok, err = pcall(function()
             local view = require("src.ui.story_view")
+            local function draw(game)
+                artCalls, imageCalls, textCalls = {}, {}, {}
+                view.draw(game)
+                return artCalls, imageCalls, textCalls
+            end
+            check(draw, images, palette)
+        end)
+
+        package.loaded["src.ui.story_view"] = previousView
+        for _, name in ipairs(names) do package.loaded[name] = previous[name] end
+        _G.love = previousLove
+        if not ok then error(err, 0) end
+    end
+
+    register("opening call keeps one prompt while the chapter fades away", function()
+        local story = require("src.story.prologue").create()
+        withPanelView(function(draw)
+            local function chapterAt(t)
+                local _, _, texts = draw({story = story, storyIntro = {phase = "ready", dialogueT = t}})
+                local chapter, values = nil, {}
+                for _, call in ipairs(texts) do
+                    if call.value:find("序章", 1, true) then chapter = call.color[4] end
+                    values[call.value] = true
+                end
+                assert(values[story.panel.speaker] and values[story.panel.text])
+                assert(values["点击任意处或按 Enter 继续"] and #texts == (chapter and 4 or 3),
+                    "show only the speaker, line, single continue prompt and temporary chapter")
+                return chapter
+            end
+            assert(chapterAt(2) == 1)
+            local fading = chapterAt(3.5)
+            assert(fading > 0 and fading < 1)
+            assert(chapterAt(5) == nil)
+        end)
+    end)
+
+    register("town service panels use their own aspect-preserving art and mark disabled selection", function()
+        withPanelView(function(draw, images, palette)
             local game = {story = {panel = nil}}
             local cases = {
                 road_service_tailor = {"rothenforst/tailor", 4},
@@ -99,7 +137,6 @@ return function(register)
                 road_service_lord_introduction = {"rothenforst/lord", 10},
             }
             for context, expected in pairs(cases) do
-                artCalls, imageCalls, textCalls = {}, {}, {}
                 game.story.panel = {
                     kind = "shop", context = context, title = "服务", text = "欢迎。",
                     choices = {
@@ -108,7 +145,7 @@ return function(register)
                     },
                     selected = 1,
                 }
-                view.draw(game)
+                local artCalls, imageCalls, textCalls = draw(game)
 
                 local portrait = imageCalls[1]
                 assert(portrait and portrait.name == expected[1], context .. " should show its matching art")
@@ -130,11 +167,6 @@ return function(register)
                 assert(gray, "disabled goods keep their muted text")
             end
         end)
-
-        package.loaded["src.ui.story_view"] = previousView
-        for _, name in ipairs(names) do package.loaded[name] = previous[name] end
-        _G.love = previousLove
-        if not ok then error(err, 0) end
     end)
 
     register("oak body and discovered-door click bounds include their rendered lower half", function()
