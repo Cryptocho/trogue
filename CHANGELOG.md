@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 幸存者选择退出确认
+
+- 影响的文件: `CHANGELOG.md`, `src/core/story_controls.lua`, `src/main.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `tests/test_story_runtime_callbacks.lua`
+- 开场幸存者选择时，Esc 和原有返回按钮都改为打开退出确认；取消或再次按 Esc 会保留当前选择，确认后退出游戏。其他剧情面板的返回行为不变。
+
 ### 剧情配音静音
 
 - 影响的文件: `CHANGELOG.md`, `src/story/audio.lua`, `tests/test_story_audio.lua`

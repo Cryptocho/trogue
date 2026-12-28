@@ -129,7 +129,7 @@ local RUN_STATE_FIELDS = {
     "villageEntrancePos", "story", "storyScene",
     "overworldSpawns",
     "storyAreaStates", "storyClock", "storyIntro", "storyAction", "storyFocus",
-    "pendingStoryInteraction", "storyVictoryUntil", "storyRunStarted", "_storySceneSignature",
+    "pendingStoryInteraction", "storyVictoryUntil", "storyRunStarted", "exitConfirmation", "_storySceneSignature",
 }
 
 local game = {
@@ -179,6 +179,7 @@ local game = {
     storyIntro = nil,
     storyAction = nil,
     storyFocus = nil,
+    exitConfirmation = nil,
     pendingStoryInteraction = nil,
     storyVictoryUntil = nil,
     storyRunStarted = false,
@@ -547,6 +548,7 @@ function game:initializeFreshRun()
     self.storyIntro = IntroCutscene.new()
     self.storyAction = nil
     self.storyFocus = nil
+    self.exitConfirmation = nil
     self.pendingStoryInteraction = nil
     self.storyVictoryUntil = nil
     self.storyRunStarted = false
@@ -2257,6 +2259,13 @@ function game:backStoryPanel()
     if kind == "intro" or kind == "ending" then return false end
     self.story:back()
     self:refreshStoryScene()
+    return true
+end
+
+function game:confirmStoryExit()
+    if not self.exitConfirmation then return false end
+    self.exitConfirmation = nil
+    love.event.quit(0)
     return true
 end
 

@@ -95,7 +95,10 @@ local function actionButtons(v, start)
         local middle = p.kind == 'selection' or p.kind == 'journal' or p.kind == 'note'
         button(v.controls[i], option.label, detail, i == p.selected, i == v.hover, disabled, middle)
     end
-    if v.controls.back then button(v.controls.back, 'Esc  返回', nil, false, v.hover == 'back', false, true) end
+    if v.controls.back then
+        local label = p.kind == 'selection' and 'Esc  退出' or 'Esc  返回'
+        button(v.controls.back, label, nil, false, v.hover == 'back', false, true)
+    end
 end
 
 local function balance(story)
@@ -649,6 +652,17 @@ local function ending(v)
     actionButtons(v)
 end
 
+local function exitConfirmation(v)
+    fill(0, 0, 2560, 1440, P.void, 0.78)
+    Skin.drawSoftPlate(800, 500, 960, 440, 0.98)
+    art('sprig', 1090, 568, 1, 0.9)
+    text('确定要退出游戏吗？', 860, 628, 840, 52, P.brassHi, 'center', true)
+    text('退出后将结束当前游戏。', 860, 704, 840, 28, P.textDim, 'center')
+    button(v.controls.exitCancel, '继续选择', nil, v.exitSelection == 1, v.hover == 'exitCancel', false, true)
+    button(v.controls.exitConfirm, '退出游戏', nil, v.exitSelection == 2, v.hover == 'exitConfirm', false, true)
+    text('Esc 取消    W / S 选择    Enter 确认', 860, 900, 840, 22, P.textDim, 'center')
+end
+
 local views = {selection = selection, map = map, journal = journal, note = note, ending = ending}
 
 local function tileScreenCenter(game, tx, ty)
@@ -747,7 +761,8 @@ function View.draw(game)
     local hit, index = Layout.hitTest(game, mx, my)
     local panel = game.story.panel
     local v = {game = game, story = game.story, panel = panel, controls = controls,
-        hover = index or hit, mx = mx, my = my}
+        hover = index or hit, mx = mx, my = my,
+        exitSelection = game.exitConfirmation and game.exitConfirmation.selected}
     g.push('all')
     if panel then
         local draw = views[panel.kind]
@@ -756,6 +771,7 @@ function View.draw(game)
     else
         hud(v)
     end
+    if game.exitConfirmation then exitConfirmation(v) end
     g.pop()
 end
 

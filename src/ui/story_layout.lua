@@ -125,6 +125,11 @@ local back = {
     note = rect(1582, 1162, 196, 72),
 }
 
+local exitConfirmation = {
+    exitCancel = rect(930, 790, 310, 88),
+    exitConfirm = rect(1320, 790, 310, 88),
+}
+
 local function blocked(game)
     return not game.story or (game.storyIntro and game.storyIntro.phase == 'dispatch')
         or game.inventoryVisible or (game.characterModal and game.characterModal:isOpen())
@@ -169,6 +174,10 @@ function Layout.controls(game)
     if panel.kind ~= 'intro' and panel.kind ~= 'ending' then
         controls.back = back[panel.kind] or rect(2080, 1320, 220, 72)
     end
+    if game.exitConfirmation then
+        controls.exitCancel = exitConfirmation.exitCancel
+        controls.exitConfirm = exitConfirmation.exitConfirm
+    end
     return controls
 end
 
@@ -183,6 +192,12 @@ end
 
 function Layout.hitTest(game, x, y)
     local controls = Layout.controls(game)
+    if game.exitConfirmation then
+        for _, kind in ipairs({"exitCancel", "exitConfirm"}) do
+            if Layout.contains(controls[kind], x, y) then return kind end
+        end
+        return
+    end
     for key, r in pairs(controls) do
         if Layout.contains(r, x, y) then
             if type(key) == 'number' then return 'choice', key end
