@@ -114,7 +114,7 @@ return function(register)
                 "the third opening contact has its authored absolute gain and pitch")
             assert(audio:playVoice("intro_call"))
             local spoken = sourceFor(created, voice("intro_call"))
-            assert(spoken and spoken.volume == 0.88, "VO gain should be 0.88")
+            assert(spoken and spoken.volume == 0, "dialogue should be muted")
 
             local camp = {story = {area = "village", phase = "camp"}, storyScene = {
                 objects = {{id = "fire", x = 19, y = 12}},

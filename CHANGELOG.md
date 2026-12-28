@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 剧情配音静音
+
+- 影响的文件: `CHANGELOG.md`, `src/story/audio.lua`, `tests/test_story_audio.lua`
+- 配音音量设为零，保留音效、环境声和开场原有的声音时序。
+
 ### 离线配音与游戏音效
 
 - 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/story/audio.lua`, `src/story/intro_cutscene.lua`, `src/story/prologue.lua`, `tests/test_story_audio.lua`,

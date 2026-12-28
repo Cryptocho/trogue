@@ -4,7 +4,7 @@ local Audio = {}
 
 local FX_ROOT = "assets/audio/fx/"
 local VOICE_ROOT = "assets/audio/voice/"
-local VOICE_GAIN = 0.88
+local VOICE_GAIN = 0 -- Keep playback timing while dialogue is muted.
 local AMBIENCE_GAIN = 0.18
 local MISSING = {}
 
