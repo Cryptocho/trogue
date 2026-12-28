@@ -1010,7 +1010,7 @@ function love.draw()
                 -- the Three Saints murals stay framed from the altar rail.
                 local t = math.max(0, math.min(1, (18 - cameraY) / 10))
                 t = t * t * (3 - 2 * t)
-                cameraY = math.max(2.75, cameraY - 3.5 * t)
+                cameraY = math.max(3.25, cameraY - 5.5 * t)
             end
         else
             -- Player dead or not found, keep last rendered position.

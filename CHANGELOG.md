@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 三圣一教堂北墙壁画重绘与对齐
+
+- 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/assets/church/nave.png`, `src/assets/church/mural_father.png`, `src/assets/church/mural_son.png`, `src/assets/church/mural_spirit.png`, `src/assets/church/stained_glass.png`, `tests/test_church_scene.lua`
+- 重绘北墙六联拱并统一为 96×104 的圆拱石框模块：三联彩窗与圣父、圣子、圣灵三幅壁画顶底对齐、等距排列，圣父像精确居中于教堂中轴，圣子与圣灵依次置于右侧；取消旧版圣子画框偏低、三像宽窄不一与圣灵越界截断的错位布局。
+- 使用 PixelLab 多轮生成筛选后重绘圣像：圣父为双臂向下摊开的基督像；圣子为面向左侧虔诚膜拜的信徒群像；圣灵为衔麦穗、朝左飞向中间的白鸽。三联彩窗改为由蓝到蓝紫、紫罗兰递进的三扇彩色玻璃，砖墙背景按原底图砖缝与配色重新拼合。
+- `src/main.lua` 调整教堂圣所镜头抬升幅度与最低高度，走近祭坛时即可完整框住北墙三圣壁画，并保留墙顶少量暗部余量。
+- 更新 `tests/test_church_scene.lua` 的壁画与彩窗尺寸断言为统一的 96×104。
+
 ### 林地新增 PixelLab 野生动物与待机动画
 
 - 影响的文件: `CHANGELOG.md`, `src/assets/story/wild_hare.png` (新建), `src/assets/story/wild_squirrel.png` (新建), `src/assets/story/wild_fox.png` (新建), `src/assets/story/wild_wolf.png` (新建), `src/assets/story/wild_stag.png` (新建), `src/assets/story/wild_stag_ancient.png` (新建), `src/story/overworld.lua`, `src/ui/story_art.lua`
