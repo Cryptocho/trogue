@@ -84,14 +84,6 @@ local function actionButtons(v, start)
         local option = p.choices[i]
         local detail, disabled = option.detail, option.enabled == false
         if option.id == 'travel_confirm' then detail = nil end
-        if option.id == 'confirm_survivor' then
-            disabled = not v.story.selectedSurvivor
-            if not disabled then
-                for _, candidate in ipairs(p.choices) do
-                    if candidate.id == v.story.selectedSurvivor then detail = candidate.label end
-                end
-            end
-        end
         local middle = p.kind == 'selection' or p.kind == 'journal' or p.kind == 'note'
         button(v.controls[i], option.label, detail, i == p.selected, i == v.hover, disabled, middle)
     end
@@ -325,7 +317,7 @@ local function introDialogue(v)
         text('序章    索尔比', 1058, 46, 444, 35, C(P.brassHi, chapter), 'center')
         art('sprig', 1093, 87, 0.75, 0.8 * appear * chapter)
     end
-    art('omi_face', 374, top - 100, 2.25, appear)
+    art('omi_face', 422, top - 52, 2, appear)
     text(p.speaker, 850, top + 106, 550, 40, C(P.brassHi), 'left', true)
     art('sprig', 840, top + 156, 0.8, 0.72 * appear)
     local width, size = 900, 37
@@ -381,35 +373,39 @@ end
 local function selection(v)
     local p = v.panel
     art('embers', 0, 0)
-    text(p.title, 840, 68, 880, 58, P.brassHi, 'center', true)
-    art('sprig', 1030, 140, 1)
-    text(p.text, 500, 194, 1560, 29, P.text, 'center', true)
+    text(p.title, 840, 126, 880, 46, P.brassHi, 'center', true)
+    art('sprig', 1080, 184, 0.8)
+    text(p.text, 500, 230, 1560, 28, P.text, 'center', true)
     for i = 1, 2 do
         local r, option = v.controls[i], p.choices[i]
-        local x, y = r.x, r.y
+        local cx, y = r.x + r.w / 2, r.y
         local chosen = v.story.selectedSurvivor == option.id
         local hover = v.hover == i
         local active = hover or p.selected == i
         local face = option.portrait .. '_face'
-        if not art(face, x + 12, y + (hover and -6 or 6), 3, (active or chosen) and 1 or 0.74) then
-            image(face, x + 108, y + 90, 2)
+        if not art(face, cx - 192, y + (hover and 0 or 8), 2, (active or chosen) and 1 or 0.74) then
+            image(face, cx - 192, y + 8, 2)
         end
-        if hover then Skin.drawSoftPlate(x + 92, y + 550, 470, 102, 0.75) end
-        if chosen then art('vermilion', x + 122, y + 590, 1) end
-        if p.selected == i then art('dart', x + 112, y + 588, 1) end
-        image(option.id .. '_still', x + 12, y + 550, 4)
-        text(option.label, x + 162, y + 582, 316, 42, active and P.focus or P.text, 'left', true)
-        if chosen then text('已选择', x + 462, y + 594, 124, 24, P.focus, 'left', true) end
-        art('blade', x + 114, y + 646, 1, (active or chosen) and 1 or 0.48)
-        local abilities = Names.ITEM.weapon_greatsword .. ' · ' .. Names.SKILL.gs_step_slash
-            .. '　备用' .. Names.ITEM.weapon_dagger .. ' · ' .. Names.SKILL.dg_ambush
-        text(abilities, x, y + 718, r.w, 28, P.text, 'center', true)
-        text(option.detail, x, y + 774, r.w, 26, P.brassHi, 'center', true)
+        if hover then Skin.drawSoftPlate(cx - 160, y + 360, 380, 88, 0.75) end
+        if chosen then art('vermilion', cx - 128, y + 390, 0.8) end
+        if p.selected == i then art('dart', cx - 130, y + 386, 1) end
+        image(option.id .. '_still', cx - 226, y + 356, 3)
+        text(option.label, r.x, y + 384, r.w, 36, active and P.focus or P.text, 'center', true)
+        if chosen then text('已选择', cx + 140, y + 394, 100, 23, P.focus, 'left', true) end
+        Skin.drawSoftPlate(r.x, y + 448, r.w, 134, 0.54)
+        art('blade', cx - 158, y + 426, 0.8, (active or chosen) and 1 or 0.48)
+        text(option.detail, r.x, y + 480, r.w, 25, P.brassHi, 'center', true)
+        text(option.description, r.x, y + 530, r.w, 26, P.text, 'center', true)
     end
+    local abilities = Names.ITEM.weapon_greatsword .. ' · ' .. Names.SKILL.gs_step_slash
+        .. '　备用' .. Names.ITEM.weapon_dagger .. ' · ' .. Names.SKILL.dg_ambush
+    Skin.drawSoftPlate(930, 964, 700, 76, 0.8)
+    text('初始装备　' .. abilities, 930, 990, 700, 24, P.text, 'center', true)
     local confirm = v.controls[3]
     Skin.drawSoftPlate(confirm.x, confirm.y - 12, confirm.w, confirm.h + 24, 0.86)
     actionButtons(v, 3)
-    text('A / D  选择人物      W / S  切换选项      Enter  确认', 680, 1334, 1200, 23, P.textDim, 'center', true)
+    Skin.drawSoftPlate(994, 1168, 572, 52, 0.62)
+    text('A / D  选择人物      W / S  切换选项      Enter  确认', 994, 1183, 572, 22, P.textDim, 'center', true)
 end
 
 local location = {
@@ -655,13 +651,13 @@ end
 
 local function exitConfirmation(v)
     fill(0, 0, 2560, 1440, P.void, 0.78)
-    Skin.drawSoftPlate(800, 500, 960, 440, 0.98)
-    art('sprig', 1090, 568, 1, 0.9)
-    text('确定要退出游戏吗？', 860, 628, 840, 52, P.brassHi, 'center', true)
-    text('退出后将结束当前游戏。', 860, 704, 840, 28, P.textDim, 'center')
+    Skin.drawSoftPlate(916, 512, 728, 416, 0.98)
+    art('sprig', 1080, 558, 0.8, 0.9)
+    text('确定要退出游戏吗？', 916, 610, 728, 44, P.brassHi, 'center', true)
+    text('退出后将结束当前游戏。', 916, 682, 728, 25, P.textDim, 'center')
     button(v.controls.exitCancel, '继续选择', nil, v.exitSelection == 1, v.hover == 'exitCancel', false, true)
     button(v.controls.exitConfirm, '退出游戏', nil, v.exitSelection == 2, v.hover == 'exitConfirm', false, true)
-    text('Esc 取消    W / S 选择    Enter 确认', 860, 900, 840, 22, P.textDim, 'center')
+    text('Esc 取消    W / S 选择    Enter 确认', 916, 856, 728, 22, P.textDim, 'center')
 end
 
 local views = {selection = selection, map = map, journal = journal, note = note, ending = ending}

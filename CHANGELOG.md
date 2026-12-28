@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 序章肖像与幸存者选择
+
+- 影响的文件: `CHANGELOG.md`, `src/story/prologue.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `tests/test_story_view.lua`
+- 奥米乌斯开场肖像从 2.25 倍缩至 2 倍，保留暗带高度、题字淡出和继续提示。
+- 两位幸存者的肖像从 3 倍缩至 2 倍，向营火收拢。各自补充一句战斗风格描述，初始武器和技能合并展示一次，精力与被动仍可直接对照。
+- 收紧出发、退出及确认弹框的排布，同步鼠标热区。人物名称、属性和描述均可点击选角；保留键盘操作和退出前的二次确认，取消后仍选中原角色。
+
 ### 索尔比开场对话
 
 - 影响的文件: `CHANGELOG.md`, `src/ui/story_view.lua`, `tests/test_story_view.lua`

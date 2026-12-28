@@ -22,8 +22,8 @@ return function(register)
                 return false
             end,
             drawSoftPlate = function() end,
-            text = function(_, value, _, _, _, _, color)
-                textCalls[#textCalls + 1] = {value = value, color = color}
+            text = function(_, value, x, y, w, size, color)
+                textCalls[#textCalls + 1] = {value = value, color = color, cx = x + w / 2, cy = y + size / 2}
             end,
             wrap = function(value) return {value} end,
             getFont = function(size)
@@ -49,24 +49,13 @@ return function(register)
                 imageCalls[#imageCalls + 1] = {name = name, sx = sx, sy = sy}
             end,
         }
-        local layout = {
-            controls = function()
-                return {
-                    [1] = {x = 1700, y = 952, w = 526, h = 74},
-                    [2] = {x = 1700, y = 1028, w = 526, h = 74},
-                }
-            end,
-            visibleChoiceRange = function(panel) return 1, #panel.choices end,
-            hitTest = function() end,
-            aiming = function() return false end,
-        }
         local stubs = {
             ["src.ui.skin"] = skin,
             ["src.ui.story_images"] = images,
-            ["src.ui.story_layout"] = layout,
+            ["src.ui.story_layout"] = require("src.ui.story_layout"),
             ["src.ui.world_map"] = {sites = {}},
             ["src.ui.viewport"] = {mouseToLogical = function() return 0, 0 end},
-            ["src.ui.names"] = {},
+            ["src.ui.names"] = require("src.ui.names"),
             ["src.ui.story_cutscene"] = {},
             ["src.core.content"] = {get = function() return {areas = {}} end},
             ["src.config"] = {},
@@ -119,6 +108,28 @@ return function(register)
             local fading = chapterAt(3.5)
             assert(fading > 0 and fading < 1)
             assert(chapterAt(5) == nil)
+        end)
+    end)
+
+    register("survivor descriptions and stats select the matching portrait", function()
+        local story = require("src.story.prologue").create()
+        story:choose("continue")
+        local game, choices = {story = story}, story.panel.choices
+        withPanelView(function(draw)
+            local layout = require("src.ui.story_layout")
+            local _, _, texts = draw(game)
+            local lines = {}
+            for _, line in ipairs(texts) do lines[line.value] = line end
+            assert(choices[1].description ~= choices[2].description)
+            for i = 1, 2 do
+                local option = choices[i]
+                assert(lines[option.description], "both survivors need a visible description")
+                for _, label in ipairs({option.label, option.detail, option.description}) do
+                    local line = assert(lines[label])
+                    local kind, index = layout.hitTest(game, line.cx, line.cy)
+                    assert(kind == "choice" and index == i, label)
+                end
+            end
         end)
     end)
 

@@ -793,9 +793,13 @@ end
 local function showSelection(story)
     local selected = story.selectedSurvivor
     local choices = {
-        choice("sword", "大剑幸存者", "50点精力；比守卫多10点精力", {portrait = "sword"}),
-        choice("guard", "守卫幸存者", "40点精力；被动：物理伤害+3", {portrait = "guard"}),
-        choice("confirm_survivor", "以此身份出发", selected and "确认你的选择" or "先选择一位幸存者"),
+        choice("sword", "大剑幸存者", "50点精力   ·   比守卫多10点精力", {
+            portrait = "sword", description = "踏过碎瓦，久战后仍有余力挥剑开路。",
+        }),
+        choice("guard", "守卫幸存者", "40点精力   ·   被动：物理伤害+3", {
+            portrait = "guard", description = "守在村民身前，寻常一剑也有分量。",
+        }),
+        choice("confirm_survivor", "以此身份出发", nil, {enabled = selected ~= nil}),
     }
     setPanel(story, "selection", "幸存者", "奥米乌斯", selected or nil,
         "你叫什么名字，年轻人？选择一位幸存者，从索尔比的废墟中站出来。",
