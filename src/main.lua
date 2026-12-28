@@ -20,6 +20,8 @@ local RunLifecycle = require("src.core.run_lifecycle")
 local GameHUD = require("src.ui.game_hud")
 local CharacterModal = require("src.ui.character_modal")
 local Thorsby = require("src.data.thorsby")
+local DevOverlay = require("src.ui.dev_overlay")
+local DevScenarios = require("src.dev_scenarios")
 
 -- Load configuration
 local Config = require("src.config")
@@ -144,6 +146,7 @@ local game = {
     combatFeedback = nil,
     gameHUD = nil,
     characterModal = nil,
+    devOverlay = nil,
     runLifecycle = nil,
     selectedAbility = nil,
     inventoryVisible = false,
@@ -188,6 +191,38 @@ local game = {
 
 StoryControls.attach(game)
 StoryAreas.attach(game, copyTable, copyMapData)
+game.devOverlay = DevOverlay.create(DevScenarios.create())
+
+function game:launchDevScenario(entry)
+    if type(entry) ~= "table" or type(entry.activate) ~= "function" then
+        return false, "开发场景无效"
+    end
+    local runtime, reason = self:initializeFreshRun()
+    if not runtime then return false, reason or "无法初始化新场景" end
+    self:attachRunLifecycle(runtime)
+
+    local ok, activated = pcall(entry.activate, self)
+    if not ok then
+        print("开发场景加载失败: " .. tostring(activated))
+        return false, activated
+    end
+    if activated == false then return false, "开发场景未能启动" end
+    return true
+end
+
+function game:attachRunLifecycle(runtime)
+    runtime = runtime or {}
+    self.runLifecycle = RunLifecycle.createRunLifecycle(
+        self, runtime.world or self.world, runtime.events or self.events,
+        {
+            playerId = runtime.playerId or self.playerId,
+            initializeFreshRun = function(currentGame)
+                return currentGame:initializeFreshRun()
+            end,
+        }
+    )
+    return self.runLifecycle
+end
 
 function game:spawnGroundItems(itemSpawns)
     local count = 0
@@ -633,17 +668,7 @@ function love.load(args)
 
     local runtime, reason = game:initializeFreshRun()
     if not runtime then error("Unable to initialize a fresh run: " .. tostring(reason)) end
-    game.runLifecycle = RunLifecycle.createRunLifecycle(
-        game,
-        game.world,
-        game.events,
-        {
-            playerId = runtime.playerId,
-            initializeFreshRun = function(currentGame)
-                return currentGame:initializeFreshRun()
-            end,
-        }
-    )
+    game:attachRunLifecycle(runtime)
 
     print("Game ready!")
     if game.smokeMode then
@@ -734,6 +759,7 @@ function game:updateVisibleBoss()
 end
 
 function love.update(dt)
+    if game.devOverlay and game.devOverlay:isOpen() then return end
     dt = math.max(0, tonumber(dt) or 0)
     game.storyClock = (game.storyClock or 0) + dt
     if game.storyIntro and game.storyIntro.phase == "dispatch" then
@@ -1271,9 +1297,13 @@ function love.draw()
         game:drawUI()
 
         -- Inventory UI
-        if game.inventoryVisible then
+        if game.inventoryVisible and not (game.devOverlay and game.devOverlay:isOpen()) then
             InventoryUI:draw(game.world)
             InventoryUI:handleMouseMoved(mouseX, mouseY)
+        end
+
+        if game.devOverlay and game.devOverlay:isOpen() then
+            game.devOverlay:draw()
         end
 
         graphics.pop()
@@ -2285,6 +2315,26 @@ local function handleWorldKey(key, scancode, isrepeat)
 end
 
 function love.keypressed(key, scancode, isrepeat)
+    if key == "f1" then
+        if isrepeat then return end
+        if game.devOverlay then
+            if game.devOverlay:isOpen() then
+                game.devOverlay:close()
+            else
+                game.devOverlay:open()
+            end
+        end
+        return
+    end
+    if game.devOverlay and game.devOverlay:isOpen() then
+        if isrepeat then return end
+        local entry = game.devOverlay:keypressed(key)
+        if entry then
+            local started = game:launchDevScenario(entry)
+            if started then game.devOverlay:close() end
+        end
+        return
+    end
     if key == "escape" and isrepeat then return end
     if not isGameplayAllowed() then
         if isrepeat then return end
@@ -2406,12 +2456,21 @@ function love.keyreleased(key)
 end
 
 function love.wheelmoved(x, y)
+    if game.devOverlay and game.devOverlay:isOpen() then
+        game.devOverlay:wheelmoved(x, y)
+        return
+    end
     if game.characterModal and game.characterModal:isOpen() then
         game.characterModal:handleWheel(y)
     end
 end
 
 function love.mousemoved(x, y)
+    if game.devOverlay and game.devOverlay:isOpen() then
+        x, y = Viewport.mouseToLogical(x, y, love.graphics)
+        if x then game.devOverlay:mousemoved(x, y) end
+        return
+    end
     if isGameplayAllowed() and game.inventoryVisible then
         local logicalX, logicalY = Viewport.mouseToLogical(x, y, love.graphics)
         InventoryUI:handleMouseMoved(logicalX, logicalY)
@@ -2419,9 +2478,17 @@ function love.mousemoved(x, y)
 end
 
 function love.mousepressed(x, y, button)
-    if not isGameplayAllowed() then return end
     x, y = Viewport.mouseToLogical(x, y, love.graphics)
     if not x then return end
+    if game.devOverlay and game.devOverlay:isOpen() then
+        local entry = game.devOverlay:mousepressed(x, y, button)
+        if entry then
+            local started = game:launchDevScenario(entry)
+            if started then game.devOverlay:close() end
+        end
+        return
+    end
+    if not isGameplayAllowed() then return end
     if game.story and game.story.panel then
         if game.storyIntro and game.storyIntro.phase == "dispatch" then
             if button == 1 then game:skipStoryIntro() end

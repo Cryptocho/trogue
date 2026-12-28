@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### F1 开发场景目录
+
+- 影响的文件: `CHANGELOG.md`, `src/dev_scenarios.lua`, `src/main.lua`, `src/ui/dev_overlay.lua`, `tests/run_isolated_smoke.sh`, `tests/test_dev_overlay.lua`
+- F1 打开 2K 场景目录；键盘、鼠标和滚轮可选场景，Esc 或关闭按钮取消。打开期间暂停世界更新并拦截输入；取消不重置当前运行。
+- 提供序章、索尔比营地、徒步世界、支线探索与首领、长剑、大剑和匕首等 19 个预设，直接装配现有剧情、地图、物品、敌人与成长系统。跳转会替换当前内存运行，不写入持久化数据。
+- 长剑、大剑和匕首预设均让玩家贴近游魂；长剑预览装备属性，大剑和匕首打开各自的战技树，便于关闭角色面板后实战。
+- 隔离启动器创建并检查私有 XDG 配置与运行目录，避免 LÖVE/SDL 在烟测中继承桌面状态；现有隔离 X11、私有 Home 和空音频约束保持不变。
+
 ### 序章肖像与幸存者选择
 
 - 影响的文件: `CHANGELOG.md`, `src/story/prologue.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `tests/test_story_view.lua`
