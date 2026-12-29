@@ -621,11 +621,20 @@ return function(register)
         -- Six tiles away is outside the old five-tile search radius but inside
         -- the current seven-tile field of view.
         world:setComponent(playerId, "Position", {x = 33, y = 20})
-        game:getSystem("FogOfWar"):update(world, 0)
+        local fog = game:getSystem("FogOfWar")
+        fog:update(world, 0)
+        assertFalse(fog:isVisible(33, 13),
+            "the hidden chamber behind the sealed door must not leak through the wall")
+        assertFalse(fog:isExplored(33, 13),
+            "the sealed chamber must not be marked explored before the door opens")
+        assertEqual(fog:getFogAlpha(33, 13), 1,
+            "the sealed chamber draws as unexplored darkness")
         env.love.mousepressed(searchSlot.x + searchSlot.w / 2, searchSlot.y + searchSlot.h / 2, 1)
         assertFalse(door.hidden, "clicking the hotbar 探查 slot reveals a hidden stone door in view")
         assertTrue(door.discovered, "door discovery is recorded on the scene object")
         assertTrue(game.story.oakDoorDiscovered, "door discovery is recorded in story state")
+        assertFalse(fog:isVisible(33, 13) or fog:isExplored(33, 13),
+            "discovering the closed door still does not reveal the sealed chamber behind it")
         assertEqual(game.turnSystem.currentPhase, "enemy", "mouse search also consumes a normal turn")
         assertTrue(game.turnSystem:endEnemyTurn())
 
@@ -678,6 +687,10 @@ return function(register)
         local door = assert(storyObject(game, "oak_hidden_door"))
         world:setComponent(playerId, "Position", {x = 33, y = 15})
         fog:update(world, 0)
+        assertFalse(fog:isVisible(33, 13),
+            "standing beside the closed hidden door cannot see the corridor behind it")
+        assertFalse(fog:isVisible(33, 6) or fog:isVisible(32, 5),
+            "the godwork arena starts invisible behind the sealed door")
         assertTrue(castSearch(game), "searching beside the hidden door reveals it")
         assertTrue(turn:endEnemyTurn())
         assertFalse(door.hidden)
@@ -723,6 +736,15 @@ return function(register)
                 error("the stone door must not be represented as an HP-bearing entity")
             end
         end
+        fog:update(world, 0)
+        assertTrue(fog:isVisible(33, 13),
+            "opening the stone door lets the corridor behind become visible")
+        assertTrue(fog:isVisible(33, 9),
+            "the opened door reveals the arena edge within the current view radius")
+        world:setComponent(playerId, "Position", {x = 33, y = 9})
+        fog:update(world, 0)
+        assertTrue(fog:isVisible(32, 5) and fog:isExplored(33, 6),
+            "walking through the opened corridor reveals the godwork arena")
         local bossId
         for _, result in ipairs(world:query({"Actor", "Position", "Stats"})) do
             local actor = world:getComponent(result.id, "Actor")

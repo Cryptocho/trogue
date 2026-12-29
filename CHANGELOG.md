@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 修复橡木洞石门后石室提前可见与场地假通道缺口
+
+- 影响的文件: `CHANGELOG.md`, `src/systems/fog_of_war.lua`, `src/main.lua`, `src/assets/story/oak_ground.png`, `tests/test_oak_hollow.lua`
+- `FogOfWar` 新增可配置的隐藏矩形区域：橡木洞石门未打开前，门后走廊与神造物石室（石门以北）既不参与当前视野也不写入已探索记录，避免方形迷雾半径隔墙照出隐藏区域；石门开启并刷新场景后解除遮蔽。
+- 修复 `oak_ground.png` 中神造物石室左侧墙面残留的旧通道手绘缺口（地图数据本为墙体的假通道），用对称的右侧石墙砖块补齐，使石室除通往石门的南侧走廊外完全封闭。
+- 补充测试验证石门关闭时门后走廊/石室不可见且不记为已探索，开门后恢复可见，进入石室可正常探索神造物大厅。
+
 ### 探查技能实装到底部技能栏
 
 - 影响的文件: `CHANGELOG.md`, `doc/Story/story.md`, `src/data/definitions/ability.lua`, `src/data/definitions/effect.lua`, `src/core/rule_engine.lua`, `src/core/story_controls.lua`, `src/data/skill_trees.lua`, `src/components/ability.lua`, `src/data/prototypes/entities.lua`, `src/systems/inventory_system.lua`, `src/systems/input.lua`, `src/main.lua`, `src/ui/names.lua`, `src/ui/layout_2k.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `src/ui/skin.lua`, `src/assets/icons/skill_search.png` (新建), `src/assets/story/oak_search.png` (删除), `tests/test_oak_hollow.lua`, `tests/test_layout_2k.lua`, `tests/test_hud_art.lua`, `tests/test_equipment.lua`, `tests/test_greatsword.lua`, `tests/test_icon_registry.lua`, `tests/test_skill_trees.lua`

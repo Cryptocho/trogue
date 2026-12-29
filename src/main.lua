@@ -358,6 +358,13 @@ function game:_activateOverworld(scene, playerId, state, position)
     return true
 end
 
+local function findOakDoor(scene)
+    for _, object in ipairs(scene and scene.objects or {}) do
+        if object.id == "oak_hidden_door" then return object end
+    end
+    return nil
+end
+
 function game:_restoreAreaFog(explored, viewRange)
     local fog = self:getSystem("FogOfWar")
     if fog then
@@ -365,7 +372,19 @@ function game:_restoreAreaFog(explored, viewRange)
         fog:loadMap(terrain.width, terrain.height)
         if explored then fog.explored = copyTable(explored) end
         fog.viewRange = viewRange or fog.viewRange
+        self:_updateFogConcealment(fog)
         fog:update(self.world, 0)
+    end
+end
+
+function game:_updateFogConcealment(fog)
+    if self.currentMapType == "oak_hollow" and self.story
+        and not self.story.oakDoorOpened then
+        local door = findOakDoor(self.storyScene)
+        local doorY = door and door.y or 14
+        fog:setConcealedRect({x1 = 1, y1 = 1, x2 = fog.width, y2 = doorY - 1})
+    else
+        fog:clearConcealedRect()
     end
 end
 
@@ -1905,13 +1924,6 @@ function game:lootOakBody(bodyId)
         .. tostring(body.loot.gold or 0) .. " G。"
     if body.loot.letter then message = message .. " 还找到了一封索尔比的书信，已经放进背包。" end
     return result(message)
-end
-
-local function findOakDoor(scene)
-    for _, object in ipairs(scene and scene.objects or {}) do
-        if object.id == "oak_hidden_door" then return object end
-    end
-    return nil
 end
 
 local function addStoryJournal(story, id, text)
