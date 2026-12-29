@@ -8,7 +8,9 @@ local BuffDef = require("src.data.definitions.buff")
 local WeaponDef = require("src.data.definitions.weapon")
 local Coordinates = require("src.core.coordinates")
 local Terrain = require("src.core.terrain")
-local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
+local Occupancy = require("src.core.occupancy")
+local tileHasBlocker = Occupancy.tileHasBlocker
+local ownerOf = Occupancy.ownerOf
 local LimbDamage = require("src.components.limb_damage")
 local cloneDefinition = require("src.core.definition_copy").clone
 
@@ -464,6 +466,7 @@ local function _ruleEngineNormalizeAbilityTargets(self, entries)
             entityId = entry.entity or entry.id or entry.target
             if not entityId and entry.x and entry.y then
                 for _, nearbyId in ipairs(spatialHash:getAt(entry.x, entry.y) or {}) do
+                    nearbyId = ownerOf(self.world, nearbyId)
                     if self.world.components.Stats and self.world.components.Stats[nearbyId] then
                         found[nearbyId] = true
                     end
@@ -701,6 +704,7 @@ function _ruleEngineResolveAbilityTargets(self, ability, context)
     for _, tile in ipairs(tiles or {}) do
         if Coordinates.hasLineOfSight(targetX, targetY, tile.x, tile.y, isSolid) then
             for _, targetId in ipairs(spatialHash:getAt(tile.x, tile.y) or {}) do
+                targetId = ownerOf(self.world, targetId)
                 if self.world.components.Stats and self.world.components.Stats[targetId]
                     and (targetId ~= context.source or ability.targetType == AbilityDef.TargetType.SELF) then
                     targets[targetId] = true

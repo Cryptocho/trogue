@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 橡木洞地宫入口反馈、石门开启与神造物BOSS
+
+- 影响的文件: `AGENTS.md`, `CHANGELOG.md`, `doc/Story/story.md`, `src/main.lua`, `src/story/prologue.lua`, `src/story/rothenforst_interiors.lua`, `src/core/story_areas.lua`, `src/core/occupancy.lua`, `src/core/rule_engine.lua`, `src/core/greatsword.lua`, `src/core/dagger.lua`, `src/systems/input.lua`, `src/systems/movement.lua`, `src/systems/render.lua`, `src/systems/ai.lua`, `src/systems/inventory_system.lua`, `src/systems/inventory_ui.lua`, `src/ui/story_view.lua`, `src/ui/story_art.lua`, `src/ui/names.lua`, `src/content/areas/oak_hollow/plugin.lua`, `src/assets/story/oak_ground.png`, `src/assets/story/oak_door_open.png` (新建), `src/assets/sprites/oak_godwork.png` (新建), `src/assets/icons/item_oak_seal_scroll.png` (新建), `src/assets/icons/ground/item_oak_seal_scroll.png` (新建), `tests/test_oak_hollow.lua`, `tests/test_story_view.lua`, `tests/test_overworld_runtime.lua`
+- 橡木洞入口新增可点击的树洞入口 `oak_entrance`，点击可直接返回进入时的路线且不额外消耗时间；所有可进出的入口（树洞入口、商店室内出口、红林前哨可进入店铺门面）在鼠标悬停时由 `StoryView.drawDoorwayHighlight` 沿大门贴图边缘绘制深色外描边与 `P.focus` 彩色边框，`View.pointInObject` 的点击热区与悬停边框一致；该规则已写入 `AGENTS.md`。
+- 地宫向北扩展为 40×35，石门移至 (33,14) 并通向新增的神造物石室；探查后显现的石门支持两种开启方式：直接点击攻击 15 次破坏（不显示血量），或找三圣一教堂的阿曼达领取「破坏封印的卷轴」并在石门前使用；开启播放 PixelLab 生成的 9 帧开启动画，完成后门格变为可通行并保留已开启状态。
+- 石门后新增空旷石室与 BOSS「神造物」：400 血、`immobile`、使用 PixelLab 生成的 64×64 大尺寸 sprite，通过 `Actor.footprint={2,2}` 与 3 个 `FootprintBlocker` 实体真实占据 2×2 共四格；输入、移动、规则引擎、巨剑/匕首目标选取、区域快照恢复与 Boss 死亡清理均支持脚印阻挡体归属解析。BOSS 技能暂未实装。
+- 更新橡木洞布局/运行时/探查/美术测试，新增树洞入口离开、15 次攻击破门、阿曼达卷轴发放与石门前使用、神造物 2×2 占格与区域重入恢复、入口悬停边框与热区测试；同步更新 `doc/Story/story.md`。
+
 ### 三圣一教堂北墙壁画重绘与对齐
 
 - 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/assets/church/nave.png`, `src/assets/church/mural_father.png`, `src/assets/church/mural_son.png`, `src/assets/church/mural_spirit.png`, `src/assets/church/stained_glass.png`, `tests/test_church_scene.lua`

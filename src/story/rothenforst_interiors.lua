@@ -165,6 +165,7 @@ function Interiors.buildScene(areaId)
                 y = DOOR_ROW,
                 solid = false,
                 interactive = true,
+                entrance = true,
                 label = "离开",
             },
         },

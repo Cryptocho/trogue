@@ -5,6 +5,7 @@
 local Coordinates = require("src.core.coordinates")
 local Terrain = require("src.core.terrain")
 local Hostility = require("src.core.hostility")
+local ownerOf = require("src.core.occupancy").ownerOf
 local Viewport = require("src.ui.viewport")
 
 local InputSystem = {
@@ -542,12 +543,12 @@ end
 
 -- Get entity at position (excluding player)
 function InputSystem:getEntityAt(x, y, excludeEntity)
-    local entities = self.world:query({"Position", "Actor"})
-    for _, result in ipairs(entities) do
-        if result.id ~= excludeEntity then
-            local pos = result.components.Position
-            if pos and pos.x == x and pos.y == y then
-                return result.id
+    local entities = self.world:getSpatialHash():getAt(x, y)
+    if entities then
+        for _, entityId in ipairs(entities) do
+            local owner = ownerOf(self.world, entityId)
+            if owner ~= excludeEntity and self.world:hasComponent(owner, "Actor") then
+                return owner
             end
         end
     end
@@ -555,14 +556,18 @@ function InputSystem:getEntityAt(x, y, excludeEntity)
 end
 
 function InputSystem:getHoveredEntityAt(x, y)
-    local actors = self.world:query({"Position", "Actor"})
-    for _, result in ipairs(actors) do
-        local pos = result.components.Position
-        if not result.components.Player and pos and pos.x == x and pos.y == y then
-            return result.id
+    local entities = self.world:getSpatialHash():getAt(x, y)
+    if entities then
+        for _, entityId in ipairs(entities) do
+            local owner = ownerOf(self.world, entityId)
+            if self.world:hasComponent(owner, "Actor")
+                and not self.world:hasComponent(owner, "Player") then
+                return owner
+            end
         end
     end
 
+    local actors = self.world:query({"Position", "Actor"})
     local npcs = self.world:query({"Position", "Npc"})
     for _, result in ipairs(npcs) do
         local pos = result.components.Position

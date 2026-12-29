@@ -129,8 +129,42 @@ end
 
 -- Larger and taller interactive props accept clicks on their visible body,
 -- not just the one-tile anchor or the nameplate above it.
+local function isEntranceObject(game, obj)
+    if not obj then return false end
+    if obj.id == 'oak_entrance' or obj.id == 'interior_exit' or obj.entrance == true then
+        return true
+    end
+    return game and game.story and game.story.area == 'rothenforst'
+        and RothenforstInteriors.areaForBuilding(obj.id) ~= nil
+end
+
+local function doorwayRect(game, obj)
+    if not game or not obj or not game.lastCameraX or not game.lastCameraY then return nil end
+    local cx = floor(1280 + (obj.x - game.lastCameraX) * 80)
+    local cy = floor(720 + (obj.y - game.lastCameraY) * 80)
+    if obj.id == 'oak_entrance' then
+        return {x = cx - 300, y = cy - 240, w = 260, h = 280}
+    elseif obj.id == 'interior_exit' then
+        return {x = cx - 48, y = cy - 48, w = 196, h = 104}
+    elseif isEntranceObject(game, obj) then
+        -- Rothenforst shopfronts are bottom-centre anchored; their painted
+        -- wooden door occupies the lower middle of the facade.
+        local fy = cy + 40
+        return {x = cx - 65, y = fy - 150, w = 145, h = 155}
+    end
+    return nil
+end
+
+View.doorwayRect = doorwayRect
+
 local function pointInObject(game, obj, x, y)
     if not x or not y or not game.lastCameraX or not game.lastCameraY then return false end
+    if not obj.interactive then return false end
+    local doorway = doorwayRect(game, obj)
+    if doorway then
+        return x >= doorway.x and x < doorway.x + doorway.w
+            and y >= doorway.y and y < doorway.y + doorway.h
+    end
     local cx = floor(1280 + (obj.x - game.lastCameraX) * 80)
     local cy = floor(720 + (obj.y - game.lastCameraY) * 80)
     if obj.id == 'cart' then
@@ -268,6 +302,8 @@ local function inspectArt(v, x, y)
         centered('oak_body', x + 192, y + 192, 5)
     elseif p.context == 'oak_sealed_door' then
         centered('oak_door', x + 192, y + 192, 5)
+    elseif p.context and p.context:match('^amanda') then
+        centered('church/amanda', x + 192, y + 192, 5)
     elseif p.context == 'well' then
         centered('well', x + 192, y + 192, 4)
     elseif p.kind == 'inspect' then
@@ -742,6 +778,43 @@ function View.drawMoveHints(game, mouseX, mouseY, pointerBlocked)
         end
     end
     g.pop()
+end
+
+-- Colored outline around the actual doorway texture when the pointer is over
+-- any enter/exit entrance. Drawn in logical screen space above the world.
+function View.drawDoorwayHighlight(game, mouseX, mouseY, pointerBlocked)
+    if pointerBlocked or not mouseX or not mouseY then return false end
+    if not game or not game.story or not game.storyScene then return false end
+    if game.story.panel or game.inventoryVisible then return false end
+    if game.characterModal and game.characterModal:isOpen() then return false end
+    if game.gameState and game.gameState ~= 'playing' then return false end
+    if game.storyIntro and game.storyIntro.phase ~= 'ready' then return false end
+    if Layout.aiming(game) then return false end
+    if not game.lastCameraX or not game.lastCameraY then return false end
+    local fog = game:getSystem('FogOfWar')
+    for _, obj in ipairs(game.storyScene.objects or {}) do
+        if not obj.hidden and isEntranceObject(game, obj) then
+            local r = doorwayRect(game, obj)
+            if r and mouseX >= r.x and mouseX < r.x + r.w
+                and mouseY >= r.y and mouseY < r.y + r.h then
+                if fog and fog.isVisible and not fog:isVisible(obj.x, obj.y) then
+                    return false
+                end
+                local g = love.graphics
+                local pulse = 0.5 + 0.5 * math.sin((game.storyClock or 0) * 5)
+                g.push('all')
+                g.setLineWidth(8)
+                g.setColor(0.01, 0.02, 0.04, 0.9)
+                g.rectangle('line', r.x, r.y, r.w, r.h, 8, 8)
+                g.setLineWidth(3)
+                g.setColor(P.focus[1], P.focus[2], P.focus[3], 0.82 + 0.18 * pulse)
+                g.rectangle('line', r.x, r.y, r.w, r.h, 8, 8)
+                g.pop()
+                return true
+            end
+        end
+    end
+    return false
 end
 
 function View.draw(game)

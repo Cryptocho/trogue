@@ -482,7 +482,7 @@ end
 function Art.drawObject(game, obj, ox, oy, fog, protected)
     local art, story = obj.art, game.story
     if art == 'bridge_rail' then return bridgeRail(ox, oy, fog) end
-    if art == 'interior_exit' then return end
+    if art == 'interior_exit' or art == 'oak_entrance' then return end
     if art == 'omi' and intro(game) then return end
     if art == 'logs' and (story.timberTaken or story.timberHandedIn) then return end
     local drawX, drawY = obj.visualX or obj.x, obj.visualY or obj.y
@@ -516,7 +516,19 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
         shade(x, y - 4, 64, 20, 0.82 * (1 - mist))
         stamp(art, x, y, 3, nil, 1 - mist)
     elseif art == 'oak_door' then
-        stamp(art, x, y, 5, nil, 1 - mist)
+        if obj.opened then
+            stamp('oak_door_open', x, y, 5, 8, 1 - mist)
+        else
+            local action = game.storyAction
+            if action and action.action == 'oak_door_open'
+                and action.doorId == obj.id then
+                local t = math.max(0, math.min(1,
+                    (action.elapsed or 0) / math.max(0.001, action.duration or 0.9)))
+                stamp('oak_door_open', x, y, 5, floor(t * 8 + 0.5), 1 - mist)
+            else
+                stamp(art, x, y, 5, nil, 1 - mist)
+            end
+        end
     elseif wildlife[art] then
         wildlifeProp(art, obj, x, y, t, mist)
     else

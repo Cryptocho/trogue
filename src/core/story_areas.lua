@@ -138,6 +138,18 @@ function Areas.attach(game, copyTable, copyMapData)
             local spawned = self.world:spawn(copyTable(components))
             remapped[state.entityIds[index]] = spawned
         end
+        for _, result in ipairs(self.world:query({"FootprintBlocker"})) do
+            local blocker = self.world:getComponent(result.id, "FootprintBlocker")
+            if blocker and blocker.owner ~= nil then
+                local mapped = remapped[blocker.owner]
+                if mapped then
+                    blocker.owner = mapped
+                else
+                    self.world:despawn(result.id, "orphan_footprint_blocker")
+                end
+            end
+        end
+        self.world:processDespawns()
         self:_remapAreaBuffSources(remapped)
         self.bossSpawn = copyTable(state.bossSpawn)
         if self.bossSpawn then

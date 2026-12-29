@@ -342,6 +342,21 @@ local function openSmithForgeRefusal(story)
             choice("close", "离开")}, nil, "smith_forge_refusal")
 end
 
+local function openAmandaDialogue(story)
+    if story.oakDoorOpened then
+        setPanel(story, "dialogue", "阿曼达", "阿曼达", nil,
+            "石门已经打开了？那股沉重的封印气息消散了。地宫深处的神造物，恐怕不会轻易放你离开。",
+            {choice("close", "告辞")}, nil, "amanda_oak_done")
+    else
+        local text = story.oakDoorDiscovered
+            and "你找到了那道被封印的石门？寻常刀剑只能一点点凿开它。把这张卷轴带去，站在石门前展开，封印便会碎裂。"
+            or "橡木洞地宫深处若有被封印的石门，寻常办法打不开。把这张破坏封印的卷轴带去，发现石门后站在门前展开，封印便会碎裂。"
+        setPanel(story, "dialogue", "破坏封印的卷轴", "阿曼达", nil, text,
+            {choice("amanda_scroll", "收下卷轴"), choice("close", "告辞")},
+            nil, "amanda_oak_scroll")
+    end
+end
+
 local function showVillageOmi(story)
     if story.omiAsked then
         setPanel(story, "dialogue", "三日之约", "奥米乌斯", "omi",
@@ -812,6 +827,11 @@ function Story.create()
         elderScriptureTold = false,
         wolfTrailKnown = false,
         wolfDefeated = false,
+        oakDoorDiscovered = false,
+        oakDoorHits = 0,
+        oakDoorOpened = false,
+        oakScrollGranted = false,
+        oakScrollUsed = false,
         inspectedBodies = {},
         journalEntries = {},
 
@@ -906,6 +926,11 @@ function Story:interact(id)
         return nil
     end
 
+    if id == "amanda" and self.area == "church" then
+        openAmandaDialogue(self)
+        return nil
+    end
+
     if id == "well" and self.area == "village" then
         local ready = self.wellLastDrinkMinutes == nil
             or self.timeMinutes - self.wellLastDrinkMinutes >= WELL_COOLDOWN_MINUTES
@@ -929,6 +954,9 @@ function Story:interact(id)
 
     if id == "church_portal" and self.area == "village" then
         return {type = "church_portal"}
+    end
+    if id == "oak_entrance" and self.area == "oak_hollow" then
+        return {type = "exit_oak_hollow"}
     end
 
     if id == "note" and self.area == "village" and self.noteAvailable then
@@ -1110,6 +1138,12 @@ function Story:choose(index)
     if panel.kind == "dialogue" and id == "smith_forge_back" then
         openSmithDialogue(self)
         return nil
+    end
+
+    if panel.kind == "dialogue" and panel.context == "amanda_oak_scroll"
+        and id == "amanda_scroll" then
+        closePanel(self)
+        return {type = "oak_scroll_grant"}
     end
 
     if panel.kind == "dialogue" and panel.context == "omi_offer" and id == "omi_ask" then
@@ -1472,7 +1506,12 @@ function Story:summary()
         end
     else
         local area = Content.get().areas[self.area]
-        if area and area.objective then
+        if self.area == "oak_hollow" and self.oakDoorOpened then
+            objectiveParts[#objectiveParts + 1] = "石门后的石室中盘踞着神造物。"
+        elseif self.area == "oak_hollow" and self.oakDoorDiscovered then
+            objectiveParts[#objectiveParts + 1] =
+                "点击攻击石门将其凿开，或去三圣一教堂找阿曼达要破坏封印的卷轴。"
+        elseif area and area.objective then
             objectiveParts[#objectiveParts + 1] = area.objective
         elseif self.jobStatus == "not_started" then
             objectiveParts[#objectiveParts + 1] = "向村长或木匠打听迟到的木料。"

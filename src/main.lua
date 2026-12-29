@@ -764,6 +764,8 @@ function love.update(dt)
             if action.action == "pounce" and action.entity then
                 local landing = game.world and game.world:getComponent(action.entity, "Position")
                 if landing then game:_resetPositionTween(action.entity, landing) end
+            elseif action.action == "oak_door_open" then
+                game:finishOakDoorOpen(action)
             end
             game.storyAction = nil
         end
@@ -1296,6 +1298,9 @@ function love.draw()
         if isGameplayAllowed() then game.combatFeedback:drawScreen(project, visible) end
 
         -- Ground-movement feedback sits above the world but below every panel.
+        if game.story and StoryView and StoryView.drawDoorwayHighlight then
+            StoryView.drawDoorwayHighlight(game, mouseX, mouseY, pointerBlocked)
+        end
         if game.story and StoryView and StoryView.drawMoveHints then
             StoryView.drawMoveHints(game, mouseX, mouseY, pointerBlocked)
         end
@@ -1346,7 +1351,7 @@ end
 local function churchStoryObjects()
     return {
         {id = "amanda", art = "church/amanda", x = 20, y = 7,
-            solid = true, interactive = false, staticLabel = true, label = "阿曼达"},
+            solid = true, interactive = true, label = "阿曼达"},
         {id = "isobel", art = "church/isobel", x = 30, y = 7,
             solid = true, interactive = false, staticLabel = true, label = "伊索贝尔"},
     }
@@ -1730,6 +1735,8 @@ function game:handleStoryCommand(command)
     if command.type == "rest" then return self:restAtStoryService(command) end
     if command.type == "drink_well" then return self:drinkStoryWell(command) end
     if command.type == "attack_story_unit" then return self:attackStoryUnit(command.id) end
+    if command.type == "exit_oak_hollow" then return self:exitOakHollow() end
+    if command.type == "oak_scroll_grant" then return self:grantOakScroll() end
     if command.type == "church_portal" then
         local story = self.story
         if not story or story.area ~= "village" then return false end
@@ -1900,6 +1907,217 @@ function game:lootOakBody(bodyId)
     return result(message)
 end
 
+local function findOakDoor(scene)
+    for _, object in ipairs(scene and scene.objects or {}) do
+        if object.id == "oak_hidden_door" then return object end
+    end
+    return nil
+end
+
+local function addStoryJournal(story, id, text)
+    if not story or type(story.journalEntries) ~= "table" then return false end
+    for _, entry in ipairs(story.journalEntries) do
+        if entry.id == id then
+            entry.text = text
+            return false
+        end
+    end
+    story.journalEntries[#story.journalEntries + 1] = {id = id, text = text}
+    return true
+end
+
+function game:exitOakHollow()
+    if not self.story or self.currentMapType ~= "oak_hollow" then return false end
+    local target = self.story.sideReturnArea or "village"
+    if target == self.story.area then return false end
+    local setPending = self.story.sideReturnArea == nil and self.story.pendingTravelArea == nil
+    if setPending then
+        self.story.pendingTravelArea = target
+        self.story.pendingTravelCostMinutes = 0
+        self.story.pendingTravelFrom = self.story.area
+    end
+    local arrived, reason = self:arriveStoryArea(target)
+    if not arrived then
+        if setPending and self.story.pendingTravelArea == target then
+            self.story.pendingTravelArea = nil
+            self.story.pendingTravelCostMinutes = nil
+            self.story.pendingTravelFrom = nil
+        end
+        return false, reason
+    end
+    return true
+end
+
+function game:grantOakScroll()
+    if not self.story then return false end
+    local function showPanel(title, text, context)
+        self.story.panel = {
+            kind = "inspect", title = title, text = text,
+            choices = {{id = "close", label = "离开"}},
+            selected = 1, context = context or "amanda_scroll_result",
+        }
+    end
+    local playerId = self:getPlayerId()
+    local inventorySystem = self:getSystem("InventorySystem")
+    local inventory = playerId and self.world:getComponent(playerId, "Inventory")
+    if not inventory or not inventorySystem then
+        showPanel("破坏封印的卷轴", "你一时无法收好卷轴；阿曼达把卷轴留在手边，稍后再来。", "amanda_scroll_result")
+        return false
+    end
+    for _, item in pairs(inventory.items or {}) do
+        if item.itemId == "oak_seal_scroll" then
+            showPanel("破坏封印的卷轴", "卷轴已经在你手里了。到橡木洞的石门前展开它。")
+            return true
+        end
+    end
+    local definition = inventorySystem:getItemDef("oak_seal_scroll")
+    if not definition then return false end
+    local staged = copyTable(inventory)
+    local row, col = inventorySystem:findFreeSlot(staged, definition.gridWidth, definition.gridHeight)
+    if not row then
+        showPanel("背包已满", "背包里没有空位放卷轴。腾出一格后再来找阿曼达。", "amanda_scroll_result")
+        return true
+    end
+    if not inventorySystem:placeItem(
+        staged, "oak_seal_scroll", row, col, definition.gridWidth, definition.gridHeight) then
+        showPanel("背包已满", "背包里没有空位放卷轴。腾出一格后再来找阿曼达。", "amanda_scroll_result")
+        return true
+    end
+    self.world:setComponent(playerId, "Inventory", staged)
+    self.story.oakScrollGranted = true
+    addStoryJournal(self.story, "oak-seal-scroll",
+        "阿曼达给了一张破坏封印的卷轴，可以让橡木洞的石门开启。")
+    showPanel("破坏封印的卷轴",
+        "阿曼达把一张绘着古老纹路的卷轴放进你手里。到橡木洞的石门前展开它，可以破坏封印。")
+    if self.combatFeedback and self.combatFeedback.addLog then
+        self.combatFeedback:addLog("获得：破坏封印的卷轴", {1, 0.83, 0.32, 1})
+    end
+    return true
+end
+
+function game:isOakDoorTarget(object)
+    return object ~= nil and self.currentMapType == "oak_hollow"
+        and object.id == "oak_hidden_door" and object.hidden ~= true
+        and not object.opened and object.door == true
+end
+
+function game:startOakDoorOpening(door)
+    if not door or door.opened or not self.story then return false end
+    if self.storyAction then return false end
+    self.storyAction = {
+        action = "oak_door_open", elapsed = 0, duration = 0.9,
+        doorId = door.id, doorX = door.x, doorY = door.y,
+    }
+    return true
+end
+
+function game:finishOakDoorOpen(action)
+    if not self.story or not self.storyScene then return false end
+    local door = findOakDoor(self.storyScene)
+    if not door then return false end
+    local mapData = self.storyScene.mapData
+    if mapData and mapData[door.y] then
+        local row = mapData[door.y]
+        mapData[door.y] = row:sub(1, door.x - 1) .. "." .. row:sub(door.x + 1)
+    end
+    door.opened = true
+    door.discovered = true
+    door.hidden = false
+    door.interactive = false
+    self.story.oakDoorOpened = true
+    self.story.oakDoorDiscovered = true
+    self.story.oakDoorHits = door.hits or door.hitsRequired or 15
+    addStoryJournal(self.story, "oak-seal-open", "石门已经开启，门后的石室中盘踞着神造物。")
+    local state = self.storyAreaStates and self.storyAreaStates.oak_hollow
+    if state then
+        state.scene = copyTable(self.storyScene)
+        state.mapData = copyMapData(mapData)
+    end
+    self:refreshStoryScene(true)
+    if self.combatFeedback and self.combatFeedback.addLog then
+        self.combatFeedback:addLog("石门轰然开启，后方的石室露了出来。", {1, 0.83, 0.32, 1})
+    end
+    return true
+end
+
+function game:attackOakDoor(object)
+    if not self:isOakDoorTarget(object) then return false end
+    if self.storyAction then return false end
+    local playerId = self:getPlayerId()
+    local position = playerId and self.world:getComponent(playerId, "Position")
+    if not position or math.max(math.abs(position.x - object.x), math.abs(position.y - object.y)) > 1 then
+        return false
+    end
+    local turn = self.turnSystem
+    if not turn or not turn:isInputAllowed() then return false end
+    if self.ruleEngine and self.ruleEngine.checkActionControl then
+        local allowed, reason, control = self.ruleEngine:checkActionControl(
+            playerId, "melee", {isPlayerTurn = true})
+        if not allowed then
+            if control and control.consumesTurn then
+                turn:consumePlayerAction({entity = playerId, action = "skip", reason = reason})
+            end
+            return false
+        end
+    end
+    if not turn:consumePlayerAction({entity = playerId, action = "attack", target = object.id}) then
+        return false
+    end
+    local needed = object.hitsRequired or 15
+    object.hits = math.min(needed, (object.hits or 0) + 1)
+    self.story.oakDoorHits = object.hits
+    self.story.oakDoorDiscovered = true
+    local state = self.storyAreaStates and self.storyAreaStates.oak_hollow
+    if state then state.scene = copyTable(self.storyScene) end
+    if object.hits >= needed then
+        self:playStoryCue("hammer")
+        self:startOakDoorOpening(object)
+    else
+        self:playStoryCue("hammer")
+        if self.combatFeedback and self.combatFeedback.addLog then
+            self.combatFeedback:addLog("你挥动武器劈向石门，石屑簌簌落下。")
+        end
+    end
+    return true
+end
+
+function game:handleStoryItemUse(data)
+    data.result = data.result or {}
+    local result = data.result
+    local function reject(reason)
+        result.success = false
+        result.reason = reason
+        if self.combatFeedback and self.combatFeedback.addLog then
+            self.combatFeedback:addLog(reason)
+        end
+    end
+    if data.itemId ~= "oak_seal_scroll" then return reject("这个物品现在无法使用。") end
+    if not self.story or self.currentMapType ~= "oak_hollow" or not self.storyScene then
+        return reject("这里无法使用破坏封印的卷轴。")
+    end
+    local door = findOakDoor(self.storyScene)
+    if not door or door.hidden == true then
+        return reject("这里没有需要破坏的封印。")
+    end
+    if door.opened or self.story.oakDoorOpened then
+        return reject("石门已经打开了。")
+    end
+    local playerId = data.entity
+    local position = playerId and self.world:getComponent(playerId, "Position")
+    if not position or math.max(math.abs(position.x - door.x), math.abs(position.y - door.y)) > 1 then
+        return reject("需要站在石门前使用卷轴。")
+    end
+    if self.storyAction then return reject("现在无法使用卷轴。") end
+    result.success = true
+    result.reason = nil
+    self.story.oakScrollUsed = true
+    self:startOakDoorOpening(door)
+    if self.combatFeedback and self.combatFeedback.addLog then
+        self.combatFeedback:addLog("卷轴在石门前展开，封印开始崩解。", {1, 0.83, 0.32, 1})
+    end
+    return true
+end
+
 function game:reopenStoryService(serviceId, message)
     local story = self.story
     if not story then return false end
@@ -2020,6 +2238,7 @@ function game:searchNearby()
     if door then
         door.hidden = false
         door.discovered = true
+        self.story.oakDoorDiscovered = true
         local state = self.storyAreaStates and self.storyAreaStates.oak_hollow
         if state then state.scene = copyTable(self.storyScene) end
     end
@@ -2240,7 +2459,10 @@ function game:approachStoryObject(id)
         return false
     end
     local distance = math.max(math.abs(position.x - object.x), math.abs(position.y - object.y))
-    if distance <= 1 then return self:interactStoryObject(id) end
+    if distance <= 1 then
+        if self:isOakDoorTarget(object) then return self:attackOakDoor(object) end
+        return self:interactStoryObject(id)
+    end
     local path = self.inputSystem:findPathToAdjacent(
         position.x, position.y, object.x, object.y, playerId)
     if not path or #path < 2 then return false end
@@ -2273,7 +2495,12 @@ function game:updatePendingStoryInteraction()
 
     if math.max(math.abs(position.x - object.x), math.abs(position.y - object.y)) <= 1
         and (not self.turnSystem or self.turnSystem:isInputAllowed()) then
-        local interacted = self:interactStoryObject(pendingId)
+        local interacted
+        if self:isOakDoorTarget(object) then
+            interacted = self:attackOakDoor(object)
+        else
+            interacted = self:interactStoryObject(pendingId)
+        end
         if not interacted then self.pendingStoryInteraction = nil end
         return interacted
     end
@@ -2603,15 +2830,34 @@ end
 spawnStoryActors = function(prototypes, spawns)
     local spawned = {}
     local soulIndex = 0
+    local world = prototypes and prototypes.world
     for _, spawn in ipairs(spawns or {}) do
         local typeId = spawn.type or spawn.id
         if typeId and spawn.x and spawn.y then
             local entityId = prototypes:spawn(typeId, {Position = {x = spawn.x, y = spawn.y}})
             if not entityId then error("Unable to spawn story actor: " .. tostring(typeId)) end
+            local actor = world and world:getComponent(entityId, "Actor")
             if typeId == "soul" then
                 soulIndex = soulIndex + 1
-                local actor = prototypes.world:getComponent(entityId, "Actor")
                 if actor then actor.soulVariant = (soulIndex - 1) % 3 + 1 end
+            end
+            local footprint = actor and actor.footprint
+            if type(footprint) == "table" then
+                local width = footprint.width or 1
+                local height = footprint.height or 1
+                local anchorX, anchorY = footprint.anchorX or 0, footprint.anchorY or 0
+                for dy = 0, height - 1 do
+                    for dx = 0, width - 1 do
+                        local offsetX, offsetY = dx - anchorX, dy - anchorY
+                        if offsetX ~= 0 or offsetY ~= 0 then
+                            world:spawn({
+                                Position = {x = spawn.x + offsetX, y = spawn.y + offsetY},
+                                Solid = {},
+                                FootprintBlocker = {owner = entityId},
+                            })
+                        end
+                    end
+                end
             end
             spawned[#spawned + 1] = entityId
         end
@@ -2724,11 +2970,20 @@ function initGameWorld(runId, candidate)
     game.recovery = Recovery.create(game.world, game.events)
     game.inputSystem:setRecovery(game.recovery)
     game.combatFeedback = CombatFeedback.createCombatFeedback(game.world, game.events)
+    game.events:on("StoryItemUseRequest", function(data)
+        game:handleStoryItemUse(data)
+    end, 0)
 
     game.events:on("DamageDealt", function() end)
     game.events:on("HealingApplied", function() end)
     game.events:on("EntityDied", function(data)
         if not data or not data.entity then return end
+        for _, result in ipairs(game.world:query({"FootprintBlocker"})) do
+            local blocker = result.components.FootprintBlocker
+            if blocker and blocker.owner == data.entity then
+                game.world:despawn(result.id, "footprint_owner_died")
+            end
+        end
         game.ruleEngine:removePassiveAbilities(data.entity)
         game.world:despawn(data.entity, "death")
     end, 5000)

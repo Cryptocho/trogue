@@ -4,7 +4,9 @@ local ItemDef = require("src.data.definitions.item")
 local WeaponDef = require("src.data.definitions.weapon")
 local Coordinates = require("src.core.coordinates")
 local Terrain = require("src.core.terrain")
-local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
+local Occupancy = require("src.core.occupancy")
+local tileHasBlocker = Occupancy.tileHasBlocker
+local ownerOf = Occupancy.ownerOf
 
 local Dagger = {}
 
@@ -67,10 +69,15 @@ end
 
 local function hostilesAt(world, source, x, y)
     local found = {}
+    local seen = {}
     for _, entityId in ipairs(world:getSpatialHash():getAt(x, y) or {}) do
-        local stats = component(world, entityId, "Stats")
-        if stats and (stats.current.hp or 0) > 0 and isHostile(world, source, entityId) then
-            found[#found + 1] = entityId
+        local owner = ownerOf(world, entityId)
+        if not seen[owner] then
+            local stats = component(world, owner, "Stats")
+            if stats and (stats.current.hp or 0) > 0 and isHostile(world, source, owner) then
+                seen[owner] = true
+                found[#found + 1] = owner
+            end
         end
     end
     table.sort(found)

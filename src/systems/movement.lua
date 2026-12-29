@@ -4,6 +4,7 @@
 local Coordinates = require("src.core.coordinates")
 local Terrain = require("src.core.terrain")
 local Hostility = require("src.core.hostility")
+local ownerOf = require("src.core.occupancy").ownerOf
 
 local MovementSystem = {
     priority = 1,
@@ -223,21 +224,16 @@ function MovementSystem:checkCollision(entity, x, y)
 end
 
 function MovementSystem:getEntityAt(x, y)
-    -- Find any entity with Position at coordinates (excluding tiles)
-    local entities = self.world:query({"Position"})
-
-    for _, result in ipairs(entities) do
-        local pos = result.components.Position
-        if pos and pos.x == x and pos.y == y then
-            -- Skip tile entities (no Player, Actor, etc.)
-            if not result.components.Player and not result.components.Actor then
-                -- This is a tile
-            elseif result.components.Player or result.components.Actor then
-                return result.id
+    -- Resolve a large actor's solid footprint cells back to the actor itself.
+    local entities = self.world:getSpatialHash():getAt(x, y)
+    if entities then
+        for _, entityId in ipairs(entities) do
+            local owner = ownerOf(self.world, entityId)
+            if self.world:hasComponent(owner, "Player") or self.world:hasComponent(owner, "Actor") then
+                return owner
             end
         end
     end
-
     return nil
 end
 

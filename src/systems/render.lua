@@ -3,6 +3,7 @@
 
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
+local ownerOf = require("src.core.occupancy").ownerOf
 local Viewport = require("src.ui.viewport")
 local ItemDef = require("src.data.definitions.item")
 
@@ -360,6 +361,8 @@ function RenderSystem:getEntityPositions(world)
             else
                 renderX, renderY = pos.x, pos.y
             end
+            renderX = renderX + (renderable.renderOffsetX or 0)
+            renderY = renderY + (renderable.renderOffsetY or 0)
             local faceRight
             if facing and type(facing.right) == "boolean" then
                 faceRight = facing.right
@@ -536,7 +539,8 @@ function RenderSystem:drawAimPreview(
     if abilityId == "gs_step_slash" then
         local hostile = false
         for _, id in ipairs(self.world:getSpatialHash():getAt(tileX, tileY) or {}) do
-            if self.world:getComponent(id, "Actor") then hostile = true; break end
+            local owner = ownerOf(self.world, id)
+            if self.world:getComponent(owner, "Actor") then hostile = true; break end
         end
         if not hostile then
             -- The selected square is a step, not the centre of the strike.

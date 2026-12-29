@@ -136,25 +136,34 @@ local function freeNeighbor(game, targetX, targetY)
     return nil
 end
 
+local function storyObject(game, id)
+    for _, object in ipairs(game.storyScene and game.storyScene.objects or {}) do
+        if object.id == id then return object end
+    end
+    return nil
+end
+
 return function(register)
-    register("oak hollow is a connected stone dungeon with clues, corpses, traps, and twelve souls", function()
+    register("oak hollow is a connected stone dungeon with clues, corpses, traps, twelve souls, and a sealed boss arena", function()
         assertFalse(OakHollow.objective:find("石门", 1, true)
             or OakHollow.objective:find("暗门", 1, true),
             "the initial objective does not spoil the hidden door")
         local scene = OakHollow.buildScene()
-        assertEqual(#scene.mapData, 24, "oak hollow map height")
+        assertEqual(#scene.mapData, 35, "oak hollow map height")
         local openCells = 0
         for y, row in ipairs(scene.mapData) do
             assertEqual(#row, 40, "oak hollow row " .. y .. " width")
             assertFalse(row:find("[^.#]"), "oak hollow only uses open floor and fixed walls")
             openCells = openCells + select(2, row:gsub("%.", ""))
         end
-        assertEqual(openCells, 358, "only the five rooms and six passages are walkable")
+        assertEqual(openCells, 425,
+            "the five chambers, passages, arena, and sealed corridor add up to 425 walkable cells")
         for _, rect in ipairs({
-            {4, 15, 12, 21}, {4, 5, 11, 10}, {16, 8, 23, 14},
-            {27, 16, 36, 21}, {29, 4, 37, 10},
-            {7, 10, 8, 15}, {11, 8, 16, 9}, {12, 17, 28, 18},
-            {19, 14, 20, 17}, {23, 9, 29, 10}, {33, 10, 34, 16},
+            {4, 26, 12, 32}, {4, 16, 11, 21}, {16, 19, 23, 25},
+            {27, 27, 36, 32}, {29, 15, 37, 21}, {29, 3, 37, 9},
+            {7, 21, 8, 26}, {11, 19, 16, 20}, {12, 28, 28, 29},
+            {19, 25, 20, 28}, {23, 20, 29, 21}, {33, 21, 34, 27},
+            {33, 10, 33, 13},
         }) do
             for y = rect[2], rect[4] do
                 for x = rect[1], rect[3] do
@@ -164,8 +173,11 @@ return function(register)
         end
         assertTrue(scene.spawn and not sceneBlocked(scene, scene.spawn.x, scene.spawn.y),
             "entry spawn must be inside the walkable cave")
+        assertEqual(scene.spawn.x, 8, "entry spawn column")
+        assertEqual(scene.spawn.y, 28, "entry spawn row")
 
         local expected = {
+            oak_entrance = {art = "oak_entrance", label = "树洞入口"},
             hatchet = {art = "oak_hatchet", label = "伐木斧"},
             bundle = {art = "oak_bundle", label = "木柴捆"},
             oak_body_1 = {art = "oak_body", label = "村民尸体"},
@@ -181,10 +193,15 @@ return function(register)
             assertEqual(object.art, spec.art, object.id .. " art")
             assertEqual(object.label, spec.label, object.id .. " label")
             assertTrue(object.interactive == true, object.id .. " must be interactive")
-            assertTrue(object.x >= 1 and object.x <= 40 and object.y >= 1 and object.y <= 24,
+            assertTrue(object.x >= 1 and object.x <= 40 and object.y >= 1 and object.y <= 35,
                 object.id .. " must be in bounds")
             if object.id == "oak_hidden_door" then
                 assertTrue(object.hidden, "the sealed door stays hidden until searched")
+                assertFalse(object.opened, "the sealed door starts closed")
+                assertEqual(object.hits, 0, "the sealed door starts undamaged")
+                assertEqual(object.hitsRequired, 15, "the sealed door takes fifteen attacks")
+                assertEqual(object.x, 33, "door column")
+                assertEqual(object.y, 14, "door row")
                 assertEqual(scene.mapData[object.y]:sub(object.x, object.x), "#",
                     "the sealed door is an overlay on a blocking wall")
             else
@@ -204,6 +221,7 @@ return function(register)
                 if object.loot.letter then letters = letters + 1 end
             end
         end
+        assertTrue(clueObjects.oak_entrance, "the tree hollow entrance is an interactable object")
         assertTrue(clueObjects.hatchet and clueObjects.bundle, "both clues must exist")
         assertTrue(clueObjects.oak_body_1 and clueObjects.oak_body_2 and clueObjects.oak_body_3,
             "all three villagers must be represented")
@@ -226,17 +244,44 @@ return function(register)
             assertFalse(occupied[key] ~= nil, "trap must not overlap another prop or actor")
             occupied[key] = "trap"
         end
-        assertEqual(#(scene.enemies or {}), 12, "the dungeon has twelve souls")
+        assertEqual(#(scene.enemies or {}), 13,
+            "the dungeon has twelve souls and the godwork boss")
         for index, enemy in ipairs(scene.enemies) do
-            assertEqual(enemy.type, "soul", "oak hollow enemy " .. index)
-            assertTrue(enemy.x >= 1 and enemy.x <= 40 and enemy.y >= 1 and enemy.y <= 24,
-                "soul spawn must be in bounds")
-            assertFalse(sceneBlocked(scene, enemy.x, enemy.y), "soul spawn must be on walkable floor")
+            assertTrue(enemy.x >= 1 and enemy.x <= 40 and enemy.y >= 1 and enemy.y <= 35,
+                "enemy spawn must be in bounds")
+            assertFalse(sceneBlocked(scene, enemy.x, enemy.y), "enemy spawn must be on walkable floor")
             local key = tileKey(enemy.x, enemy.y)
             assertFalse(occupied[key] ~= nil, "soul spawn must not overlap another prop or actor")
-            assertTrue(reach[key], "soul spawn must be reachable from the entrance")
-            occupied[key] = "soul"
+            if enemy.type == "oak_godwork" then
+                assertEqual(enemy.x, 33, "boss anchor column")
+                assertEqual(enemy.y, 6, "boss anchor row")
+                assertFalse(reach[key], "the godwork is sealed behind the stone door")
+                occupied[key] = "oak_godwork"
+            else
+                assertEqual(enemy.type, "soul", "oak hollow enemy " .. index)
+                assertTrue(reach[key], "soul spawn must be reachable from the entrance")
+                occupied[key] = "soul"
+            end
         end
+
+        local openedScene = OakHollow.buildScene({
+            oakDoorDiscovered = true, oakDoorHits = 15, oakDoorOpened = true,
+        })
+        local openedCells = 0
+        for _, row in ipairs(openedScene.mapData) do
+            openedCells = openedCells + select(2, row:gsub("%.", ""))
+        end
+        assertEqual(openedCells, 426, "opening the stone door opens one more passage tile")
+        assertEqual(openedScene.mapData[14]:sub(33, 33), ".", "the opened door cell is walkable")
+        for _, object in ipairs(openedScene.objects) do
+            if object.id == "oak_hidden_door" then
+                assertTrue(object.opened, "opened scene keeps the door object for its final art")
+                assertFalse(object.hidden, "opened door is visible")
+                assertFalse(object.interactive, "opened door no longer accepts clicks")
+            end
+        end
+        local openedReach = reachable(openedScene)
+        assertTrue(openedReach[tileKey(33, 6)], "the boss arena is reachable once the door opens")
     end)
 
     register("oak hollow map travel costs time both ways and clue notes preserve ambiguity", function()
@@ -360,13 +405,46 @@ return function(register)
         assertTrue(travel(game, "oak_hollow", 120, "village"))
         assertEqual(game.currentMapType, "oak_hollow")
         assertEqual(game:getSystem("MapRenderer").width, 40)
-        assertEqual(game:getSystem("MapRenderer").height, 24)
+        assertEqual(game:getSystem("MapRenderer").height, 35)
         assertTrue(game.storyAreaStates.oak_hollow ~= nil)
 
         local scene, renderer, world = game.storyScene, game:getSystem("MapRenderer"), game.world
         local playerId = game:getPlayerId()
         local playerPosition = world:getComponent(playerId, "Position")
         assertFalse(renderer:isSolid(playerPosition.x, playerPosition.y), "arrival must be passable")
+        local bossId
+        for _, result in ipairs(world:query({"Actor", "Position", "Stats"})) do
+            local actor = world:getComponent(result.id, "Actor")
+            if actor and actor.prototypeId == "oak_godwork" then bossId = result.id; break end
+        end
+        assertTrue(bossId ~= nil, "the godwork boss is instantiated in the sealed arena")
+        local bossStats = world:getComponent(bossId, "Stats")
+        assertEqual(bossStats.max.hp, 400, "godwork boss maximum health")
+        assertEqual(bossStats.current.hp, 400, "godwork boss starts at full health")
+        local bossActor = world:getComponent(bossId, "Actor")
+        assertTrue(bossActor.immobile, "godwork boss holds its arena position")
+        assertEqual(bossActor.footprint.width, 2, "godwork footprint width")
+        assertEqual(bossActor.footprint.height, 2, "godwork footprint height")
+        local blockers = {}
+        for _, result in ipairs(world:query({"FootprintBlocker", "Position", "Solid"})) do
+            local blocker = result.components.FootprintBlocker
+            local blockerPos = result.components.Position
+            if blocker.owner == bossId then
+                blockers[#blockers + 1] = blockerPos.x .. "," .. blockerPos.y
+            end
+        end
+        table.sort(blockers)
+        assertEqual(table.concat(blockers, " "), "32,5 32,6 33,5",
+            "the remaining three footprint cells are solid blockers owned by the boss")
+        assertEqual(game.inputSystem:getEntityAt(32, 5), bossId,
+            "clicking a footprint blocker resolves to the boss itself")
+        assertEqual(game.inputSystem:getHoveredEntityAt(33, 5), bossId,
+            "hovering a footprint blocker resolves to the boss itself")
+        local bossPrototype = require("src.core.content").get().prototypes.oak_godwork
+        assertEqual(bossPrototype.Renderable.sprite, "assets/sprites/oak_godwork.png",
+            "the boss prototype uses the authored godwork sprite")
+        assertTrue(bossPrototype.Renderable.drawWidth > 32,
+            "the boss sprite is larger than a regular tile actor")
         local wallX, wallY
         for y, row in ipairs(scene.mapData) do
             local x = row:find("#", 1, true)
@@ -440,11 +518,37 @@ return function(register)
         assertTrue(restoredId ~= nil, "returning should restore the surviving soul in place")
         assertEqual(world:getComponent(restoredId, "Stats").current.hp, soulHpAfterCombat,
             "combat damage should persist across the return trip")
+        local restoredBoss, restoredBlockerCount = nil, 0
+        for _, result in ipairs(world:query({"Actor", "Position", "Stats"})) do
+            local actor = world:getComponent(result.id, "Actor")
+            if actor and actor.prototypeId == "oak_godwork" then restoredBoss = result.id; break end
+        end
+        assertTrue(restoredBoss ~= nil, "the godwork boss is restored after revisiting oak hollow")
+        for _, result in ipairs(world:query({"FootprintBlocker"})) do
+            if result.components.FootprintBlocker.owner == restoredBoss then
+                restoredBlockerCount = restoredBlockerCount + 1
+            end
+        end
+        assertEqual(restoredBlockerCount, 3,
+            "restored footprint blockers point at the new boss entity id")
+        assertEqual(game.inputSystem:getEntityAt(33, 5), restoredBoss,
+            "restored footprint blockers resolve to the restored boss")
         assertEqual(world:getComponent(playerId, "Stats").current.hp, playerHpAfter,
             "player combat damage should persist across the return trip")
         local explored = game.storyAreaStates.oak_hollow.explored
         assertTrue(explored and explored[scene.spawn.y][scene.spawn.x],
             "the dungeon must retain explored fog")
+        world:getComponent(restoredBoss, "Stats").current.hp = 0
+        game.events:emit("EntityDied", {entity = restoredBoss})
+        world:processDespawns()
+        local orphanBlockers = 0
+        for _, result in ipairs(world:query({"FootprintBlocker"})) do
+            if result.components.FootprintBlocker.owner == restoredBoss then
+                orphanBlockers = orphanBlockers + 1
+            end
+        end
+        assertEqual(orphanBlockers, 0, "boss death removes its footprint blockers")
+        assertFalse(world:hasComponent(restoredBoss, "Position"), "boss entity is despawned on death")
     end)
 
     for _, mode in ipairs({"aim", "auto"}) do
@@ -504,7 +608,7 @@ return function(register)
         local firstTrap, trapPos
         for _, result in ipairs(world:query({"Position", "Trap"})) do
             local position = world:getComponent(result.id, "Position")
-            if position.x == 11 and position.y == 19 then firstTrap, trapPos = result, position; break end
+            if position.x == 11 and position.y == 30 then firstTrap, trapPos = result, position; break end
         end
         assertTrue(firstTrap ~= nil, "entry-side spike trap should exist")
         world:setComponent(playerId, "Position", {x = trapPos.x - 1, y = trapPos.y})
@@ -529,7 +633,7 @@ return function(register)
             if object.id == "oak_hidden_door" then door = object; break end
         end
         assertTrue(door and door.hidden, "searching elsewhere does not reveal a distant door")
-        world:setComponent(playerId, "Position", {x = 33, y = 8})
+        world:setComponent(playerId, "Position", {x = 33, y = 19})
         game:getSystem("FogOfWar"):update(world, 0)
         local searchX, searchY = assert(Layout.target(game, "search"))
         assertEqual(select(1, Layout.hitTest(game, searchX, searchY)), "search",
@@ -537,16 +641,241 @@ return function(register)
         env.love.mousepressed(searchX, searchY, 1)
         assertFalse(door.hidden, "clicking R 探查 reveals the nearby hidden stone door")
         assertTrue(door.discovered, "door discovery is recorded on the scene object")
+        assertTrue(game.story.oakDoorDiscovered, "door discovery is recorded in story state")
         assertEqual(game.turnSystem.currentPhase, "enemy", "mouse search also consumes a normal turn")
         assertTrue(game.turnSystem:endEnemyTurn())
 
-        world:setComponent(playerId, "Position", {x = 33, y = 4})
+        world:setComponent(playerId, "Position", {x = 33, y = 15})
         game:getSystem("FogOfWar"):update(world, 0)
         assertTrue(game:interactStoryObject("oak_hidden_door"), "the revealed door can be inspected")
         assertEqual(game.story.panel.context, "oak_sealed_door")
         assertEqual(#game.story.panel.choices, 1, "the sealed door offers no open action")
         assertEqual(game.story.panel.choices[1].id, "close")
-        assertTrue(game:getSystem("MapRenderer"):isSolid(33, 3), "the door remains an impassable wall")
+        assertTrue(game:getSystem("MapRenderer"):isSolid(33, 14), "the door remains an impassable wall")
+    end)
+
+    register("oak hollow tree entrance returns to the overworld without extra travel time", function()
+        local game = makeGame()
+        assertTrue(game:startStorySurvivor("sword"))
+        game.story.phase, game.story.panel = "camp", nil
+        assertTrue(travel(game, "oak_hollow", 120, "village"))
+        assertEqual(game.story.timeMinutes, 120)
+
+        local command = game.story:interact("oak_entrance")
+        assertTrue(command and command.type == "exit_oak_hollow",
+            "clicking the tree entrance asks the game to leave oak hollow")
+        assertEqual(game.currentMapType, "oak_hollow", "interaction alone does not change areas")
+
+        local entrance = assert(storyObject(game, "oak_entrance"))
+        assertTrue(entrance.entrance and entrance.interactive and not entrance.solid,
+            "the tree entrance is a clickable, passable doorway")
+        local world, playerId = game.world, game:getPlayerId()
+        world:setComponent(playerId, "Position", {x = 5, y = 28})
+        game:getSystem("FogOfWar"):update(world, 0)
+        local before = game.story.timeMinutes
+        assertTrue(game:approachStoryObject("oak_entrance"),
+            "clicking the adjacent tree entrance should leave immediately")
+        assertEqual(game.currentMapType, "overworld")
+        assertEqual(game.story.area, "village")
+        assertEqual(game.story.timeMinutes, before,
+            "leaving through the tree entrance does not charge another trip")
+        assertEqual(game.story.sideReturnArea, nil)
+    end)
+
+    register("oak stone door breaks after fifteen attacks without an HP display", function()
+        local game, env = makeGame()
+        assertTrue(game:startStorySurvivor("sword"))
+        game.story.phase, game.story.panel = "camp", nil
+        assertTrue(travel(game, "oak_hollow", 120, "village"))
+
+        local world, playerId, turn = game.world, game:getPlayerId(), game.turnSystem
+        local fog = game:getSystem("FogOfWar")
+        local renderer = game:getSystem("MapRenderer")
+        local door = assert(storyObject(game, "oak_hidden_door"))
+        world:setComponent(playerId, "Position", {x = 33, y = 15})
+        fog:update(world, 0)
+        assertTrue(game:searchNearby(), "searching beside the hidden door reveals it")
+        assertTrue(turn:endEnemyTurn())
+        assertFalse(door.hidden)
+        assertTrue(door.discovered)
+        assertTrue(game.story.oakDoorDiscovered)
+        assertTrue(renderer:isSolid(33, 14), "the closed stone door blocks the corridor")
+
+        for hit = 1, 15 do
+            assertTrue(turn:isInputAllowed(), "attack " .. hit .. " must use a fresh player turn")
+            assertTrue(game:approachStoryObject("oak_hidden_door"),
+                "clicking the discovered stone door attacks it")
+            assertEqual(door.hits, hit, "each click lands one stone door hit")
+            assertEqual(game.story.oakDoorHits, hit)
+            assertEqual(door.hp, nil, "the stone door exposes no hp value")
+            assertEqual(door.maxHp, nil)
+            assertEqual(game.story.panel, nil, "attacking the door opens no HP panel")
+            if hit < 15 then
+                assertEqual(game.storyAction, nil, "the door still stands before hit fifteen")
+                assertTrue(renderer:isSolid(33, 14))
+                assertTrue(turn:endEnemyTurn())
+            end
+        end
+
+        assertTrue(game.storyAction and game.storyAction.action == "oak_door_open",
+            "the fifteenth hit starts the stone door opening animation")
+        assertTrue(game.storyAction.duration >= 0.5)
+        assertFalse(door.opened, "the door stays closed during its opening animation")
+        game.smokeMode = false
+        game.storyAction.elapsed = game.storyAction.duration
+        env.love.update(0)
+
+        assertEqual(game.storyAction, nil, "the opening animation completes")
+        assertTrue(door.opened)
+        assertFalse(door.hidden)
+        assertFalse(door.interactive, "the opened stone door no longer accepts attacks")
+        assertTrue(game.story.oakDoorOpened)
+        assertEqual(game.storyScene.mapData[14]:sub(33, 33), ".",
+            "the opened door cell is removed from the wall")
+        assertFalse(renderer:isSolid(33, 14), "the opened stone door is walkable")
+        assertEqual(game.storyAreaStates.oak_hollow.mapData[14]:sub(33, 33), ".")
+        for _, result in ipairs(world:query({"StoryObject", "Stats"})) do
+            if result.components.StoryObject.id == door.id then
+                error("the stone door must not be represented as an HP-bearing entity")
+            end
+        end
+        local bossId
+        for _, result in ipairs(world:query({"Actor", "Position", "Stats"})) do
+            local actor = world:getComponent(result.id, "Actor")
+            if actor and actor.prototypeId == "oak_godwork" then bossId = result.id; break end
+        end
+        assertTrue(bossId ~= nil, "the godwork boss waits behind the opened door")
+        assertEqual(world:getComponent(bossId, "Stats").max.hp, 400)
+    end)
+
+    register("Amanda gives the seal scroll after discovery and using it at the door opens the arena", function()
+        local game, env = makeGame()
+        assertTrue(game:startStorySurvivor("sword"))
+        game.story.phase, game.story.panel = "camp", nil
+        local world, playerId, turn = game.world, game:getPlayerId(), game.turnSystem
+        local fog = game:getSystem("FogOfWar")
+        local renderer = game:getSystem("MapRenderer")
+
+        assertTrue(travel(game, "church", 0, "village"))
+        local amanda = assert(storyObject(game, "amanda"))
+        assertTrue(amanda.interactive, "Amanda can be talked to in the church")
+        local nearAmanda = assert(freeNeighbor(game, amanda.x, amanda.y))
+        world:setComponent(playerId, "Position", nearAmanda)
+        fog:update(world, 0)
+        assertTrue(game:interactStoryObject("amanda"))
+        assertEqual(game.story.panel.context, "amanda_oak_scroll",
+            "Amanda offers the seal scroll from her opening conversation")
+        assertEqual(#game.story.panel.choices, 2)
+        assertTrue(game:chooseStory(2))
+        assertFalse(game.story.oakDoorDiscovered)
+        assertFalse(game.story.oakScrollGranted)
+
+        assertTrue(travel(game, "oak_hollow", 120, "church"))
+        local door = assert(storyObject(game, "oak_hidden_door"))
+        world:setComponent(playerId, "Position", {x = 33, y = 15})
+        fog:update(world, 0)
+        assertTrue(game:searchNearby())
+        assertTrue(turn:endEnemyTurn())
+        assertTrue(game.story.oakDoorDiscovered)
+
+        assertTrue(travel(game, "church", 0, "oak_hollow"))
+        world:setComponent(playerId, "Position", assert(freeNeighbor(game, amanda.x, amanda.y)))
+        fog:update(world, 0)
+        assertTrue(game:interactStoryObject("amanda"))
+        assertEqual(game.story.panel.context, "amanda_oak_scroll")
+
+        -- A full pack refuses the scroll without consuming the conversation.
+        world:setComponent(playerId, "Inventory", {
+            gridCols = 1, gridRows = 1,
+            slots = {[1] = {[1] = 1}},
+            items = {[1] = {itemId = "weapon_greatsword", row = 1, col = 1}},
+            nextKey = 2, _starterLoadoutInitialized = true,
+        })
+        local scrollChoice
+        for index, option in ipairs(game.story.panel.choices) do
+            if option.id == "amanda_scroll" then scrollChoice = index end
+        end
+        assertTrue(scrollChoice ~= nil)
+        assertTrue(game:chooseStory(scrollChoice))
+        assertEqual(game.story.panel.context, "amanda_scroll_result")
+        assertEqual(game.story.panel.title, "背包已满")
+        assertFalse(game.story.oakScrollGranted)
+        assertTrue(game:chooseStory(1))
+
+        world:setComponent(playerId, "Inventory", {
+            gridCols = 10, gridRows = 8, slots = {}, items = {}, nextKey = 1,
+            _starterLoadoutInitialized = true,
+        })
+        assertTrue(game:interactStoryObject("amanda"))
+        assertEqual(game.story.panel.context, "amanda_oak_scroll")
+        scrollChoice = nil
+        for index, option in ipairs(game.story.panel.choices) do
+            if option.id == "amanda_scroll" then scrollChoice = index end
+        end
+        assertTrue(game:chooseStory(assert(scrollChoice)))
+        assertEqual(game.story.panel.kind, "inspect")
+        assertTrue(game.story.oakScrollGranted)
+        assertEqual(game.story.panel.title, "破坏封印的卷轴")
+        assertTrue(game:chooseStory(1))
+        local scrollKey
+        local inventory = world:getComponent(playerId, "Inventory")
+        for key, item in pairs(inventory.items) do
+            if item.itemId == "oak_seal_scroll" then scrollKey = key; break end
+        end
+        assertTrue(scrollKey ~= nil, "the seal scroll is placed in the backpack")
+        local scrollDef = require("src.data.definitions.item").builtin.oak_seal_scroll
+        assertTrue(scrollDef and scrollDef.type == "quest" and scrollDef.tags[1] == "usable")
+
+        assertTrue(travel(game, "oak_hollow", 0, "church"))
+        door = assert(storyObject(game, "oak_hidden_door"))
+        -- Using the scroll away from the door keeps it in the bag.
+        world:setComponent(playerId, "Position", {x = 8, y = 28})
+        fog:update(world, 0)
+        assertTrue(turn:isInputAllowed())
+        local view = require("src.systems.inventory_ui")
+        local function useSelectedScroll()
+            local inv = world:getComponent(playerId, "Inventory")
+            local key, item
+            for candidateKey, candidate in pairs(inv.items) do
+                if candidate.itemId == "oak_seal_scroll" then
+                    key, item = candidateKey, candidate
+                    break
+                end
+            end
+            assertTrue(key ~= nil, "scroll must be in the bag before use")
+            local saved = {
+                cursorKind = view.cursorKind, cursorRow = view.cursorRow,
+                cursorCol = view.cursorCol, heldItemKey = view.heldItemKey,
+            }
+            view.cursorKind = "bag_cell"
+            view.cursorRow, view.cursorCol = item.row, item.col
+            view.heldItemKey = nil
+            view:_useOrEquip(game.world)
+            view.cursorKind, view.cursorRow = saved.cursorKind, saved.cursorRow
+            view.cursorCol, view.heldItemKey = saved.cursorCol, saved.heldItemKey
+        end
+        useSelectedScroll()
+        assertTrue(world:getComponent(playerId, "Inventory").items[scrollKey] ~= nil,
+            "the scroll is not consumed far from the stone door")
+        assertEqual(game.storyAction, nil)
+        assertFalse(game.story.oakScrollUsed)
+        assertTrue(turn:isInputAllowed())
+
+        world:setComponent(playerId, "Position", {x = 33, y = 15})
+        fog:update(world, 0)
+        useSelectedScroll()
+        assertEqual(world:getComponent(playerId, "Inventory").items[scrollKey], nil,
+            "using the scroll at the stone door consumes it")
+        assertTrue(game.story.oakScrollUsed)
+        assertTrue(game.storyAction and game.storyAction.action == "oak_door_open")
+        assertEqual(turn.currentPhase, "enemy")
+        game.smokeMode = false
+        game.storyAction.elapsed = game.storyAction.duration
+        env.love.update(0)
+        assertTrue(door.opened)
+        assertTrue(game.story.oakDoorOpened)
+        assertFalse(renderer:isSolid(33, 14), "the scroll destroys the sealed door")
+        assertEqual(game.storyAreaStates.oak_hollow.mapData[14]:sub(33, 33), ".")
     end)
 
     register("oak body loot is transactional and remains claimed across area re-entry", function()
@@ -622,11 +951,12 @@ return function(register)
 
     register("oak hollow artwork uses authored plate and inspect assets", function()
         local assets = {
-            {name = "oak_ground", width = 640, height = 384},
+            {name = "oak_ground", width = 640, height = 560},
             {name = "oak_hatchet", width = 32, height = 24},
             {name = "oak_bundle", width = 32, height = 23},
             {name = "map_oak_hollow", width = 80, height = 64},
             {name = "oak_door", width = 32, height = 32},
+            {name = "oak_door_open", width = 288, height = 32},
             {name = "oak_body", width = 32, height = 24},
             {name = "oak_trap", width = 16, height = 16},
             {name = "oak_letter", width = 16, height = 16},
@@ -636,6 +966,16 @@ return function(register)
             local width, height = readPngSize("src/assets/story/" .. asset.name .. ".png")
             assertEqual(width, asset.width, asset.name .. " width")
             assertEqual(height, asset.height, asset.name .. " height")
+        end
+        local extraAssets = {
+            {path = "src/assets/sprites/oak_godwork.png", width = 64, height = 64},
+            {path = "src/assets/icons/item_oak_seal_scroll.png", width = 32, height = 32},
+            {path = "src/assets/icons/ground/item_oak_seal_scroll.png", width = 16, height = 16},
+        }
+        for _, asset in ipairs(extraAssets) do
+            local width, height = readPngSize(asset.path)
+            assertEqual(width, asset.width, asset.path .. " width")
+            assertEqual(height, asset.height, asset.path .. " height")
         end
     end)
 end

@@ -11,6 +11,7 @@ Names.ITEM = {
     consumable_energy_potion = "能量药水", equipment_leather_armor = "皮甲",
     equipment_iron_helmet = "铁盔", equipment_chainmail = "锁子甲",
     quest_solby_letter = "索尔比的书信",
+    oak_seal_scroll = "破坏封印的卷轴",
 }
 Names.ITEM_DESC = {
     weapon_iron_sword = "均衡可靠的铁剑，剑刃宽厚。",
@@ -21,11 +22,12 @@ Names.ITEM_DESC = {
     consumable_bandage = "止血包扎用的干净布条，可处理流血。",
     consumable_health_potion = "小瓶治疗药剂，可快速恢复生命。",
     consumable_energy_potion = "提神的药剂，可恢复少量精力。",
+    oak_seal_scroll = "在橡木洞的石门前使用，可破坏封印。",
 }
 Names.RARITY = {common = "普通", uncommon = "精良", rare = "稀有"}
 Names.ACTOR = {
     rat = "巨鼠", goblin = "哥布林", orc = "兽人", soul = "游魂", guard = "守卫",
-    mad_blue_wolf = "狂怒蓝狼", player = "佣兵",
+    mad_blue_wolf = "狂怒蓝狼", player = "佣兵", oak_godwork = "神造物",
 }
 Names.BUFF = {
     bleeding = "流血", stunned = "眩晕", confused = "困惑", shield = "护盾", burning = "燃烧",
@@ -144,6 +146,9 @@ end
 
 function Names.itemInfo(def)
     if not def then return "" end
+    if def.type == "quest" then
+        return def.description or ""
+    end
     local weapon = WeaponDef.builtin[def.weaponId]
     if weapon then
         return string.format("基础伤害 %d　物理加成 %+d　穿甲 %d", weapon.baseDamage or 0,

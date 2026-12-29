@@ -87,6 +87,8 @@ function AISystem:update(world, dt)
         if not pos or not aiState then
             goto continue
         end
+        local actor = result.components.Actor
+        local immobile = actor and actor.immobile == true
         local stats = result.components.Stats
         if (stats and stats.current and (stats.current.hp or 0) <= 0)
             or self.world:hasComponent(entity, "ShouldDespawn") then
@@ -135,8 +137,8 @@ function AISystem:update(world, dt)
 
         -- Actions based on state
         if aiState.state == "idle" then
-            if not limitIdleWander
-                or Coordinates.chebyshevDistance(pos.x, pos.y, playerPos.x, playerPos.y) <= VISION_RANGE then
+            if not immobile and (not limitIdleWander
+                or Coordinates.chebyshevDistance(pos.x, pos.y, playerPos.x, playerPos.y) <= VISION_RANGE) then
                 self:_randomMove(entity)
             end
         elseif aiState.state == "alerted" then
@@ -213,6 +215,8 @@ function AISystem:_chaseAndAttack(entity, pos, targetPos, dist, canSeePlayer)
     if canSeePlayer and dist <= 1 and self:_tryAttack(entity, targetPos) then
         return
     end
+    local actor = self.world:getComponent(entity, "Actor")
+    if actor and actor.immobile == true then return end
     -- Follow the current visible position or the last position seen, never the
     -- player's current coordinates when they are out of sight.
     local terrain = Terrain.get(self.world)
