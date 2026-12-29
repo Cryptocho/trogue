@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 探查技能实装到底部技能栏
+
+- 影响的文件: `CHANGELOG.md`, `doc/Story/story.md`, `src/data/definitions/ability.lua`, `src/data/definitions/effect.lua`, `src/core/rule_engine.lua`, `src/core/story_controls.lua`, `src/data/skill_trees.lua`, `src/components/ability.lua`, `src/data/prototypes/entities.lua`, `src/systems/inventory_system.lua`, `src/systems/input.lua`, `src/main.lua`, `src/ui/names.lua`, `src/ui/layout_2k.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `src/ui/skin.lua`, `src/assets/icons/skill_search.png` (新建), `src/assets/story/oak_search.png` (删除), `tests/test_oak_hollow.lua`, `tests/test_layout_2k.lua`, `tests/test_hud_art.lua`, `tests/test_equipment.lua`, `tests/test_greatsword.lua`, `tests/test_icon_registry.lua`, `tests/test_skill_trees.lua`
+- 将「探查」从故事 HUD 的 R 快捷键改为内置主动技能 `search`：无冷却、不消耗精力、自我施放，经 RuleEngine 的 `search_area` 效果同步触发 `SearchRequest`，揭示当前迷雾视野内全部隐藏陷阱与隐藏门（不再限制 5 格半径），并沿用普通玩家回合流程。
+- 底部技能栏扩为 9 格并居中调整控制台布局（生命/精力、技能栏、状态与背包提示互不重叠）；所有角色初始解锁探查并排在武器技能之后：大剑为 8 号键、匕首为 9 号键、空手为 2 号键，同时支持数字键 9 与点击第 9 格。
+- 移除旧左上角「R 探查」按钮、R 键处理与 `oak_search.png`，新增 32×32 RGBA 技能图标 `skill_search.png`；同步更新故事文档与布局、HUD、装备、技能树、图标注册表及橡木洞能力测试。
+
 ### 橡木洞地宫入口反馈、石门开启与神造物BOSS
 
 - 影响的文件: `AGENTS.md`, `CHANGELOG.md`, `doc/Story/story.md`, `src/main.lua`, `src/story/prologue.lua`, `src/story/rothenforst_interiors.lua`, `src/core/story_areas.lua`, `src/core/occupancy.lua`, `src/core/rule_engine.lua`, `src/core/greatsword.lua`, `src/core/dagger.lua`, `src/systems/input.lua`, `src/systems/movement.lua`, `src/systems/render.lua`, `src/systems/ai.lua`, `src/systems/inventory_system.lua`, `src/systems/inventory_ui.lua`, `src/ui/story_view.lua`, `src/ui/story_art.lua`, `src/ui/names.lua`, `src/content/areas/oak_hollow/plugin.lua`, `src/assets/story/oak_ground.png`, `src/assets/story/oak_door_open.png` (新建), `src/assets/sprites/oak_godwork.png` (新建), `src/assets/icons/item_oak_seal_scroll.png` (新建), `src/assets/icons/ground/item_oak_seal_scroll.png` (新建), `tests/test_oak_hollow.lua`, `tests/test_story_view.lua`, `tests/test_overworld_runtime.lua`

@@ -33,14 +33,14 @@ Layout.BAND_BOTTOM = rect(0, 1320, 2560, 120)
 -- ---------------------------------------------------------------- persistent HUD
 -- No persistent rect may intersect Layout.FOG.
 Layout.CONSOLE = rect(388, 1320, 1784, 112)
-Layout.BADGE = rect(472, 1338, 156, 80)
-Layout.VITALS = rect(650, 1342, 288, 72)
-Layout.HP_BAR = rect(650, 1342, 288, 32)
-Layout.MP_BAR = rect(650, 1382, 288, 32)
-Layout.HOTBAR = rect(964, 1350, 632, 72)
-Layout.HOTBAR_LABEL = rect(964, 1330, 632, 20)
-Layout.STATUS = rect(1622, 1330, 312, 92)
-Layout.BAG_HINT = rect(1956, 1338, 132, 80)
+Layout.BADGE = rect(436, 1338, 156, 80)
+Layout.VITALS = rect(614, 1342, 288, 72)
+Layout.HP_BAR = rect(614, 1342, 288, 32)
+Layout.MP_BAR = rect(614, 1382, 288, 32)
+Layout.HOTBAR = rect(924, 1350, 712, 72)
+Layout.HOTBAR_LABEL = rect(924, 1330, 712, 20)
+Layout.STATUS = rect(1658, 1330, 312, 92)
+Layout.BAG_HINT = rect(1992, 1338, 132, 80)
 -- A wolf at the top edge extends 40 px above the visible field.
 Layout.BOSS = rect(880, 4, 800, 76)
 Layout.OBJECTIVE = rect(40, 36, 540, 88)
@@ -119,7 +119,7 @@ Layout.SHOP = {
 
 -- ---------------------------------------------------------------- accessors
 function Layout.hotbarSlot(index)
-    index = math.max(1, math.min(8, math.floor(index or 1)))
+    index = math.max(1, math.min(9, math.floor(index or 1)))
     return rect(Layout.HOTBAR.x + (index - 1) * (Layout.CELL + 8), Layout.HOTBAR.y,
         Layout.CELL, Layout.CELL)
 end
@@ -221,7 +221,7 @@ function Layout.hitTest(x, y, state, page)
     end
     if inside(Layout.CONSOLE, x, y) then
         if inside(Layout.HOTBAR, x, y) or inside(Layout.HOTBAR_LABEL, x, y) then
-            for index = 1, 8 do
+            for index = 1, 9 do
                 local slot = Layout.hotbarSlot(index)
                 if x >= slot.x and x < slot.x + slot.w then return "hotbar", index end
             end

@@ -3,7 +3,8 @@
 -- separate from transparent padding for shadow and overhead placement.
 local worldScale = require("src.ui.viewport").WORLD_SCALE
 local SkillTrees = require("src.data.skill_trees")
-local starterAbilities = {basic_attack = true, gs_step_slash = true, dg_ambush = true}
+local starterAbilities = {basic_attack = true, gs_step_slash = true, dg_ambush = true,
+    search = true}
 
 local function sprite(index, name, canvas, scale, inkW, inkH)
     local units = scale / worldScale

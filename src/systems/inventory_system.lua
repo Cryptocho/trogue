@@ -89,7 +89,7 @@ function InventorySystem:_setMainHandWeapon(entityId, weaponId)
     local ability = self.world:getComponent(entityId, "Ability")
     if ability and type(ability.abilities) == "table" then
         local hotbar = SkillTrees.hotbar(weaponId, ability.abilities)
-        ability.hotbar = hotbar or {"basic_attack"}
+        ability.hotbar = hotbar or {"basic_attack", "search"}
     end
 
     if ruleEngine and type(ruleEngine.applyPassiveAbilities) == "function" then
@@ -102,6 +102,11 @@ function InventorySystem:initializePlayerLoadout(entityId)
     local equip = self.world:getComponent(entityId, "Equipment")
     if not inv or not equip then return false end
     if inv._starterLoadoutInitialized then return true end
+    local ability = self.world:getComponent(entityId, "Ability")
+    if ability then
+        ability.abilities = ability.abilities or {}
+        ability.abilities.search = true
+    end
 
     inv.slots = inv.slots or {}
     inv.items = inv.items or {}

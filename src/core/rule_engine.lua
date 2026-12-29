@@ -865,6 +865,10 @@ function _ruleEngineApplyEffect(self, effectId, sourceId, targetId, options)
         if self.events then self.events:emit("KnockbackRequest", request)
         else _ruleEngineProcessKnockback(self, request) end
         return result
+    elseif effect.type == EffectDef.Type.SEARCH then
+        result.success = true
+        if self.events then self.events:emit("SearchRequest", request) end
+        return result
     end
     result.success = false
     result.reason = "unsupported_effect_type"

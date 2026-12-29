@@ -252,14 +252,6 @@ local function hud(v)
     end
     if not inThorsby and not interior then shortcut('map', 'M  地图') end
     shortcut('journal', 'J  札记')
-    local search = v.controls.search
-    if search then
-        local hover = v.hover == 'search'
-        Skin.drawSoftPlate(search.x, search.y, search.w, search.h, hover and 0.94 or 0.76)
-        art('oak_search', search.x + 12, search.y + 12, 2, hover and 1 or 0.86)
-        text('R  探查', search.x + 56, search.y + 16, search.w - 62, 23,
-            hover and P.focus or P.text, 'left', true)
-    end
     if v.controls.interact then
         local r = v.controls.interact
         Skin.drawSoftPlate(r.x, r.y, r.w, r.h, 0.94)

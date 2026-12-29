@@ -90,9 +90,9 @@ return function(register)
 
     register("each tree skill and the basic attack own distinct 32x32 RGBA icons", function()
         local seen = {}
-        local ids = {"basic_attack"}
+        local ids = {"basic_attack", "search"}
         for id in pairs(Trees.names) do ids[#ids + 1] = id end
-        assertTrue(#ids == 23)
+        assertTrue(#ids == 24)
         for _, abilityId in ipairs(ids) do
             local filename = Names.SKILL_ICONS[abilityId]
             assertTrue(filename and Names.SKILL[abilityId], abilityId .. " needs a name and icon")

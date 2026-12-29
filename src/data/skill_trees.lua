@@ -18,6 +18,21 @@ local function arrayLength(value)
     return maxIndex
 end
 
+-- Universal active skill appended after each weapon's fixed slots. The sword
+-- tree leaves the eighth slot open; the dagger tree uses the ninth slot.
+local COMMON_HOTBAR = {"search"}
+
+local function appendCommonHotbar(hotbar)
+    for _, abilityId in ipairs(COMMON_HOTBAR) do
+        local present = false
+        for _, existing in ipairs(hotbar) do
+            if existing == abilityId then present = true break end
+        end
+        if not present then hotbar[#hotbar + 1] = abilityId end
+    end
+    return hotbar
+end
+
 local function build(plugins, pluginOrigins)
     local trees = {
         order = {}, treeBySkill = {}, requires = {}, names = {}, hints = {}, costs = {},
@@ -212,7 +227,7 @@ local function build(plugins, pluginOrigins)
                 end
             end
         end
-        return hotbar
+        return appendCommonHotbar(hotbar)
     end
 
     return trees

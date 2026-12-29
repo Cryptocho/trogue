@@ -2,6 +2,7 @@ local OakHollow = require("src.core.content").get().areas.oak_hollow
 local Prologue = require("src.story.prologue")
 local StoryAreas = require("src.core.story_areas")
 local Layout = require("src.ui.story_layout")
+local HudLayout = require("src.ui.layout_2k")
 
 local function assertTrue(value, message)
     if not value then error(message or "expected true", 2) end
@@ -141,6 +142,12 @@ local function storyObject(game, id)
         if object.id == id then return object end
     end
     return nil
+end
+
+local function castSearch(game)
+    local playerId = game:getPlayerId()
+    local position = game.world:getComponent(playerId, "Position")
+    return game.ruleEngine:tryUseAbility(playerId, "search", position.x, position.y)
 end
 
 return function(register)
@@ -551,60 +558,33 @@ return function(register)
         assertFalse(world:hasComponent(restoredBoss, "Position"), "boss entity is despawned on death")
     end)
 
-    for _, mode in ipairs({"aim", "auto"}) do
-        for _, control in ipairs({"keyboard", "mouse"}) do
-            register("search ignores " .. control .. " during " .. mode, function()
-                local game, env = makeGame()
-                assertTrue(game:startStorySurvivor("sword"))
-                game.story.phase, game.story.panel = "camp", nil
-                local input, turn = game.inputSystem, game.turnSystem
-                local world, player = game.world, game:getPlayerId()
-                local pos = world:getComponent(player, "Position")
-                local x, y = pos.x, pos.y
-                local trap = world:spawn({
-                    Position = {x = x, y = y + 1},
-                    Trap = {hidden = true, detected = false, damage = 12},
-                })
-                if mode == "aim" then
-                    env.love.keypressed("1")
-                    assertTrue(input:isInAimMode())
-                else
-                    input:startAutoMove({{x=x, y=y}, {x=x+1, y=y}, {x=x+2, y=y}}, player)
-                    assertTrue(turn:endEnemyTurn())
-                    assertTrue(input.autoMoveActive and input._pendingAutoMove)
-                end
-                game:getSystem("FogOfWar"):update(world, 0)
-                assertTrue(turn:isInputAllowed())
-                local before, ability = turn.turnCount, input.pendingAbilityId
-                if control == "keyboard" then
-                    env.love.keypressed("r")
-                else
-                    local sx, sy = assert(Layout.target(game, "search"))
-                    env.love.mousepressed(sx, sy, 1)
-                end
-                assertTrue(turn:isInputAllowed())
-                assertEqual(turn.turnCount, before)
-                assertFalse(world:getComponent(trap, "Trap").detected)
-                if mode == "aim" then
-                    assertTrue(input:isInAimMode())
-                    assertEqual(input.pendingAbilityId, ability)
-                else
-                    assertTrue(input.autoMoveActive and input._pendingAutoMove)
-                    game:getSystem("TweenSystem"):update(world, 0.25)
-                    input:update(world, 0.01)
-                    assertEqual(world:getComponent(player, "Position").x, x + 2)
-                end
-            end)
-        end
-    end
+    register("探查 is a cooldown-free hotbar ability that reveals visible traps and hidden doors", function()
+        local AbilityDef = require("src.data.definitions.ability")
+        local EffectDef = require("src.data.definitions.effect")
+        local search = AbilityDef.builtin.search
+        assertTrue(search ~= nil, "the search ability is a builtin definition")
+        assertEqual(search.cooldown, 0, "探查 has no cooldown")
+        assertEqual(search.cost.energy, nil, "探查 costs no energy")
+        assertEqual(search.targetType, "self", "探查 casts immediately on self")
+        assertEqual(search.effects[1], "search_area")
+        assertEqual(EffectDef.builtin.search_area.type, "search")
 
-    register("oak search uses keyboard and mouse, spends one turn, and leaves the stone door sealed", function()
         local game, env = makeGame()
         assertTrue(game:startStorySurvivor("sword"))
         game.story.phase, game.story.panel = "camp", nil
         assertTrue(travel(game, "oak_hollow", 120, "village"))
 
-        local world, playerId = game.world, game:getPlayerId()
+        local world, playerId, turn = game.world, game:getPlayerId(), game.turnSystem
+        local ability = world:getComponent(playerId, "Ability")
+        assertTrue(ability.abilities.search, "the player starts with 探查 unlocked")
+        assertEqual(ability.hotbar[8], "search", "sword hotbar places 探查 in the empty eighth slot")
+        assertEqual(game.inputSystem:getHotbarAbility(8), "search")
+        local searchSlot = HudLayout.hotbarSlot(8)
+        assertEqual(select(1, HudLayout.hitTest(
+            searchSlot.x + searchSlot.w / 2, searchSlot.y + searchSlot.h / 2, "hud")), "hotbar",
+            "the search skill occupies a real bottom hotbar slot")
+        assertEqual(Layout.controls(game).search, nil, "the old top-left R 探查 shortcut is removed")
+
         local firstTrap, trapPos
         for _, result in ipairs(world:query({"Position", "Trap"})) do
             local position = world:getComponent(result.id, "Position")
@@ -614,14 +594,19 @@ return function(register)
         world:setComponent(playerId, "Position", {x = trapPos.x - 1, y = trapPos.y})
         game:getSystem("FogOfWar"):update(world, 0)
         assertFalse(world:getComponent(firstTrap.id, "Trap").detected, "traps begin concealed")
-        local beforeTurns = game.turnSystem.turnCount
-        env.love.keypressed("r")
+        local beforeTurns = turn.turnCount
+        local energyBefore = world:getComponent(playerId, "Stats").current.energy
+        env.love.keypressed("8")
         assertTrue(world:getComponent(firstTrap.id, "Trap").detected,
-            "R should reveal a nearby concealed trap")
-        assertEqual(game.turnSystem.currentPhase, "enemy", "search follows the ordinary player-turn path")
-        assertEqual(game.turnSystem.turnCount, beforeTurns, "the turn counter advances after enemy processing")
-        assertTrue(game.turnSystem:endEnemyTurn())
+            "hotbar 8 reveals a concealed trap in view")
+        assertEqual(world:getComponent(playerId, "Stats").current.energy, energyBefore,
+            "探查 consumes no energy")
+        assertEqual(ability.cooldowns.search, nil, "探查 never starts a cooldown")
+        assertEqual(turn.currentPhase, "enemy", "search follows the ordinary player-turn path")
+        assertEqual(turn.turnCount, beforeTurns, "the turn counter advances after enemy processing")
+        assertTrue(turn:endEnemyTurn())
         assertEqual(game.turnSystem.turnCount, beforeTurns + 1, "search advances exactly one turn")
+        assertTrue(game.ruleEngine:canUse(playerId, "search"), "no cooldown blocks the next cast")
         local hpBeforeTrap = world:getComponent(playerId, "Stats").current.hp
         assertTrue(game.inputSystem:handleMove({dx = 1, dy = 0}), "stepping on the trap should use movement")
         assertTrue(world:getComponent(playerId, "Stats").current.hp < hpBeforeTrap,
@@ -633,13 +618,12 @@ return function(register)
             if object.id == "oak_hidden_door" then door = object; break end
         end
         assertTrue(door and door.hidden, "searching elsewhere does not reveal a distant door")
-        world:setComponent(playerId, "Position", {x = 33, y = 19})
+        -- Six tiles away is outside the old five-tile search radius but inside
+        -- the current seven-tile field of view.
+        world:setComponent(playerId, "Position", {x = 33, y = 20})
         game:getSystem("FogOfWar"):update(world, 0)
-        local searchX, searchY = assert(Layout.target(game, "search"))
-        assertEqual(select(1, Layout.hitTest(game, searchX, searchY)), "search",
-            "the visible mouse control resolves to the search action")
-        env.love.mousepressed(searchX, searchY, 1)
-        assertFalse(door.hidden, "clicking R 探查 reveals the nearby hidden stone door")
+        env.love.mousepressed(searchSlot.x + searchSlot.w / 2, searchSlot.y + searchSlot.h / 2, 1)
+        assertFalse(door.hidden, "clicking the hotbar 探查 slot reveals a hidden stone door in view")
         assertTrue(door.discovered, "door discovery is recorded on the scene object")
         assertTrue(game.story.oakDoorDiscovered, "door discovery is recorded in story state")
         assertEqual(game.turnSystem.currentPhase, "enemy", "mouse search also consumes a normal turn")
@@ -694,7 +678,7 @@ return function(register)
         local door = assert(storyObject(game, "oak_hidden_door"))
         world:setComponent(playerId, "Position", {x = 33, y = 15})
         fog:update(world, 0)
-        assertTrue(game:searchNearby(), "searching beside the hidden door reveals it")
+        assertTrue(castSearch(game), "searching beside the hidden door reveals it")
         assertTrue(turn:endEnemyTurn())
         assertFalse(door.hidden)
         assertTrue(door.discovered)
@@ -774,7 +758,7 @@ return function(register)
         local door = assert(storyObject(game, "oak_hidden_door"))
         world:setComponent(playerId, "Position", {x = 33, y = 15})
         fog:update(world, 0)
-        assertTrue(game:searchNearby())
+        assertTrue(castSearch(game))
         assertTrue(turn:endEnemyTurn())
         assertTrue(game.story.oakDoorDiscovered)
 
@@ -960,7 +944,6 @@ return function(register)
             {name = "oak_body", width = 32, height = 24},
             {name = "oak_trap", width = 16, height = 16},
             {name = "oak_letter", width = 16, height = 16},
-            {name = "oak_search", width = 16, height = 16},
         }
         for _, asset in ipairs(assets) do
             local width, height = readPngSize("src/assets/story/" .. asset.name .. ".png")

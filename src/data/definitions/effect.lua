@@ -9,6 +9,7 @@ local EffectType = {
     BUFF = "buff",
     DEBUFF = "debuff",
     KNOCKBACK = "knockback",
+    SEARCH = "search",
 }
 
 -- Damage types
@@ -146,6 +147,15 @@ return {
             },
             damageType = DamageType.PHYSICAL,
             chance = 0.5,
+        }),
+
+        -- Utility search: main.lua reveals visible traps and hidden doors on
+        -- the synchronous SearchRequest event.
+        search_area = createEffectDefinition({
+            id = "search_area",
+            name = "Search",
+            description = "Reveals traps and hidden doors within the current field of view",
+            type = EffectType.SEARCH,
         }),
 
         -- Greatsword attacks; primary damage is scaled by the ordered RuleEngine pipeline.

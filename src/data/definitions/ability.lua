@@ -327,6 +327,25 @@ return {
             effectAreaFunc = singleTargetAreaFunc,
         }),
 
+        search = createAbilityDefinition({
+            id = "search",
+            name = "探查",
+            description = "探查当前视野内的陷阱与隐藏门。无冷却，不消耗精力。",
+            mode = AbilityMode.ACTIVATED,
+            cooldown = 0,
+            cost = {},
+            targetType = TargetType.SELF,
+            range = 0,
+            minRange = 0,
+            maxRange = 0,
+            effects = {"search_area"},
+            tags = {"utility", "search"},
+            castImmediately = true,
+            allowEmptyTargets = true,
+            rangeFunc = selfRange,
+            effectAreaFunc = selfRange,
+        }),
+
         gs_step_slash = createAbilityDefinition({
             id = "gs_step_slash",
             name = "前踏斩",

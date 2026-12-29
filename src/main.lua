@@ -2190,24 +2190,15 @@ function game:attackStoryUnit(id)
     return StoryNeutralUnits.isHostile(self.story, id)
 end
 
-function game:searchNearby()
-    -- Keep the HUD click consumed without interrupting the pending action.
-    local input = self.inputSystem
-    if input and (input:isInAimMode() or input.autoMoveActive) then return false end
-    local playerId = self:getPlayerId()
-    local turn = self.turnSystem
+function game:revealVisibleTrapsAndDoors(playerId)
     local position = playerId and self.world:getComponent(playerId, "Position")
-    if not self.story or not position or not turn or not turn:isInputAllowed() then return false end
-    if self.inputSystem and self.inputSystem._checkWaitControl
-        and not self.inputSystem:_checkWaitControl(playerId, "wait") then
-        return false
-    end
-
+    if not position then return {traps = 0, doors = 0} end
     local fog = self:getSystem("FogOfWar")
-    local radius = 5
-    local function nearby(x, y)
-        return math.max(math.abs(position.x - x), math.abs(position.y - y)) <= radius
-            and (not fog or fog:isVisible(x, y))
+    local stats = self.world:getComponent(playerId, "Stats")
+    local fallbackRange = stats and stats.computed and stats.computed.fieldOfView or 8
+    local function inView(x, y)
+        if fog and fog.isVisible then return fog:isVisible(x, y) end
+        return math.max(math.abs(position.x - x), math.abs(position.y - y)) <= fallbackRange
     end
 
     local traps = {}
@@ -2215,48 +2206,65 @@ function game:searchNearby()
         local trap = result.components.Trap
         local trapPos = result.components.Position
         if trap and trap.hidden == true and trap.detected ~= true
-            and not result.components.ShouldDespawn and nearby(trapPos.x, trapPos.y) then
+            and inView(trapPos.x, trapPos.y) then
             traps[#traps + 1] = result.id
         end
     end
-    local door
-    if self.currentMapType == "oak_hollow" then
-        for _, object in ipairs(self.storyScene and self.storyScene.objects or {}) do
-            if object.id == "oak_hidden_door" and object.hidden == true
-                and nearby(object.x, object.y) then
-                door = object
-                break
-            end
+    local doors = {}
+    for _, object in ipairs(self.storyScene and self.storyScene.objects or {}) do
+        if object.door == true and object.hidden == true and inView(object.x, object.y) then
+            doors[#doors + 1] = object
         end
     end
 
-    if not turn:consumePlayerAction({entity = playerId, action = "search"}) then return false end
     for _, entityId in ipairs(traps) do
         local trap = self.world:getComponent(entityId, "Trap")
         if trap then trap.detected = true end
     end
-    if door then
+    for _, door in ipairs(doors) do
         door.hidden = false
         door.discovered = true
-        self.story.oakDoorDiscovered = true
-        local state = self.storyAreaStates and self.storyAreaStates.oak_hollow
-        if state then state.scene = copyTable(self.storyScene) end
+        if door.id == "oak_hidden_door" and self.story then
+            self.story.oakDoorDiscovered = true
+        end
     end
+    if #doors > 0 and self.storyScene then
+        local state = self.storyAreaStates and self.storyAreaStates[self.currentMapType]
+        if state then
+            state.scene = copyTable(self.storyScene)
+            state.mapData = copyMapData(self.storyScene.mapData)
+        end
+    end
+    return {traps = #traps, doors = #doors}
+end
 
-    local found = #traps + (door and 1 or 0)
+function game:handleSearchRequest(data)
+    data = data or {}
+    local result = data.result or {}
+    data.result = result
+    local summary = self:revealVisibleTrapsAndDoors(data.source or data.target)
+    result.success = true
+    result.traps = summary.traps
+    result.doors = summary.doors
+    result.door = summary.doors > 0
+    result.found = summary.traps + summary.doors
     local feedback = self.combatFeedback
     if feedback and feedback.addLog then
-        if found == 0 then
+        if result.found == 0 then
             feedback:addLog("你仔细探查四周，没有发现新的踪迹。")
         else
             local details = {}
-            if #traps > 0 then details[#details + 1] = "铁刺陷阱 " .. #traps .. " 处" end
-            if door then details[#details + 1] = "石门 1 道" end
+            if summary.traps > 0 then
+                details[#details + 1] = "铁刺陷阱 " .. summary.traps .. " 处"
+            end
+            if summary.doors > 0 then
+                details[#details + 1] = "石门 " .. summary.doors .. " 道"
+            end
             feedback:addLog("探查：" .. table.concat(details, "、") .. "。")
         end
     end
     self:updateStoryFocus()
-    return true, {traps = #traps, door = door ~= nil}
+    return result
 end
 
 function game:drinkStoryWell(command)
@@ -2665,7 +2673,6 @@ function love.keypressed(key, scancode, isrepeat)
             return
         end
         if key == "j" then game:openStoryJournal(); return end
-        if key == "r" then game:searchNearby(); return end
         if key == "f" then
             game:updateStoryFocus()
             if game.storyFocus then game:interactStoryObject(game.storyFocus.id) end
@@ -2972,6 +2979,9 @@ function initGameWorld(runId, candidate)
     game.combatFeedback = CombatFeedback.createCombatFeedback(game.world, game.events)
     game.events:on("StoryItemUseRequest", function(data)
         game:handleStoryItemUse(data)
+    end, 0)
+    game.events:on("SearchRequest", function(data)
+        game:handleSearchRequest(data)
     end, 0)
 
     game.events:on("DamageDealt", function() end)

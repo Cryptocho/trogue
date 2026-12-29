@@ -7,6 +7,7 @@ local function createAbilityComponent()
         basic_attack = true,
         gs_step_slash = true,
         dg_ambush = true,
+        search = true,
     }
     return {
         abilities = abilities,

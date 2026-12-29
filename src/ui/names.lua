@@ -92,12 +92,13 @@ Names.BUFF_DESC = {
     dg_bleed_weakness_buff = "闪避与格挡率各降低 7%，格挡值降低 5。",
     dg_parry_buff = "提升格挡几率，成功格挡后反击。",
 }
-Names.SKILL = {basic_attack = "普通攻击"}
+Names.SKILL = {basic_attack = "普通攻击", search = "探查"}
 Names.LIMB = {head = "头部", leftArm = "左臂", rightArm = "右臂", leftLeg = "左腿", rightLeg = "右腿"}
 Names.SKILL_ICONS = {
     basic_attack = "skill_basic_attack.png", gs_step_slash = "skill_step_slash.png",
     gs_heavy_cleave = "skill_heavy_cleave.png", gs_stance = "skill_gs_stance.png",
     gs_wolf_leap = "skill_wolf_leap.png", gs_brutal_training = "skill_brutal_training.png",
+    search = "skill_search.png",
 }
 for id, name in pairs(Trees.names) do
     Names.SKILL[id] = name
