@@ -2,6 +2,7 @@ local Events = require("src.core.events")
 local Coordinates = require("src.core.coordinates")
 local ForestPassage = require("src.core.forest_passage")
 local Terrain = require("src.core.terrain")
+local Timber = require("src.story.timber")
 
 local function equal(actual, expected, message)
     if actual ~= expected then
@@ -35,7 +36,7 @@ local function makeForest(rows, storyMode)
     game.churchEntrancePos = assert(map.entrancePos)
     game.villageEntrancePos = assert(map.villageEntrancePos)
     if storyMode then
-        game.story = {area = "forest", phase = "camp", panel = nil}
+        game.story = {area = "forest", phase = "camp", panel = nil, timber = Timber.create()}
         game.storyScene = {objects = {}}
     end
     game.playerId = world:spawn({

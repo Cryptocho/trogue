@@ -48,9 +48,13 @@ return function(register)
             assertEqual(loaded[id], content.prototypes[id], "PrototypeManager must load " .. id)
         end
         assertEqual(entities.goblin.Actor.prototypeId, "goblin")
+        assertEqual(entities.rat.Actor.xpReward, 10)
+        assertEqual(entities.goblin.Actor.xpReward, 25)
+        assertEqual(entities.orc.Actor.xpReward, 45)
         assertEqual(entities.bandit_archer_a.Weapon.weaponId, "shortbow")
         assertEqual(entities.bandit_barha.Stats.max.hp, 140)
         assertEqual(entities.mad_blue_wolf.Actor.isBoss, true)
+        assertEqual(entities.mad_blue_wolf.Actor.xpReward, 150)
     end)
 
     register("combat plugins expose raw weapon gear and install on fresh engines", function()

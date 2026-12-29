@@ -47,7 +47,7 @@ local function arriveStoryForest(game)
     game.story.pendingTravelFrom = "village"
     local arrived, reason = game:arriveStoryArea("convoy")
     assert(arrived, reason)
-    game.story.jobStatus = "marked"
+    game.story.timber.jobStatus = "marked"
     game.story.pendingTravelArea = "forest"
     game.story.pendingTravelCostMinutes = 60
     game.story.pendingTravelFrom = "convoy"
@@ -329,7 +329,7 @@ return function(register)
         local arrived, reason = game:arriveStoryArea("convoy")
         assert(arrived, reason)
         assert(not findWolfHint(game), "the convoy must not reveal the forest direction")
-        game.story.jobStatus = "marked"
+        game.story.timber.jobStatus = "marked"
         game.story.pendingTravelArea = "forest"
         game.story.pendingTravelCostMinutes = 60
         game.story.pendingTravelFrom = "convoy"

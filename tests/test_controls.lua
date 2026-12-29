@@ -27,6 +27,8 @@ local function countRandomDraws(run)
 end
 
 local Terrain = require("src.core.terrain")
+local StarterLoadout = require("src.story.starter_loadout")
+local InventorySystem = require("src.systems.inventory_system")
 
 local function makeTerrain(width, height)
     local rows = {}
@@ -255,9 +257,14 @@ local function createChurchGame()
     local prototypes = require("src.utils.prototype").createPrototypeManager(world)
     prototypes:load("src.data.prototypes.entities")
     local player = prototypes:spawn("player", {Position = {x = 20, y = 7}})
-    world:getComponent(player, "Ability").abilities.gs_wolf_leap = true
     local rules = require("src.core.rule_engine").createRuleEngine(world, world.eventBus)
-    require("src.core.greatsword").register(rules)
+    require("src.content.weapons.greatsword.plugin").install(rules)
+    require("src.content.weapons.dagger.plugin").install(rules)
+    local inventory = copyMethods(InventorySystem)
+    world:addSystem(inventory)
+    inventory:setRuleEngine(rules)
+    assert(inventory:initializePlayerLoadout(player, StarterLoadout))
+    world:getComponent(player, "Ability").abilities.gs_wolf_leap = true
     local map = assert(loadfile("src/systems/map_renderer.lua", "t", env))()
     map.init = nil -- Skip GPU resources; load the real collision grid.
     map:loadMap(require("src.utils.map_generator").generateMap("church", 30, 32))
@@ -487,9 +494,7 @@ return function(register)
         for _, pollFirst in ipairs({false, true}) do
             local game, callbacks, trace = createChurchGame()
             local world, player = game.world, game.playerId
-            local inventory = copyMethods(require("src.systems.inventory_system"))
-            world:addSystem(inventory)
-            inventory:setRuleEngine(game.inputSystem.ruleEngine)
+            local inventory = assert(game:getSystem("InventorySystem"))
             local bag = world:getComponent(player, "Inventory")
             local before = inventory:getTotalUsed(bag)
             for _ = 1, 2 do

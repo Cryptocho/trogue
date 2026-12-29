@@ -231,10 +231,11 @@ local function hud(v)
         Skin.drawSoftPlate(34, by, 476, 58, 0.95)
         text(balance(story), 58, by + 15, 436, 22, P.brassHi, 'left', true)
     end
-    if game.storyVictoryUntil and game.storyClock < game.storyVictoryUntil then
+    local actor = game.storyVictoryActor
+    if actor and game.storyVictoryUntil and game.storyClock < game.storyVictoryUntil then
         Skin.drawSoftPlate(902, 14, 756, 92, 1)
-        Skin.drawArt('boss', 958, 26)
-        text('已击败狂怒蓝狼', 1024, 38, 560, 37, P.focus, 'center', true)
+        if actor.bossEmblem then Skin.drawArt(actor.bossEmblem, 958, 26) end
+        text('已击败' .. Names.actorLabel(actor), 1024, 38, 560, 37, P.focus, 'center', true)
     end
 end
 
@@ -480,7 +481,8 @@ local function atlas(v)
             if i == (v.hover or panel.selected) then target = route.destination end
         end
     end
-    if story.jobStatus and story.jobStatus ~= 'not_started' and story.jobStatus ~= 'requested' then
+    if story.timber.jobStatus and story.timber.jobStatus ~= 'not_started'
+        and story.timber.jobStatus ~= 'requested' then
         known.convoy = true
     end
     if story.wolfTrailKnown or story.noteRead then known.forest = true end

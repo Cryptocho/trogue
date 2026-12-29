@@ -199,6 +199,8 @@ return function(register)
         local drag = assert(session.drag, "shop starts the drag before F1 opens")
         local mx, my = session.mx, session.my
         love.keypressed("f1")
+        love.keypressed("down")
+        equal(game.shopSession, session, "F1 keyboard navigation cannot replace the open warehouse")
         love.mousemoved(target.x + 20, target.y + 20)
         love.mousereleased(target.x + 20, target.y + 20, 1)
         equal(session.mx, mx, "mouse motion does not reach the shop")

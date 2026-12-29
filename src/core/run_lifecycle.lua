@@ -3,7 +3,6 @@
 
 local RunLifecycle = {}
 
-local BOSS_PROTOTYPE_ID = "mad_blue_wolf"
 local TERMINAL_STATES = {gameover = true, victory = true}
 
 local function isFiniteNumber(value)
@@ -36,10 +35,20 @@ local function copySummary(summary)
 end
 
 local function isBoss(actor)
-    if type(actor) ~= "table" then return false end
-    if actor.isBoss == true then return true end
-    return normalizedId(actor.prototypeId) == BOSS_PROTOTYPE_ID
-        or normalizedId(actor.id) == BOSS_PROTOTYPE_ID
+    return type(actor) == "table" and actor.isBoss == true
+end
+
+local function snapshotTable(tableValue)
+    local snapshot = {}
+    for key, value in pairs(tableValue) do snapshot[key] = value end
+    return snapshot
+end
+
+local function restoreTable(tableValue, snapshot)
+    for key in pairs(tableValue) do
+        if snapshot[key] == nil then tableValue[key] = nil end
+    end
+    for key, value in pairs(snapshot) do tableValue[key] = value end
 end
 
 local function createRunLifecycle(game, world, eventBus, options)
@@ -54,7 +63,7 @@ local function createRunLifecycle(game, world, eventBus, options)
     }
     local playerId = options.playerId or game.playerId
     local initializer = options.initializeFreshRun
-    local unsubscribe = nil
+    local unsubscribers = {}
     local handledDeaths = {}
     local continued = false
     local lastTurnCount = 0
@@ -141,7 +150,17 @@ local function createRunLifecycle(game, world, eventBus, options)
         if actor and not isPlayer then
             game.enemiesKilled = math.max(0, math.floor(tonumber(game.enemiesKilled) or 0)) + 1
         end
-        if isBoss(actor) then game.bossDefeated = true end
+        if isBoss(actor) then
+            game.bossDefeated = true
+            game.storyVictoryActor = actor
+            if game.bossSpawn
+                and (game.bossSpawn.entity == entityId or game.bossSpawn.entityId == entityId) then
+                game.bossSpawn.entity, game.bossSpawn.entityId = nil, nil
+            end
+            if game.story then
+                game.storyVictoryUntil = (game.storyClock or 0) + 2.5
+            end
+        end
 
         if isPlayer then
             if game.gameState ~= "gameover" then
@@ -152,13 +171,9 @@ local function createRunLifecycle(game, world, eventBus, options)
                 refreshTerminalCounters()
             end
         elseif isBoss(actor) then
-            if game.story then
-                -- M5's wolf is an optional encounter, not a terminal victory.
-                -- The story banner is transient and the player keeps exploring.
-                game.storyVictoryUntil = (game.storyClock or 0) + 2.5
-            elseif game.gameState == "playing" then
+            if not game.story and game.gameState == "playing" then
                 enterTerminalState("victory")
-            else
+            elseif TERMINAL_STATES[game.gameState] then
                 refreshTerminalCounters()
             end
         elseif TERMINAL_STATES[game.gameState] then
@@ -166,16 +181,23 @@ local function createRunLifecycle(game, world, eventBus, options)
         end
     end
 
+    local function captureDyingActor(data)
+        if type(data) ~= "table" or data.actor ~= nil or data.entity == nil then return end
+        data.actor = getComponent(getWorld(), data.entity, "Actor")
+    end
+
     local function bindEvents(events)
-        if unsubscribe then
-            pcall(unsubscribe)
-            unsubscribe = nil
-        end
+        for _, unsubscribe in ipairs(unsubscribers) do pcall(unsubscribe) end
+        unsubscribers = {}
         lifecycle.events = events
         if events and type(events.on) == "function" then
+            -- EntityDied consumers at priority 5000 may despawn the entity.
+            -- Preserve its Actor before that happens; the lifecycle then
+            -- resolves the actual boss identity after progression listeners.
+            unsubscribers[#unsubscribers + 1] = events:on("EntityDied", captureDyingActor, 4000)
             -- Progression is registered at the default priority. Snapshot after
             -- its EntityDied listener so a same-event level-up is included.
-            unsubscribe = events:on("EntityDied", onEntityDied, 10000)
+            unsubscribers[#unsubscribers + 1] = events:on("EntityDied", onEntityDied, 10000)
         end
     end
 
@@ -220,9 +242,21 @@ local function createRunLifecycle(game, world, eventBus, options)
         if not TERMINAL_STATES[game.gameState] then return false, "restart is only available after a run ends" end
         if type(initializer) ~= "function" then return false, "fresh-run initializer is not configured" end
 
+        local snapshotRun = options.snapshotRunState or snapshotTable
+        local restoreRun = options.restoreRunState or restoreTable
+        local previous = snapshotRun(game)
+        local function rollback()
+            restoreRun(game, previous)
+        end
         local ok, result, detail = pcall(initializer, game)
-        if not ok then return false, tostring(result) end
-        if result == false then return false, detail or "fresh-run initialization failed" end
+        if not ok then
+            rollback()
+            return false, tostring(result)
+        end
+        if result == false then
+            rollback()
+            return false, detail or "fresh-run initialization failed"
+        end
 
         local runtime = type(result) == "table" and result or {}
         if runtime.world then game.world = runtime.world end
@@ -238,6 +272,8 @@ local function createRunLifecycle(game, world, eventBus, options)
         lastLevel = 1
         game.enemiesKilled = 0
         game.bossDefeated = false
+        game.storyVictoryActor = nil
+        game.storyVictoryUntil = nil
         game.gameState = "playing"
         bindEvents(runtime.events or game.events or lifecycle.events)
         resolvePlayerId()

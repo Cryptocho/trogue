@@ -131,15 +131,18 @@ return function(register)
     register("voice variants follow panel context and a panel speaks once without overlap", function()
         assert(Audio.voiceForPanel({panel = {context = "church_omi"}, building = true})
             == "church_omi_building")
-        assert(Audio.voiceForPanel({panel = {context = "church_met"}, reportType = "timber"})
+        assert(Audio.voiceForPanel({panel = {context = "church_met"}, timber = {reportType = "timber"}})
             == "church_met_timber")
-        assert(Audio.voiceForPanel({panel = {context = "elder_followup"}, jobStatus = "marked"})
+        assert(Audio.voiceForPanel({panel = {context = "elder_followup"}}) == "elder_followup")
+        assert(Audio.voiceForPanel({panel = {context = "elder_followup"}, timber = {reportType = "news"}})
+            == "elder_followup_news")
+        assert(Audio.voiceForPanel({panel = {context = "elder_followup"}, timber = {jobStatus = "marked"}})
             == "elder_followup_marked")
-        assert(Audio.voiceForPanel({panel = {context = "carpenter_request"}, jobStatus = "marked"})
+        assert(Audio.voiceForPanel({panel = {context = "carpenter_request"}, timber = {jobStatus = "marked"}})
             == "carpenter_request_marked")
         assert(Audio.voiceForPanel({panel = {context = "carpenter_news_confirm", portrait = "guard"},
             wolfTrailKnown = true}) == "guard_report_claw")
-        assert(Audio.voiceForPanel({panel = {context = "carpenter_reported"}, reportType = "timber"})
+        assert(Audio.voiceForPanel({panel = {context = "carpenter_reported"}, timber = {reportType = "timber"}})
             == "carpenter_timber")
         assert(Audio.voiceForPanel({panel = {context = "omi_answer_short"}}) == "omi_answer_short")
         assert(Audio.voiceForPanel({panel = {context = "elder_scripture"}}) == "elder_scripture")
@@ -148,7 +151,7 @@ return function(register)
 
         local scripture = Prologue.create()
         scripture.panel = nil
-        scripture.jobStatus = "requested"
+        scripture.timber.jobStatus = "requested"
         scripture.wolfTrailKnown = true
         assert(scripture:interact("elder") == nil)
         assert(scripture.panel.context == "elder_scripture")
@@ -304,6 +307,17 @@ return function(register)
             audio:update(game, 30)
             assert(count(created, fx("distant"), "plays") == 1,
                 "a visible boss silences the distant wolf cue")
+            game.visibleBoss = nil
+            game.bossDefeated = true
+            game.story.wolfDefeated = false
+            audio:update(game, 4.5)
+            assert(count(created, fx("distant"), "plays") == 2,
+                "defeating a different boss must not silence the wolf")
+            game.bossDefeated = false
+            game.story.wolfDefeated = true
+            audio:update(game, 30)
+            assert(count(created, fx("distant"), "plays") == 2,
+                "defeating the wolf silences the distant cue")
             game.story.area = "church"
             audio:update(game, 1)
             assert(sourceFor(created, fx("church_bed")).looping)

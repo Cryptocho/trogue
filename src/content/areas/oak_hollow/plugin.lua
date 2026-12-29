@@ -79,6 +79,63 @@ local function bodyObject(id, index, x, y, loot)
     }
 end
 
+local function bodyLootResult(story, text)
+    story.panel = {
+        kind = "inspect",
+        title = "村民尸体",
+        text = text,
+        choices = {{id = "close", label = "离开"}},
+        selected = 1,
+        context = "oak_body_loot_result",
+    }
+end
+
+local function searchBody(story, id, ctx)
+    local scene = ctx and ctx.scene
+    local body
+    for _, object in ipairs(scene and scene.objects or {}) do
+        if object.id == id then body = object; break end
+    end
+    if not body or not body.loot then return false end
+    if body.lootClaimed then
+        bodyLootResult(story, "这具尸体已经搜过，身上没有剩下的东西。")
+        return true
+    end
+    if not ctx or type(ctx.giveItems) ~= "function" then
+        bodyLootResult(story, "你一时无法收好遗物；尸体上的东西仍未被动过。")
+        return true
+    end
+
+    local itemIds = {body.loot.gear}
+    if body.loot.letter then itemIds[#itemIds + 1] = "quest_solby_letter" end
+    local ok, result = ctx.giveItems(itemIds)
+    if not ok then
+        local text
+        if result == "no_space" then
+            text = "背包放不下这些遗物。尸体上的物品和金币都还留着；腾出空间后可以再搜一次。"
+        elseif result == "unknown_item" then
+            text = "遗物的保存方式出了问题；尸体上的东西仍未被动过。"
+        else
+            text = "你一时无法收好遗物；尸体上的东西仍未被动过。"
+        end
+        bodyLootResult(story, text)
+        return true
+    end
+
+    local gear = result[1]
+    story.gold = (story.gold or 0) + (body.loot.gold or 0)
+    body.lootClaimed = true
+    if ctx.playCue then ctx.playCue("loot") end
+
+    local level = gear.level or body.loot.level or 1
+    local gearName = require("src.ui.names").item(gear.id)
+    local message = "你从尸体上找到" .. gearName .. "（Lv." .. tostring(level) .. "）和 "
+        .. tostring(body.loot.gold or 0) .. " G。"
+    if body.loot.letter then message = message .. " 还找到了一封索尔比的书信，已经放进背包。" end
+    bodyLootResult(story, message)
+    return true
+end
+
 local function bodyInteraction(id)
     return {
         title = "村民尸体",
@@ -87,8 +144,8 @@ local function bodyInteraction(id)
         choices = {
             {
                 id = "search_body", label = "搜查遗物",
-                onChoose = function()
-                    return {type = "oak_body_loot", bodyId = id}
+                onChoose = function(story, _, ctx)
+                    return searchBody(story, id, ctx)
                 end,
             },
             {id = "close", label = "离开"},

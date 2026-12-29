@@ -3,9 +3,12 @@
 
 local Config = require("src.config")
 local Coordinates = require("src.core.coordinates")
+local Content = require("src.core.content")
+local Presentation = require("src.ui.content_presentation")
 local Viewport = require("src.ui.viewport")
 local ItemDef = require("src.data.definitions.item")
 
+local PREVIEW_TARGETS = Presentation.collect(Content.get().plugins, "previewTargets")
 local MISSING_SPRITE = {}
 
 
@@ -533,15 +536,16 @@ function RenderSystem:drawAimPreview(
         end
         return
     end
-    if abilityId == "gs_step_slash" then
-        local hostile = false
-        for _, id in ipairs(self.world:getSpatialHash():getAt(tileX, tileY) or {}) do
-            if self.world:getComponent(id, "Actor") then hostile = true; break end
+    local adjust = PREVIEW_TARGETS[abilityId]
+    if adjust then
+        local hasActor = false
+        local spatialHash = self.world.getSpatialHash and self.world:getSpatialHash()
+        for _, id in ipairs(spatialHash and spatialHash:getAt(tileX, tileY) or {}) do
+            if self.world:getComponent(id, "Actor") then hasActor = true; break end
         end
-        if not hostile then
-            -- The selected square is a step, not the centre of the strike.
-            local dx, dy = tileX - sx, tileY - sy
-            sx, sy, tileX, tileY = tileX, tileY, tileX + dx, tileY + dy
+        local nextSx, nextSy, nextTx, nextTy = adjust(sx, sy, tileX, tileY, hasActor)
+        if nextSx ~= nil then
+            sx, sy, tileX, tileY = nextSx, nextSy, nextTx, nextTy
         end
     end
     local advance = abilityDef.attackMetadata and abilityDef.attackMetadata.advanceTiles

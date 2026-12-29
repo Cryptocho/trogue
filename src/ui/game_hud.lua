@@ -4,6 +4,7 @@ local Layout = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
 local Names = require("src.ui.names")
 local Content = require("src.core.content")
+local Presentation = require("src.ui.content_presentation")
 local Viewport = require("src.ui.viewport")
 local Ability = require("src.data.definitions.ability")
 local Items = require("src.data.definitions.item")
@@ -12,6 +13,7 @@ local Hostility = require("src.core.hostility")
 local P, text = Skin.PAL, Skin.text
 
 local GameHUD = {BUFF_ICONS = Names.BUFF_ICONS}
+local HOTBAR_INDICATORS = Presentation.collect(Content.get().plugins, "hotbarIndicators")
 
 local function abilityDefinition(engine, id)
     local runtime = engine and engine.getAbilityDef and engine:getAbilityDef(id)
@@ -76,9 +78,13 @@ local function drawObjective(g, game)
     local village = game.currentMapType == "village"
     local area = Content.get().areas[game.currentMapType]
     local location = (area and area.name) or (church and "教堂" or (village and "索尔比" or "森林"))
+    local bossId = game.visibleBoss and (game.visibleBoss.id or game.visibleBoss.entity)
+    local bossActor = bossId and game.world:getComponent(bossId, "Actor") or game.storyVictoryActor
+    local bossName = bossActor and Names.actorLabel(bossActor)
+        or (game.visibleBoss and game.visibleBoss.name) or "首领"
     local goal = church and "走向出口，返回森林" or (village and "在篝火旁稍作休整" or
-        (game.bossDefeated and "蓝狼已伏，继续探索" or
-        (game.visibleBoss and "击败狂怒蓝狼" or "追踪林中的狂怒蓝狼")))
+        (game.bossDefeated and bossName .. "已伏，继续探索" or
+        (game.visibleBoss and "击败" .. bossName or "追踪首领")))
     Skin.drawSoftPlate(box.x, box.y, 336, box.h, 0.64)
     text(g, location, box.x + 18, box.y + 12, 100, 20, P.brassHi, "left", true)
     text(g, goal, box.x + 18, box.y + 44, box.w - 36, 24, P.text, "left", true)
@@ -96,14 +102,16 @@ local function drawStatusList(g, active, x, y, w)
     end
 end
 
-local function drawBoss(g, world, id)
+local function drawBoss(g, world, id, visibleBoss)
+    local actor = world:getComponent(id, "Actor")
     local stats = world:getComponent(id, "Stats") or {}
     local current, maximum = stats.current or {}, stats.max or {}
     local box = Layout.BOSS
     local x, y, w = box.x, box.y, box.w
     Skin.drawSoftPlate(x, y, w, box.h, 0.92)
-    Skin.drawArt("boss", x + 10, y + 6)
-    text(g, Names.actor("mad_blue_wolf"), x + 86, y + 10, 170, 28, P.text, "left", true)
+    if actor and actor.bossEmblem then Skin.drawArt(actor.bossEmblem, x + 10, y + 6) end
+    text(g, actor and Names.actorLabel(actor) or (visibleBoss and visibleBoss.name) or "首领",
+        x + 86, y + 10, 170, 28, P.text, "left", true)
     text(g, string.format("%d / %d", current.hp or 0, maximum.hp or 1), x + w - 192,
         y + 12, 168, 24, P.text, "right", true)
     local active = Names.statuses(world:getComponent(id, "Buffs"))
@@ -212,7 +220,7 @@ local function drawInspect(g, game, playerId)
         end
     end
     marginalia(box.x, box.y, box.w, 136 + math.ceil(#active / 2) * 41 + (#injured > 0 and 36 or 0))
-    text(g, Names.ACTOR[actor.prototypeId] or actor.displayName or "敌人",
+    text(g, Names.actorLabel(actor),
         x, y, 228, 26, P.text)
     text(g, boss and "首领" or "生命  " .. stats.hp, x + 220, y + 3, w - 220, 22, P.brassHi, "right")
     Skin.drawArt("sprig", x, y + 31, 1, 0.60)
@@ -297,7 +305,6 @@ end
 local function drawHotbar(g, game, ability, playerId, mx, my)
     local selected = game.inputSystem and game.inputSystem:getPendingAbility() or game.selectedAbility
     local buffs = game.world:getComponent(playerId, "Buffs")
-    local grip = buffs and buffs.activeBuffs and buffs.activeBuffs.gs_grip_buff
     for index, id in ipairs(ability.hotbar or {}) do
         local icon = Names.SKILL_ICONS[id]
         local slot = Layout.hotbarSlot(index)
@@ -334,7 +341,8 @@ local function drawHotbar(g, game, ability, playerId, mx, my)
                     fill(g, x + 2, slot.y + 59, stride - 8, 6, i <= charges and P.focus or P.mp)
                 end
             end
-            if id == "gs_grip" and grip then
+            local indicatorBuff = HOTBAR_INDICATORS[id]
+            if indicatorBuff and buffs and buffs.activeBuffs and buffs.activeBuffs[indicatorBuff] then
                 fill(g, slot.x + 11, slot.y + 60, 50, 5, P.good)
             end
             if active or hovered then Skin.drawFocusRing(slot.x, slot.y, slot.w, active and "cursor" or "hover") end
@@ -380,7 +388,8 @@ local function drawRunEnd(g, game)
     local b = Layout.END_CARD
     local s = (game.runLifecycle and game.runLifecycle:getTerminalSnapshot()) or game.runSummary or {}
     local won = game.gameState == "victory"
-    local endText = "狂怒蓝狼已倒下"
+    local winner = game.storyVictoryActor
+    local endText = winner and (Names.actorLabel(winner) .. "已倒下") or "首领已倒下"
     if not won then
         endText = "你倒下了"
         local summary = game.story and type(game.story.summary) == "function"
@@ -431,7 +440,7 @@ local function draw(game)
     -- rest of the combat HUD without showing the old forest-only wolf quest.
     if not game.story then drawObjective(g, game) end
     drawLog(g, game.combatFeedback)
-    if game.visibleBoss then drawBoss(g, game.world, game.visibleBoss.id) end
+    if game.visibleBoss then drawBoss(g, game.world, game.visibleBoss.id, game.visibleBoss) end
     if not modal then drawInspect(g, game, id) end
     drawConsole(g, game, id, mx, my)
     return true

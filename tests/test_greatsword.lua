@@ -1,7 +1,11 @@
 local AbilityDef = require("src.data.definitions.ability")
 local EffectDef = require("src.data.definitions.effect")
-local AbilityComponent = require("src.components.ability")
-local Greatsword = require("src.core.greatsword")
+local BuffDef = require("src.data.definitions.buff")
+local cloneDefinition = require("src.core.definition_copy").clone
+local SkillTrees = require("src.data.skill_trees")
+local StarterLoadout = require("src.story.starter_loadout")
+local Greatsword = require("src.content.weapons.greatsword.plugin")
+local GreatswordDefs = require("src.content.weapons.greatsword.definitions")
 local ECS = require("src.core.ecs")
 local Terrain = require("src.core.terrain")
 local EventBus = require("src.core.events")
@@ -54,7 +58,9 @@ local function makeEngine(width, height)
         hooks = {},
         relocations = {},
         removedBuffs = {},
-        effects = {},
+        effects = cloneDefinition(EffectDef.builtin),
+        abilities = cloneDefinition(AbilityDef.builtin),
+        buffs = cloneDefinition(BuffDef.builtin),
     }
     function engine:registerAbilityHooks(abilityId, hooks)
         self.hooks[abilityId] = hooks
@@ -90,7 +96,7 @@ local function makeEngine(width, height)
         return {hit = true, target = targetId, actualDamage = 1, newHealth = 1}
     end
 
-    Greatsword.register(engine)
+    Greatsword.install(engine)
     return engine, terrain, events
 end
 
@@ -130,14 +136,13 @@ local function withRandom(value, callback)
 end
 
 local function copyAbilityComponent()
-    local component = {abilities = {}, cooldowns = {}, hotbar = {}}
-    for abilityId, unlocked in pairs(AbilityComponent.abilities) do
-        if unlocked then component.abilities[abilityId] = true end
-    end
-    for index, abilityId in ipairs(AbilityComponent.hotbar) do
-        component.hotbar[index] = abilityId
-    end
-    return component
+    local abilities = cloneDefinition(StarterLoadout.abilities)
+    return {
+        abilities = abilities,
+        cooldowns = {},
+        charges = {},
+        hotbar = SkillTrees.hotbar("greatsword", abilities),
+    }
 end
 return function(register)
     register("Greatsword definitions expose the complete tree, fixed slots, and exact aim areas", function()
@@ -148,16 +153,22 @@ return function(register)
             "gs_heavy_lunge", "gs_grip",
         }
         for _, id in ipairs(ids) do
-            assertTrue(AbilityDef.builtin[id] ~= nil, "missing ability " .. id)
+            local definition = id == "basic_attack" and AbilityDef.builtin[id] or GreatswordDefs.abilities[id]
+            assertTrue(definition ~= nil, "missing ability " .. id)
         end
 
         local basic = AbilityDef.builtin.basic_attack
-        local step = AbilityDef.builtin.gs_step_slash
-        local heavy = AbilityDef.builtin.gs_heavy_cleave
-        local stance = AbilityDef.builtin.gs_stance
-        local leap = AbilityDef.builtin.gs_wolf_leap
-        local passive = AbilityDef.builtin.gs_brutal_training
+        local step = GreatswordDefs.abilities.gs_step_slash
+        local heavy = GreatswordDefs.abilities.gs_heavy_cleave
+        local stance = GreatswordDefs.abilities.gs_stance
+        local leap = GreatswordDefs.abilities.gs_wolf_leap
+        local passive = GreatswordDefs.abilities.gs_brutal_training
 
+        assertEqual(AbilityDef.create({id = "generic_attack"}).greatswordAttack, nil,
+            "the shared ability factory does not carry greatsword-specific state")
+        assertEqual(step.greatswordAttack, nil)
+        assertTrue(step.attackMetadata.greatswordAttack,
+            "greatsword attack metadata remains plugin-owned")
         assertEqual(basic.hotbarSlot, 1)
         assertEqual(step.hotbarSlot, 2)
         assertEqual(heavy.hotbarSlot, 3)
@@ -185,18 +196,18 @@ return function(register)
         assertEqual(step.cost.energy, 10)
         assertEqual(heavy.cooldown, 5)
         assertEqual(heavy.cost.energy, 12)
-        assertEqual(basic.effects[1], "gs_basic_damage")
-        assertEqual(basic.attackMetadata.damageFormula.basePercent, 1.0)
+        assertEqual(basic.effects[1], "weapon_attack_damage")
+        assertEqual(basic.attackMetadata, nil, "the shared attack does not depend on greatsword metadata")
         assertEqual(step.effects[1], "gs_step_slash_damage")
         assertEqual(step.attackMetadata.damageFormula.basePercent, 0.2)
-        assertEqual(EffectDef.builtin.gs_step_slash_damage.valueFormula.basePercent, 0.2)
+        assertEqual(GreatswordDefs.effects.gs_step_slash_damage.valueFormula.basePercent, 0.2)
         assertEqual(step.attackMetadata.damageFormula.statScaling[1].multiplier, 2)
         assertEqual(step.attackMetadata.knockbackChance.base, 0.40)
         assertEqual(step.attackMetadata.knockbackChance.multiplier, 0.02)
         assertEqual(heavy.effects[1], "gs_heavy_cleave_damage")
         assertEqual(heavy.attackMetadata.damageFormula.basePercent, 0.5)
-        assertEqual(AbilityDef.builtin.gs_heavy_cleave.effects[1], "gs_heavy_cleave_damage")
-        assertEqual(EffectDef.builtin.gs_heavy_cleave_damage.valueFormula.basePercent, 0.5)
+        assertEqual(GreatswordDefs.abilities.gs_heavy_cleave.effects[1], "gs_heavy_cleave_damage")
+        assertEqual(GreatswordDefs.effects.gs_heavy_cleave_damage.valueFormula.basePercent, 0.5)
         assertEqual(heavy.attackMetadata.damageFormula.statScaling[1].multiplier, 3)
         assertEqual(heavy.attackMetadata.bleedDuration, 3)
         assertEqual(stance.attackMetadata.duration, 15)
@@ -207,11 +218,11 @@ return function(register)
         assertEqual(stance.attackMetadata.thirdAttackEvery, 3)
         assertEqual(stance.attackMetadata.cleaveDamageScale, 0.75)
         assertEqual(stance.attackMetadata.cleaveTargetLimit, 5)
-        assertEqual(AbilityDef.builtin.gs_lunge.maxRange, 2)
-        assertEqual(AbilityDef.builtin.gs_heavy_lunge.maxRange, 3)
-        assertEqual(AbilityDef.builtin.gs_wolf_slash.hotbarSlot, 6)
-        assertEqual(AbilityDef.builtin.gs_heavy_lunge.hotbarSlot, 6)
-        assertEqual(AbilityDef.builtin.gs_grip.hotbarSlot, 7)
+        assertEqual(GreatswordDefs.abilities.gs_lunge.maxRange, 2)
+        assertEqual(GreatswordDefs.abilities.gs_heavy_lunge.maxRange, 3)
+        assertEqual(GreatswordDefs.abilities.gs_wolf_slash.hotbarSlot, 6)
+        assertEqual(GreatswordDefs.abilities.gs_heavy_lunge.hotbarSlot, 6)
+        assertEqual(GreatswordDefs.abilities.gs_grip.hotbarSlot, 7)
         assertTrue(leap.requiresLineOfSight)
         assertTrue(leap.requiresPassableTarget)
         assertTrue(leap.allowEmptyTargets, "Wolf Leap is a movement cast with no entity target")
@@ -410,7 +421,7 @@ return function(register)
         local stanceHook = heavyEngine.hooks.gs_stance
         assertEqual(stanceHook.resolveTargets(heavyEngine, {source = player})[1], player)
         stanceHook.onCastComplete(heavyEngine, {
-            source = player, abilityId = "gs_stance", ability = AbilityDef.builtin.gs_stance,
+            source = player, abilityId = "gs_stance", ability = GreatswordDefs.abilities.gs_stance,
         }, {})
         assertEqual(heavyEngine.removedBuffs[1].buffId, "gs_stance_light_buff")
         assertEqual(#applied, 2)
@@ -425,7 +436,7 @@ return function(register)
         local lightApplied = {}
         lightEngine.events:on("BuffApplyRequest", function(data) lightApplied[#lightApplied + 1] = data end)
         lightEngine.hooks.gs_stance.onCastComplete(lightEngine, {
-            source = lightPlayer, abilityId = "gs_stance", ability = AbilityDef.builtin.gs_stance,
+            source = lightPlayer, abilityId = "gs_stance", ability = GreatswordDefs.abilities.gs_stance,
         }, {})
         assertEqual(lightEngine.removedBuffs[1].buffId, "gs_stance_heavy_buff")
         assertEqual(lightApplied[2].buffId, "gs_stance_light_buff")
@@ -524,7 +535,7 @@ return function(register)
             Buffs = {activeBuffs = {}},
         })
         local rules = RuleEngineModule.createRuleEngine(world, events)
-        Greatsword.register(rules)
+        Greatsword.install(rules)
         local controls = 0
         events:on("ActionControlResolved", function() controls = controls + 1 end)
         local occupant = world:spawn({Position = {x = 4, y = 2}})
@@ -618,7 +629,8 @@ return function(register)
             },
             Buffs = {activeBuffs = {}},
         })
-        RuleEngineModule.createRuleEngine(world, events)
+        local rules = RuleEngineModule.createRuleEngine(world, events)
+        Greatsword.install(rules)
 
         local lateGrant = true
         events:on("TurnEnd", function()

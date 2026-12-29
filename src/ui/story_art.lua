@@ -481,10 +481,11 @@ end
 
 function Art.drawObject(game, obj, ox, oy, fog, protected)
     local art, story = obj.art, game.story
+    local timber = story.timber
     if art == 'bridge_rail' then return bridgeRail(ox, oy, fog) end
     if art == 'interior_exit' then return end
     if art == 'omi' and intro(game) then return end
-    if art == 'logs' and (story.timberTaken or story.timberHandedIn) then return end
+    if art == 'logs' and (timber.timberTaken or timber.timberHandedIn) then return end
     local drawX, drawY = obj.visualX or obj.x, obj.visualY or obj.y
     local x, y = feet(drawX, drawY, ox, oy)
     local overworld = game.currentMapType == 'overworld'

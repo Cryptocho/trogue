@@ -74,6 +74,17 @@ return function(register)
         assertEqual(trace.quit, 0, "unlayered Escape requests a clean process exit")
     end)
 
+    register("inventory toggle respects key release across callback routing", function()
+        local game, callbacks = makeGame()
+        callbacks.keypressed("i")
+        assertTrue(game.inventoryVisible, "I opens the backpack")
+        callbacks.keypressed("i")
+        assertTrue(game.inventoryVisible, "a held I key cannot toggle the panel twice")
+        callbacks.keyreleased("i")
+        callbacks.keypressed("i")
+        assertTrue(not game.inventoryVisible, "release re-arms I for the next press")
+    end)
+
     register("terminal Escape exits directly and leaves Enter continuation unchanged", function()
         local game, callbacks, trace = makeGame()
         game.gameState = "victory"

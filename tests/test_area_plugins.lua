@@ -254,7 +254,7 @@ return function(register)
         assertEqual(command.target, "搜查结果")
         assertEqual(story.searched, "搜查结果",
             "extra.id must not replace the option's dispatch ID")
-        assertEqual(story.jobStatus, "not_started",
+        assertEqual(story.timber.jobStatus, "not_started",
             "plugin dispatch must not fall through to the colliding built-in plot handler")
         assertEqual(calls, 1)
         assertEqual(story.panel.text, "搜查后可以继续。")
@@ -284,6 +284,40 @@ return function(register)
         assertEqual(story:choose("close"), nil)
         assertEqual(story.panel, nil, "the generated close option must close by ID")
         assertEqual(calls, 2, "close options must not invoke a custom action")
+    end)
+
+    register("plugin choices receive optional runtime context without changing existing callbacks", function()
+        local received
+        local story = fakePrologue(areaCatalog("context_site", {
+            name = "上下文地点",
+            buildScene = function() return {mapData = {"."}, objects = {}, enemies = {}} end,
+            interactions = {
+                search = {
+                    text = "搜查地点。",
+                    choices = {{
+                        id = "use_context",
+                        label = "继续",
+                        onChoose = function(_, _, ctx)
+                            received = ctx
+                            return {type = "context_result", marker = ctx.marker}
+                        end,
+                    }},
+                },
+            },
+        })).create()
+        story:choose("continue")
+        story:choose("sword")
+        story:choose("confirm_survivor")
+        story:choose("camp_leave")
+        story.area = "context_site"
+        story:interact("search")
+
+        local context = {marker = "runtime-owned"}
+        local command = story:choose("use_context", context)
+        assertTrue(received == context, "the optional third callback argument is the runtime context")
+        assertEqual(command.type, "context_result")
+        assertEqual(command.marker, "runtime-owned")
+        assertEqual(story.panel, nil, "callbacks still run after their panel closes")
     end)
 
     register("invalid plugin interactions and choices fail with their content origin", function()

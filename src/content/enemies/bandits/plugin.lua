@@ -92,6 +92,6 @@ return {
             {"bandit_strike"}, 5),
     },
     install = function(engine)
-        return require("src.core.bandit_abilities").register(engine)
+        return require("src.content.enemies.bandits.abilities").register(engine)
     end,
 }

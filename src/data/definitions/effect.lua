@@ -148,84 +148,13 @@ return {
             chance = 0.5,
         }),
 
-        -- Greatsword attacks; primary damage is scaled by the ordered RuleEngine pipeline.
-        gs_basic_damage = createEffectDefinition({
-            id = "gs_basic_damage",
-            name = "Greatsword Strike",
+        -- Basic weapon attacks; damage scales with the equipped weapon.
+        weapon_attack_damage = createEffectDefinition({
+            id = "weapon_attack_damage",
+            name = "Weapon Strike",
             type = EffectType.DAMAGE,
             valueFormula = {basePercent = 1.0},
             damageType = DamageType.PHYSICAL,
-        }),
-        gs_step_slash_damage = createEffectDefinition({
-            id = "gs_step_slash_damage",
-            name = "Step Slash",
-            type = EffectType.DAMAGE,
-            valueFormula = {basePercent = 0.2, statScaling = {{stat = "strength", multiplier = 2}}},
-            damageType = DamageType.PHYSICAL,
-        }),
-        gs_heavy_cleave_damage = createEffectDefinition({
-            id = "gs_heavy_cleave_damage",
-            name = "Heavy Cleave",
-            type = EffectType.DAMAGE,
-            valueFormula = {basePercent = 0.5, statScaling = {{stat = "strength", multiplier = 3}}},
-            damageType = DamageType.PHYSICAL,
-        }),
-        gs_stance_cleave_damage = createEffectDefinition({
-            id = "gs_stance_cleave_damage",
-            name = "Stance Cleave",
-            type = EffectType.DAMAGE,
-            valueFormula = {basePercent = 1.0},
-            damageType = DamageType.PHYSICAL,
-        }),
-        gs_lunge_damage = createEffectDefinition({
-            id = "gs_lunge_damage", name = "Arrowstep Slash", type = EffectType.DAMAGE,
-            valueFormula = {
-                basePercent = 0,
-                statScaling = {
-                    {stat = "strength", multiplier = 1.5},
-                    {stat = "sensing", multiplier = 1},
-                    {stat = "agility", multiplier = 2},
-                },
-            },
-            damageType = DamageType.PHYSICAL,
-        }),
-        gs_wolf_slash_damage = createEffectDefinition({
-            id = "gs_wolf_slash_damage", name = "Wolf Leap Slash", type = EffectType.DAMAGE,
-            valueFormula = {basePercent = 1, statScaling = {{stat = "strength", multiplier = 2}}},
-            damageType = DamageType.PHYSICAL,
-        }),
-        gs_heavy_lunge_damage = createEffectDefinition({
-            id = "gs_heavy_lunge_damage", name = "Heavy Arrowstep Slash", type = EffectType.DAMAGE,
-            valueFormula = {
-                basePercent = 0.20,
-                statScaling = {
-                    {stat = "strength", multiplier = 1.5},
-                    {stat = "sensing", multiplier = 1},
-                    {stat = "agility", multiplier = 2},
-                },
-            },
-            damageType = DamageType.PHYSICAL,
-        }),
-        dg_ambush_damage = createEffectDefinition({
-            id = "dg_ambush_damage", name = "Ambush", type = EffectType.DAMAGE,
-            valueFormula = {basePercent = 0.6, statScaling = {{stat = "agility", multiplier = 2}}},
-            damageType = DamageType.PHYSICAL,
-        }),
-        dg_weakness_damage = createEffectDefinition({
-            id = "dg_weakness_damage", name = "Weakpoint Strike", type = EffectType.DAMAGE,
-            valueFormula = {basePercent = 1},
-            damageType = DamageType.PHYSICAL,
-        }),
-        dg_hunt_damage = createEffectDefinition({
-            id = "dg_hunt_damage", name = "Hunt", type = EffectType.DAMAGE,
-            valueFormula = {basePercent = 1},
-            damageType = DamageType.PHYSICAL,
-        }),
-        dg_parry_damage = createEffectDefinition({
-            id = "dg_parry_damage", name = "Riposte", type = EffectType.DAMAGE,
-            valueFormula = {basePercent = 0.6},
-            damageType = DamageType.PHYSICAL,
-            noWeaponHitProcs = true,
         }),
         counter_attack = createEffectDefinition({
             id = "counter_attack", name = "Counterattack", type = EffectType.DAMAGE,
@@ -267,6 +196,5 @@ return {
             id = "bandage", name = "Bandage", type = EffectType.HEAL, value = 10,
             cures = {"bleeding"},
         }),
-
     },
 }

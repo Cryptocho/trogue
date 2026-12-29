@@ -33,6 +33,36 @@ local function readFile(path)
 end
 
 return function(register)
+    register("weapon presentation is exposed by its owning content plugins", function()
+        local plugins = {}
+        for _, plugin in ipairs(require("src.core.content").get().plugins or {}) do
+            plugins[plugin.id] = plugin
+        end
+        assertTrue(plugins.greatsword.presentation ~= nil, "greatsword owns presentation data")
+        assertTrue(plugins.dagger.presentation ~= nil, "dagger owns presentation data")
+        assertTrue(plugins.greatsword.presentation.buffs.gs_stance_buff.name == "大剑架势")
+        assertTrue(plugins.dagger.presentation.buffs.dg_parry_buff.name == "挡反")
+        assertTrue(Names.item("weapon_greatsword") == "双手大剑")
+        assertTrue(Names.item("weapon_dagger") == "匕首")
+        assertTrue(Names.actorLabel({prototypeId = "bandit_archer_a"}) == "弓箭土匪")
+        assertTrue(Names.actor("mad_blue_wolf") == "狂怒蓝狼",
+            "wolf localization should come from its actor prototype")
+    end)
+
+    register("content presentation maps reject duplicate identifiers with owner context", function()
+        local presentation = require("src.ui.content_presentation")
+        local plugins = {
+            {id = "first", presentation = {buffs = {shared_status = {name = "甲"}}}},
+            {id = "second", presentation = {buffs = {shared_status = {name = "乙"}}}},
+        }
+        local ok, err = pcall(presentation.collect, plugins, "buffs")
+        assertTrue(not ok, "duplicate presentation identifiers must not overwrite silently")
+        assertTrue(tostring(err):find("shared_status", 1, true)
+            and tostring(err):find("first", 1, true)
+            and tostring(err):find("second", 1, true),
+            "duplicate error should identify the key and both plugin owners")
+    end)
+
     register("every built-in item owns a distinct authored-size alpha icon", function()
         local seen = {}
         local count = 0
@@ -68,7 +98,10 @@ return function(register)
     register("every canonical status owns a 32x32 icon and a 16x16 overhead glyph", function()
         local seen = {}
         local mapped = 0
-        for buffId in pairs(BuffDef.builtin or {}) do
+        local statusIds = {}
+        for buffId in pairs(BuffDef.builtin or {}) do statusIds[buffId] = true end
+        for buffId in pairs(Names.BUFF_ICONS) do statusIds[buffId] = true end
+        for buffId in pairs(statusIds) do
             local filename = GameHUD.BUFF_ICONS[buffId]
             assertTrue(filename ~= nil, buffId .. " has no icon mapping")
             mapped = mapped + 1

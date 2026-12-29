@@ -24,16 +24,24 @@ local function prepareWorld(game, options)
     story.invitationStatus = options.invitationStatus or "offered"
     story.omiPresent = options.omiPresent ~= false
     story.omiAsked = options.omiAsked == true
-    story.jobStatus = options.jobStatus or "not_started"
-    story.timberStatus = options.timberStatus or "unknown"
+    local timber = story.timber
+    timber.jobStatus = options.jobStatus or "not_started"
+    timber.timberStatus = options.timberStatus or "unknown"
+    timber.shipmentFound = options.shipmentFound == true
     story.building = options.building == true
-    story.hasTimber = options.hasTimber == true
-    story.timberTaken = options.timberTaken == true
-    story.timberHandedIn = options.timberHandedIn == true
+    timber.hasTimber = options.hasTimber == true
+    timber.timberTaken = options.timberTaken == true
+    timber.timberHandedIn = options.timberHandedIn == true
+    timber.convoyReported = options.convoyReported == true
     story.noteAvailable = options.noteAvailable == true
     story.omiAtChurch = options.omiAtChurch == true
     story.wolfTrailKnown = options.wolfTrailKnown == true
-    story.reportType = options.reportType
+    timber.reportType = options.reportType
+    timber.reportMode = nil
+    timber.returnsSinceReport = options.returnsSinceReport or 0
+    timber.returnsUntilBuild = options.returnsUntilBuild
+    timber.axeReferral = options.axeReferral == true
+    timber.inspectedBodies = options.inspectedBodies or {}
     story.journalEntries = options.journalEntries or {}
     game.storyIntro.phase = "ready"
     game.storyIntro.elapsed = game.storyIntro.duration

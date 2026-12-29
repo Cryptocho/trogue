@@ -180,7 +180,7 @@ return function(register)
         game.story:interact("carpenter")
         chooseStory(game, "report_done")
         chooseStory(game, "close")
-        assert(game.story.returnsUntilBuild == 1 and not game.story.building,
+        assert(game.story.timber.returnsUntilBuild == 1 and not game.story.building,
             "a completed timber report schedules construction for the next village return")
 
         local beforeWalk = game.story.timeMinutes
@@ -193,8 +193,8 @@ return function(register)
         assert(game.story.area == "village_woods")
         movePlayer(game, -1, 0)
         assert(game.story.area == "village")
-        assert(game.story.building and game.story.returnsUntilBuild == 0
-            and game.story.returnsSinceReport == 1,
+        assert(game.story.building and game.story.timber.returnsUntilBuild == 0
+            and game.story.timber.returnsSinceReport == 1,
             "walking out and back runs the shared Story:walkInto arrival effects")
         assert(worksiteArt() == "frame", "the real return refreshes the rebuilt village worksite")
         assert(game.story.timeMinutes == beforeWalk + 6,

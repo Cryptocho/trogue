@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 拆分运行时、剧情与战斗内容
+
+- 影响的文件:
+  - 文档：`.gitignore`, `CHANGELOG.md`, `CONTRIBUTING.md` (新建)
+  - 入口与运行时：`src/main.lua`, `src/dev_scenarios.lua`, `src/runtime/area_transitions.lua` (新建), `src/runtime/draw.lua` (新建), `src/runtime/events.lua` (新建), `src/runtime/game_state.lua` (新建), `src/runtime/input.lua` (新建), `src/runtime/run_setup.lua` (新建), `src/runtime/story_commands.lua` (新建), `src/runtime/story_interaction.lua` (新建), `src/runtime/story_runtime.lua` (新建), `src/runtime/update.lua` (新建)
+  - 剧情与区域：`src/core/story_areas.lua`, `src/story/areas.lua` (新建), `src/story/audio.lua`, `src/story/common.lua` (新建), `src/story/forest.lua` (新建), `src/story/prologue.lua`, `src/story/starter_loadout.lua` (新建), `src/story/timber.lua` (新建), `src/content/areas/oak_hollow/plugin.lua`
+  - 规则与数据：`src/components/ability.lua`, `src/core/ability_geometry.lua` (新建), `src/core/progression.lua`, `src/core/rule_engine.lua`, `src/core/rules/ability.lua` (新建), `src/core/rules/buffs.lua` (新建), `src/core/rules/combat.lua` (新建), `src/core/rules/movement.lua` (新建), `src/core/run_lifecycle.lua`, `src/data/definitions/ability.lua`, `src/data/definitions/buff.lua`, `src/data/definitions/effect.lua`, `src/data/prototypes/entities.lua`, `src/systems/inventory_system.lua`
+  - 武器与敌人：`src/content/enemies/bandits/abilities.lua` (新建), `src/content/enemies/bandits/plugin.lua`, `src/content/enemies/wolves/abilities.lua` (新建), `src/content/enemies/wolves/plugin.lua`, `src/content/weapons/dagger/definitions.lua` (新建), `src/content/weapons/dagger/plugin.lua`, `src/content/weapons/dagger/presentation.lua` (新建), `src/content/weapons/dagger/rules.lua` (新建), `src/content/weapons/greatsword/definitions.lua` (新建), `src/content/weapons/greatsword/plugin.lua`, `src/content/weapons/greatsword/presentation.lua` (新建), `src/content/weapons/greatsword/rules.lua` (新建), `src/core/bandit_abilities.lua` (删除), `src/core/dagger.lua` (删除), `src/core/greatsword.lua` (删除), `src/core/wolf_abilities.lua` (删除)
+  - 表现：`src/systems/combat_feedback.lua`, `src/systems/render.lua`, `src/ui/content_presentation.lua` (新建), `src/ui/game_hud.lua`, `src/ui/names.lua`, `src/ui/story_art.lua`, `src/ui/story_view.lua`
+  - 测试：`tests/test_area_plugins.lua`, `tests/test_bandit_camp.lua`, `tests/test_combat.lua`, `tests/test_combat_feedback.lua`, `tests/test_combat_plugins.lua`, `tests/test_content.lua`, `tests/test_controls.lua`, `tests/test_dev_overlay.lua`, `tests/test_equipment.lua`, `tests/test_escape_exit.lua`, `tests/test_greatsword.lua`, `tests/test_hud_art.lua`, `tests/test_icon_registry.lua`, `tests/test_inventory_view.lua`, `tests/test_layout_2k.lua`, `tests/test_oak_hollow.lua`, `tests/test_overworld_runtime.lua`, `tests/test_overworld_story.lua`, `tests/test_progression.lua`, `tests/test_prologue.lua`, `tests/test_run_lifecycle.lua`, `tests/test_runtime_events.lua` (新建), `tests/test_runtime_input.lua` (新建), `tests/test_story_audio.lua`, `tests/test_story_runtime_callbacks.lua`, `tests/test_story_view.lua`, `tests/test_thorsby.lua`, `tests/test_village_services.lua`, `tests/test_weapon_registration.lua`, `tests/test_weapon_skills.lua`, `tests/test_wolf_abilities.lua`
+- `main.lua` 负责接线，输入、绘制、开局、区域切换和剧情互动由各自的运行时模块处理。F1 目录保持输入优先级；新局初始化失败时保留上一局状态。
+- 木料任务的进度集中在 `story.timber`。橡木洞搜查由区域回调处理，装备与任务物品一起入包；失败不更改背包、金币或领取状态，往返后不能重复领。
+- 将通用战斗规则与大剑、匕首、强盗和狼的专属定义分开；状态表现随内容插件加载。首领的提示、徽记与战斗奖励读取原型数据；通用首领反馈不替代蓝狼剧情结算。
+- 新增贡献指南，用区域互动和武器状态说明内容放在哪里、怎样验证，以及两人各自新增功能时怎样合并。
+
 ### F1 开发场景目录
 
 - 影响的文件: `CHANGELOG.md`, `src/dev_scenarios.lua`, `src/main.lua`, `src/ui/dev_overlay.lua`, `tests/run_isolated_smoke.sh`, `tests/test_dev_overlay.lua`

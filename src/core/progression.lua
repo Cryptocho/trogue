@@ -11,18 +11,6 @@ for _, stat in ipairs(ATTRIBUTE_STATS) do ATTRIBUTE_SET[stat] = true end
 local XP_PER_LEVEL = 30
 local SKILL_POINTS_PER_LEVEL = 2
 
-local FALLBACK_XP_BY_KIND = {
-    rat = 10,
-    goblin = 25,
-    orc = 45,
-    mad_blue_wolf = 150,
-}
-local FALLBACK_XP_BY_TILE = {
-    [4] = 10, -- rat
-    [3] = 25, -- goblin
-    [5] = 45, -- orc
-}
-
 local function isFiniteNumber(value)
     return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
 end
@@ -43,29 +31,11 @@ local function emit(events, eventName, data)
     if events then events:emit(eventName, data) end
 end
 
-local function inferFallbackReward(world, entityId, actor)
-    local candidates = {
-        actor.prototypeId, actor.prototype, actor.enemyType, actor.type, actor.kind, actor.id,
-    }
-    for _, candidate in ipairs(candidates) do
-        if type(candidate) == "string" then
-            local normalized = string.lower(candidate)
-            if FALLBACK_XP_BY_KIND[normalized] then return FALLBACK_XP_BY_KIND[normalized] end
-        end
-    end
-    if actor.isBoss then return FALLBACK_XP_BY_KIND.mad_blue_wolf end
-    local renderable = getComponent(world, entityId, "Renderable")
-    if renderable and FALLBACK_XP_BY_TILE[renderable.tileIndex] then
-        return FALLBACK_XP_BY_TILE[renderable.tileIndex]
-    end
-    return 0
-end
-
-local function resolveReward(world, entityId, actor)
+local function resolveReward(actor)
     if isFiniteNumber(actor.xpReward) and actor.xpReward >= 0 then
         return math.floor(actor.xpReward)
     end
-    return inferFallbackReward(world, entityId, actor)
+    return 0
 end
 
 local function copyTable(source)
@@ -165,7 +135,7 @@ local function createProgression(world, eventBus, ruleEngine)
             return false, "killer is not a player"
         end
         if rewardedVictims[data.entity] then return false, "victim already rewarded" end
-        local reward = resolveReward(world, data.entity, actor)
+        local reward = resolveReward(actor)
         if reward <= 0 then return false, "actor has no XP reward" end
         local awarded, reason = instance:awardExperience(data.killer, reward, data.killer, data.entity)
         if awarded then rewardedVictims[data.entity] = true end

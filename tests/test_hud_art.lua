@@ -11,9 +11,19 @@ local Ability = require("src.data.definitions.ability")
 local Coordinates = require("src.core.coordinates")
 local RenderSystem = require("src.systems.render")
 local Trees = require("src.data.skill_trees")
+local RuleEngine = require("src.core.rule_engine")
+local EventBus = require("src.core.events")
+local Content = require("src.core.content")
+local ECS = require("src.core.ecs")
 
 local function assertTrue(value, message)
     if not value then error(message or "expected true", 2) end
+end
+
+local function makeRuleEngine()
+    local engine = RuleEngine.createRuleEngine(ECS.createWorld(), EventBus.createEventBus())
+    Content.get().install(engine)
+    return engine
 end
 
 local IMAGE_SIZES = {
@@ -112,7 +122,7 @@ local function makeGraphics(width, height)
     return graphics, calls
 end
 
-local function makeWorld(playerId)
+local function makeWorld(playerId, bossActor)
     local components = {
         Player = {level = 2, attributePoints = 1, skillPoints = 1, turnCount = 7},
         Stats = {current = {hp = 61, energy = 32}, max = {hp = 100, energy = 50}},
@@ -129,7 +139,13 @@ local function makeWorld(playerId)
             end
             return {}
         end,
-        getComponent = function(_, id, name) return components[name] end,
+        getComponent = function(_, id, name)
+            if id == 2 and bossActor then
+                if name == "Actor" then return bossActor end
+                if name == "Stats" then return {current = {hp = 75}, max = {hp = 100}} end
+            end
+            return components[name]
+        end,
     }
 end
 
@@ -315,11 +331,18 @@ return function(register)
                 "death card should name the current story site")
 
             game.gameState = "victory"
+            game.storyVictoryActor = {prototypeId = "mad_blue_wolf"}
             assertTrue(GameHUD.draw(game))
             printed = {}
             for _, call in ipairs(calls.prints) do printed[#printed + 1] = call.text end
             assertTrue(table.concat(printed, "\n"):find("狂怒蓝狼已倒下", 1, true) ~= nil,
-                "victory wording is unchanged")
+                "story wolf victory names the actual actor")
+            game.storyVictoryActor = {prototypeId = "hill_troll", displayName = "山地巨人"}
+            assertTrue(GameHUD.draw(game))
+            printed = {}
+            for _, call in ipairs(calls.prints) do printed[#printed + 1] = call.text end
+            assertTrue(table.concat(printed, "\n"):find("山地巨人已倒下", 1, true) ~= nil,
+                "other boss victories must not borrow wolf wording")
 
             game.gameState, game.story = "gameover", nil
             assertTrue(GameHUD.draw(game))
@@ -458,6 +481,7 @@ return function(register)
                     end
                     return {}
                 end,
+                getSpatialHash = function() error("unrelated skills must not inspect actor occupancy") end,
             }
             local renderer = setmetatable({world = world, _inputSystem = input, _mapRenderer = map},
                 {__index = RenderSystem})
@@ -474,6 +498,70 @@ return function(register)
         end)
     end)
 
+    register("greatsword preview moves empty-step aim into its attack arc through presentation data", function()
+        withLove(function(graphics)
+            local cameraX, cameraY = 5, 5
+            local offsetX, offsetY =
+                Coordinates.cameraOffsets(cameraX, cameraY, Layout.W, Layout.H, Layout.WORLD_SCALE)
+            local function pointerFor(tileX)
+                local worldX, worldY = Coordinates.tileToWorld(tileX, cameraY)
+                local logicalX, logicalY = Coordinates.projectWorldPoint(
+                    worldX + Coordinates.TILE_SIZE / 2, worldY + Coordinates.TILE_SIZE / 2,
+                    offsetX, offsetY, Layout.WORLD_SCALE)
+                return logicalX, logicalY
+            end
+            local observed, requested
+            local ability = {
+                rangeFunc = function(_, _, x, y)
+                    requested = {x = x, y = y}
+                    return {{x = x, y = y}}
+                end,
+                effectAreaFunc = function(sx, sy, tx, ty)
+                    observed = {sx = sx, sy = sy, tx = tx, ty = ty}
+                    return {{x = tx, y = ty}}
+                end,
+            }
+            local input = {
+                ruleEngine = {getAbilityDef = function() return ability end},
+                isInAimMode = function() return true end,
+                getPendingAbility = function() return "gs_step_slash" end,
+            }
+            local hasActor = false
+            local world = {
+                getSystem = function(_, name)
+                    if name == "InputSystem" then return input end
+                    if name == "MapRenderer" then
+                        return {width = 60, height = 60, isSolid = function() return false end}
+                    end
+                end,
+                query = function()
+                    return {{id = 1, components = {Position = {x = cameraX, y = cameraY}}}}
+                end,
+                getSpatialHash = function()
+                    return {getAt = function() return hasActor and {2} or {} end}
+                end,
+                getComponent = function(_, id)
+                    return id == 2 and {prototypeId = "goblin"} or nil
+                end,
+            }
+            local renderer = setmetatable({world = world, _inputSystem = input}, {__index = RenderSystem})
+            local pointerX, pointerY = pointerFor(cameraX + 1)
+            renderer:drawAimPreview(0, 0, cameraX, cameraY, Layout.WORLD_SCALE,
+                Layout.W, Layout.H, pointerX, pointerY)
+            assertTrue(requested and requested.x == cameraX + 1 and requested.y == cameraY,
+                "preview must receive the selected empty neighbor")
+            assertTrue(observed ~= nil, "valid target must resolve a plugin preview")
+            assertTrue(observed.sx == cameraX + 1 and observed.tx == cameraX + 2,
+                "empty step must preview the attack from its landing tile")
+
+            hasActor = true
+            renderer:drawAimPreview(0, 0, cameraX, cameraY, Layout.WORLD_SCALE,
+                Layout.W, Layout.H, pointerX, pointerY)
+            assertTrue(observed.sx == cameraX and observed.tx == cameraX + 1,
+                "occupied step aim stays centered on the actor")
+        end)
+    end)
+
     register("weapon aim respects fog and combat validators, and marks landings rather than attack arcs", function()
         withLove(function(_, calls)
             local input, map, fog = {}, {width = 60, height = 60}, {}
@@ -486,10 +574,8 @@ return function(register)
             function input:isInAimMode() return true end
             function input:getPendingAbility() return self.pending end
             local hooks = {}
-            input.ruleEngine = {
-                getAbilityDef = function(_, id) return require("src.data.definitions.ability").builtin[id] end,
-                abilityHooks = hooks,
-            }
+            input.ruleEngine = makeRuleEngine()
+            input.ruleEngine.abilityHooks = hooks
             local renderer = {world = world, _inputSystem = input, _mapRenderer = map}
             for _, id in ipairs({"dg_step", "dg_escape", "gs_wolf_leap"}) do
                 hooks[id] = {validate = function(_, context)
@@ -647,9 +733,10 @@ return function(register)
     register("weapon previews and mutually exclusive unlocks use progression", function()
         withLove(function(_, calls)
             local world, modal = makeWorld(1), CharacterModal.create()
-            local progression = require("src.core.progression").create(world)
+            local engine = makeRuleEngine()
+            local progression = require("src.core.progression").create(world, nil, engine)
             local ability = world:getComponent(1, "Ability")
-            local game = {world = world}
+            local game = {world = world, ruleEngine = engine}
             local function click(box)
                 assertTrue(modal:handleMouse(box.x + box.w / 2, box.y + box.h / 2, 1, game, progression))
             end
@@ -692,7 +779,9 @@ return function(register)
             ability.charges, ability.cooldowns.dg_step = {dg_step = 1}, 7
             local slot = Layout.hotbarSlot(4)
             love.mouse.getPosition = function() return slot.x + 20, slot.y + 40 end
+            local definitions = makeRuleEngine()
             local engine = {
+                getAbilityDef = function(_, id) return definitions:getAbilityDef(id) end,
                 getAbilityInfo = function() return {canUse = true} end,
                 getEnergyCost = function() return 3 end,
             }
@@ -743,7 +832,10 @@ return function(register)
         withLove(function(_, calls)
             local well = Layout.hotbarSlot(3)
             love.mouse.getPosition = function() return well.x + 36, well.y + 36 end
-            GameHUD.create():draw({world = makeWorld(1), gameState = "playing"})
+            local world = makeWorld(1)
+            GameHUD.create():draw({
+                world = world, gameState = "playing", ruleEngine = makeRuleEngine(),
+            })
             local name, note
             for _, call in ipairs(calls.prints) do
                 if call.text == "狠劈" and call.x >= Layout.BAND_RIGHT.x then name = true end
@@ -909,13 +1001,38 @@ return function(register)
                 assertTrue(print.text ~= "狂怒蓝狼", "no boss banner without a visible boss")
             end
             local before = #calls.prints
-            GameHUD.draw({world = makeWorld(1), gameState = "playing",
-                visibleBoss = {id = 2, name = "The Mad Blue Wolf"}})
-            local found = false
+            GameHUD.draw({world = makeWorld(1, {prototypeId = "mad_blue_wolf",
+                    displayName = "狂怒蓝狼", bossEmblem = "boss"}),
+                gameState = "playing",
+                visibleBoss = {id = 2, name = "狂怒蓝狼"}})
+            local found, wolfInsignia = false, false
             for index = before + 1, #calls.prints do
                 if calls.prints[index].text == "狂怒蓝狼" then found = true end
             end
+            for _, path in ipairs(calls.images) do
+                if path == "assets/ui/insignia_wolf.png" then wolfInsignia = true end
+            end
             assertTrue(found, "boss banner must show the canonical boss name")
+            assertTrue(wolfInsignia, "the explicit story wolf marker enables its insignia")
+        end)
+    end)
+
+    register("non-wolf bosses use their own HUD name and never borrow the wolf insignia", function()
+        withLove(function(_, calls)
+            GameHUD.draw({
+                world = makeWorld(1, {prototypeId = "hill_troll", displayName = "山地巨人", isBoss = true}),
+                gameState = "playing", visibleBoss = {id = 2, name = "山地巨人"},
+            })
+            local found, wolfInsignia = false, false
+            for _, print in ipairs(calls.prints) do
+                if print.text == "山地巨人" then found = true end
+                assertTrue(print.text ~= "狂怒蓝狼", "non-wolf boss must not inherit the wolf label")
+            end
+            for _, path in ipairs(calls.images) do
+                if path == "assets/ui/insignia_wolf.png" then wolfInsignia = true end
+            end
+            assertTrue(found, "HUD must display the actual boss actor")
+            assertTrue(not wolfInsignia, "only the story wolf may use wolf-specific art")
         end)
     end)
 

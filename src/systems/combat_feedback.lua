@@ -3,6 +3,8 @@ local Coordinates = require("src.core.coordinates")
 local Skin = require("src.ui.skin")
 local Layout = require("src.ui.layout_2k")
 local Names = require("src.ui.names")
+local Content = require("src.core.content")
+local Presentation = require("src.ui.content_presentation")
 
 local CombatFeedback = {}
 
@@ -59,14 +61,16 @@ local STATUS_COLORS = {
 -- The stance weight companions are applied, refreshed and removed together
 -- with the stance itself, so their own feedback would duplicate the stance
 -- line and overlap its floating label. The HUD chips still show both.
-local COMPANION_STATUS = {
-    gs_stance_heavy_buff = true,
-    gs_stance_light_buff = true,
-}
+-- Stance weight companions ride the plugin-owned stance presentation so their
+-- duplicate status lines stay silent while their HUD chips remain visible.
+local WEAPON_BUFFS = Presentation.collect(Content.get().plugins, "buffs")
+local ENERGY_RESTORED = Presentation.collect(Content.get().plugins, "feedback.energyRestored")
+local TRAP_ESCAPES = Presentation.collect(Content.get().plugins, "feedback.trapEscapes")
 
 local function isCompanionStatus(buffId)
     local id = type(buffId) == "string" and buffId:lower() or ""
-    return COMPANION_STATUS[id] == true
+    local definition = WEAPON_BUFFS[id]
+    return definition and definition.companion == true
 end
 
 local COMPASS_NAMES = {
@@ -150,9 +154,8 @@ end
 
 local function statusColor(buffId)
     local id = type(buffId) == "string" and buffId:lower() or ""
-    if id == "dg_bleed_weakness_buff" then return COLORS.red end
-    if id:sub(1, 3) == "dg_" then return COLORS.steel end
-    if id:sub(1, 3) == "gs_" then return COLORS.gold end
+    local presentationColor = WEAPON_BUFFS[id] and WEAPON_BUFFS[id].color
+    if presentationColor then return COLORS[presentationColor] or COLORS.purple end
     return STATUS_COLORS[id] or COLORS.purple
 end
 
@@ -219,9 +222,9 @@ local function createLabel(self, entityId, text, color, eventData, statusId)
     return true
 end
 
-local function entityIsBoss(world, entityId)
-    local actor = getComponent(world, entityId, "Actor")
-    if actor and (actor.isBoss == true or actor.prototypeId == "mad_blue_wolf" or actor.id == "mad_blue_wolf") then
+local function entityIsBoss(world, entityId, actorOverride)
+    local actor = actorOverride or getComponent(world, entityId, "Actor")
+    if actor and actor.isBoss == true then
         return true
     end
     local boss = getComponent(world, entityId, "Boss")
@@ -304,8 +307,8 @@ local function createCombatFeedback(world, bus)
         clock = 0,
         pendingTicks = {},
         handledDeaths = {},
-        bossSighted = false,
-        bossHintLogged = false,
+        bossSighted = {},
+        bossHintLogged = {},
     }
 
     function self:addLog(text, color)
@@ -573,7 +576,7 @@ local function createCombatFeedback(world, bus)
         local part = Names.LIMB[data.part]
         if not part then return end
         local actor = getComponent(self.world, data.entity, "Actor")
-        local who = isPlayer(self.world, data.entity) and "你的" or Names.actor(actor and actor.prototypeId)
+        local who = isPlayer(self.world, data.entity) and "你的" or Names.actorLabel(actor)
         self:addLog(who .. part .. "致残", COLORS.red)
         createLabel(self, data.entity, part .. "致残", COLORS.red, data)
     end)
@@ -586,8 +589,9 @@ local function createCombatFeedback(world, bus)
     end)
 
     subscribe(bus, "EnergyRestored", function(data)
-        if data.effectId == "gs_unstoppable" and isPlayer(self.world, data.target) then
-            self:addLog("所向披靡：恢复 " .. rounded(data.actualAmount or data.amount) .. " 点精力", COLORS.cyan)
+        local template = ENERGY_RESTORED[data.effectId]
+        if template and isPlayer(self.world, data.target) then
+            self:addLog(string.format(template, rounded(data.actualAmount or data.amount)), COLORS.cyan)
         end
     end)
 
@@ -600,7 +604,9 @@ local function createCombatFeedback(world, bus)
 
     subscribe(bus, "TrapResolved", function(data)
         if isPlayer(self.world, data.entity) then
-            self:addLog(data.escaped and "狼跃避开了猎夹" or "踩中了猎夹", COLORS.gold)
+            local text = data.escaped and TRAP_ESCAPES[data.escapeAbilityId]
+                or (data.escaped and "避开了猎夹" or "踩中了猎夹")
+            self:addLog(text, COLORS.gold)
         end
     end)
 
@@ -645,8 +651,9 @@ local function createCombatFeedback(world, bus)
         if type(data) ~= "table" or data.entity == nil then return end
         if isCompanionStatus(data.buffId) then return end
         local name = statusName(data.buffId)
-        if data.buffId == "gs_lunge_charge" or data.buffId == "gs_heavy_lunge_charge" then
-            self:addLog(name .. "，冲锋中无法行动", COLORS.gold)
+        local chargeMessage = WEAPON_BUFFS[data.buffId] and WEAPON_BUFFS[data.buffId].chargeMessage
+        if chargeMessage then
+            self:addLog(string.format(chargeMessage, name), statusColor(data.buffId))
             return
         end
         local permanent = data.permanent or data.duration == -1
@@ -654,7 +661,7 @@ local function createCombatFeedback(world, bus)
             (isFinite(data.duration) and ("（" .. tostring(rounded(data.duration)) .. "回合）") or "")
         createLabel(self, data.entity, name, statusColor(data.buffId), data, data.buffId)
         local actor = getComponent(self.world, data.entity, "Actor")
-        local who = actor and actor.prototypeId and Names.actor(actor.prototypeId) or ""
+        local who = actor and (actor.prototypeId or actor.displayName) and Names.actorLabel(actor) or ""
         self:addLog(who .. "获得" .. name .. duration, statusColor(data.buffId))
     end)
 
@@ -687,13 +694,15 @@ local function createCombatFeedback(world, bus)
             local ok, players = pcall(self.world.query, self.world, {"Player"})
             if ok and type(players) == "table" and players[1] then playerId = players[1].id end
         end
-        local boss = entityIsBoss(self.world, data.entity)
+        local boss = entityIsBoss(self.world, data.entity, data.actor)
         if isPlayer(self.world, data.entity) then
             createLabel(self, data.entity, "你已倒下", COLORS.red, data)
             self:addLog("你已倒下", COLORS.red)
         elseif boss then
-            createLabel(self, data.entity, "首领倒下", COLORS.gold, data)
-            self:addLog(Names.actor("mad_blue_wolf") .. "已被击败！", COLORS.gold)
+            local actor = data.actor or getComponent(self.world, data.entity, "Actor")
+            local name = Names.actorLabel(actor)
+            createLabel(self, data.entity, name .. "倒下", COLORS.gold, data)
+            self:addLog(name .. "已被击败！", COLORS.gold)
         elseif playerId ~= nil and data.killer == playerId then
             createLabel(self, data.entity, "击杀", COLORS.gold, data)
             self:addLog("敌人被击败", COLORS.gold)
@@ -726,19 +735,29 @@ local function createCombatFeedback(world, bus)
     end)
 
     subscribe(bus, "BossSighted", function(data)
-        if self.bossSighted then return end
         data = type(data) == "table" and data or {}
-        self.bossSighted = true
-        local name = Names.actor("mad_blue_wolf")
+        if data.entity ~= nil then
+            if self.bossSighted[data.entity] then return end
+            self.bossSighted[data.entity] = true
+        end
+        local actor = data.entity ~= nil and getComponent(self.world, data.entity, "Actor") or nil
+        local name = actor and Names.actorLabel(actor) or data.name or "首领"
         self:addLog("发现首领：" .. name, COLORS.gold)
     end)
 
     subscribe(bus, "BossHint", function(data)
-        if self.bossHintLogged then return end
         data = type(data) == "table" and data or {}
-        self.bossHintLogged = true
+        if data.entity ~= nil then
+            if self.bossHintLogged[data.entity] then return end
+            self.bossHintLogged[data.entity] = true
+        end
         local direction = COMPASS_NAMES[data.direction] or "远处"
-        self:addLog("远处传来狼嚎，似乎在" .. direction .. "……", COLORS.gray)
+        local actor = data.entity ~= nil and getComponent(self.world, data.entity, "Actor") or nil
+        local hint = actor and actor.bossHint
+        local text = hint and ("远处传来" .. hint .. "，似乎在" .. direction .. "……")
+            or (actor and ("远处传来" .. Names.actorLabel(actor) .. "的动静，似乎在" .. direction .. "……")
+                or ("远处似乎有动静，似乎在" .. direction .. "……"))
+        self:addLog(text, COLORS.gray)
     end)
 
     return self

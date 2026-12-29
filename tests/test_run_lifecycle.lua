@@ -14,7 +14,7 @@ local function makeWorld()
             Player = {[1] = {level = 3}},
             Actor = {
                 [2] = {prototypeId = "rat"},
-                [3] = {prototypeId = " MAD_BLUE_WOLF "},
+                [3] = {prototypeId = " MAD_BLUE_WOLF ", isBoss = true},
             },
         },
     }
@@ -118,6 +118,8 @@ return function(register)
         equal(game.gameState, "victory")
         equal(game.bossDefeated, true)
         equal(game.enemiesKilled, 1)
+        equal(game.storyVictoryActor, game.world.components.Actor[3],
+            "legacy victory summaries retain the defeated actor metadata")
         local summary = lifecycle:getSummary()
         equal(summary.levelReached, 4)
         equal(summary.enemiesSlain, 1)
@@ -125,6 +127,71 @@ return function(register)
         equal(lifecycle:isGameplayActionAllowed(), false)
         summary.enemiesSlain = 999
         equal(lifecycle:getSummary().enemiesSlain, 1, "summary callers must receive a copy")
+    end)
+
+    register("prototype names do not grant boss lifecycle behavior", function()
+        local world = makeWorld()
+        world.components.Actor[3].isBoss = false
+        local game, lifecycle = makeLifecycle({world = world})
+        game.events:emit("EntityDied", {entity = 3, killer = 1})
+        equal(game.gameState, "playing", "a matching prototype ID alone is not a boss marker")
+        equal(game.bossDefeated, false)
+        equal(game.enemiesKilled, 1)
+        equal(lifecycle:getTerminalSnapshot(), nil)
+    end)
+
+    register("non-wolf bosses are discovered per entity without taking the wolf slot", function()
+        local game, _, _, fog = makeForest({".,.", ".E.", "..."})
+        local sightings = {}
+        game.events:on("BossSighted", function(data)
+            sightings[#sightings + 1] = data.entity
+        end)
+        local nonWolf = game.world:spawn({
+            Actor = {isBoss = true, prototypeId = "bandit_barha", displayName = "巴尔哈"},
+            Position = {x = 3, y = 2},
+        })
+        fog:update(game.world, 0)
+        equal(game:updateVisibleBoss(), nil, "the visibleBoss slot remains specific to the wolf")
+        equal(game:updateVisibleBoss(), nil)
+        equal(#sightings, 1, "non-wolf discovery is emitted only once")
+        equal(sightings[1], nonWolf)
+
+        local wolf = game.world:spawn({
+            Actor = {isBoss = true, prototypeId = "mad_blue_wolf", storyArt = "wolf"},
+            Position = {x = 2, y = 3},
+        })
+        fog:update(game.world, 0)
+        equal(game:updateVisibleBoss().id, wolf)
+        equal(#sightings, 2, "another boss entity gets its own discovery")
+    end)
+
+    register("story boss identity is captured for the banner without wolf-specific guessing", function()
+        local world = makeWorld()
+        local events = Events.createEventBus()
+        local captain = {isBoss = true, storyArt = "captain"}
+        local wolf = {isBoss = true, storyArt = "wolf"}
+        world.components.Actor[4] = captain
+        world.components.Actor[5] = wolf
+        local game, lifecycle = makeLifecycle({
+            world = world,
+            events = events,
+        })
+        game.story = {wolfDefeated = false}
+        -- Mirror the runtime's death listener order: the lifecycle snapshots
+        -- the actor before the entity is removed, then resolves it late.
+        events:on("EntityDied", function(data)
+            world.components.Actor[data.entity] = nil
+        end, 5000)
+        events:emit("EntityDied", {entity = 4, killer = 1})
+        equal(game.gameState, "playing", "story bosses do not end the exploration run")
+        equal(game.storyVictoryActor, captain, "non-wolf story bosses still name the victory banner")
+        equal(game.story.wolfDefeated, false, "another boss cannot complete the wolf quest")
+        events:emit("EntityDied", {entity = 5, killer = 1})
+        equal(game.storyVictoryActor, wolf)
+        equal(game.story.wolfDefeated, false,
+            "generic lifecycle must not infer the story quest from art or prototype")
+        equal(game.bossDefeated, true)
+        equal(lifecycle:getTerminalSnapshot(), nil)
     end)
 
     register("victory continuation is one-shot and does not restart the run", function()
@@ -167,9 +234,71 @@ return function(register)
         equal(game.gameState, "playing")
         equal(game.enemiesKilled, 0)
         equal(game.bossDefeated, false)
+        equal(game.storyVictoryActor, nil)
         equal(lifecycle:getTerminalSnapshot(), nil)
         newEvents:emit("EntityDied", {entity = 10, killer = 2})
         equal(game.gameState, "gameover", "lifecycle must listen on the fresh event bus")
+    end)
+
+    register("failed restart restores terminal state and a later boss death is fresh", function()
+        local nextWorld = {
+            components = {
+                Player = {[10] = {level = 1}},
+                Actor = {[3] = {isBoss = true, prototypeId = "unrelated_boss"}},
+            },
+        }
+        local nextEvents = Events.createEventBus()
+        local attempts = 0
+        local game, lifecycle = makeLifecycle({initializeFreshRun = function(currentGame)
+            attempts = attempts + 1
+            currentGame.gameState = "playing"
+            currentGame.temporaryRunField = true
+            if attempts == 1 then return false, "setup failed" end
+            currentGame.world = nextWorld
+            currentGame.events = nextEvents
+            currentGame.playerId = 10
+            return {world = nextWorld, events = nextEvents, playerId = 10}
+        end})
+        game.events:emit("EntityDied", {entity = 3, killer = 1})
+        equal(game.gameState, "victory")
+        local restarted = lifecycle:restartRun()
+        equal(restarted, false)
+        equal(game.gameState, "victory", "failed setup leaves the terminal run intact")
+        equal(game.temporaryRunField, nil, "failed setup removes newly introduced fields")
+        equal(game.bossDefeated, true)
+        equal(lifecycle:restartRun(), true)
+        equal(game.gameState, "playing")
+        equal(game.bossDefeated, false)
+        equal(game.storyVictoryActor, nil)
+        equal(game.enemiesKilled, 0)
+        nextEvents:emit("EntityDied", {entity = 3, killer = 10})
+        equal(game.gameState, "victory", "the next run handles its own second boss")
+        equal(game.enemiesKilled, 1)
+    end)
+
+    register("failed fresh-run construction restores every prior run reference", function()
+        local game = makeForest({"...", ".E.", "..."})
+        local world, events = game.world, game.events
+        local oldStory, oldScene = {keep = true}, {name = "prior scene"}
+        game.story, game.storyScene = oldStory, oldScene
+        game.currentMapType = "forest"
+        game.gameState = "gameover"
+        game.runId = 9
+        local RunSystems = require("src.core.run_systems")
+        local originalInstallContent = RunSystems.installContent
+        RunSystems.installContent = function() error("forced setup failure") end
+
+        local ok, reason = pcall(function() game:initializeFreshRun() end)
+        RunSystems.installContent = originalInstallContent
+        equal(ok, false)
+        assert(tostring(reason):find("forced setup failure", 1, true), tostring(reason))
+        equal(game.world, world)
+        equal(game.events, events)
+        equal(game.story, oldStory)
+        equal(game.storyScene, oldScene)
+        equal(game.currentMapType, "forest")
+        equal(game.gameState, "gameover")
+        equal(game.runId, 9)
     end)
 
     register("player death has priority over boss victory in either event order", function()
@@ -208,7 +337,8 @@ return function(register)
         fog.explored[7][1] = true
         map.treeVariantMap[3] = {[4] = 7}
         local boss = world:spawn({
-            Position = {x = 5, y = 4}, Actor = {isBoss = true, prototypeId = "mad_blue_wolf"},
+            Position = {x = 5, y = 4},
+            Actor = {isBoss = true, prototypeId = "mad_blue_wolf", storyArt = "wolf"},
             Stats = {current = {hp = 73}}, Ability = {cooldowns = {wolf_pounce = 2}},
             Buffs = {activeBuffs = {}},
         })

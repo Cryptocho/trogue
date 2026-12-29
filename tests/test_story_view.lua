@@ -133,6 +133,41 @@ return function(register)
         end)
     end)
 
+    register("victory banner names the defeated actor and reserves the wolf insignia", function()
+        local story = require("src.story.prologue").create()
+        story.panel = nil
+        local game = {
+            story = story,
+            storyClock = 1,
+            storyVictoryUntil = 4,
+            storyVictoryActor = {prototypeId = "mad_blue_wolf", storyArt = "wolf", bossEmblem = "boss"},
+        }
+        withPanelView(function(draw)
+            local artCalls, _, texts = draw(game)
+            local label
+            for _, call in ipairs(texts) do
+                if call.value:find("已击败", 1, true) then label = call.value end
+            end
+            assert(label == "已击败狂怒蓝狼", "the wolf banner uses the encounter-owned label")
+            local wolfBadge = false
+            for _, call in ipairs(artCalls) do
+                if call.name == "boss" then wolfBadge = true end
+            end
+            assert(wolfBadge, "the actor's optional emblem is displayed")
+
+            game.storyVictoryActor = {displayName = "山贼头目", storyArt = "bandit"}
+            artCalls, _, texts = draw(game)
+            label = nil
+            for _, call in ipairs(texts) do
+                if call.value:find("已击败", 1, true) then label = call.value end
+            end
+            assert(label == "已击败山贼头目", "other bosses use their own display name")
+            for _, call in ipairs(artCalls) do
+                assert(call.name ~= "boss", "non-wolf victories do not show the wolf insignia")
+            end
+        end)
+    end)
+
     register("town service panels use their own aspect-preserving art and mark disabled selection", function()
         withPanelView(function(draw, images, palette)
             local game = {story = {panel = nil}}

@@ -2,8 +2,8 @@
 -- grids: give each an integer screen enlargement and keep the opaque bounds
 -- separate from transparent padding for shadow and overhead placement.
 local worldScale = require("src.ui.viewport").WORLD_SCALE
-local SkillTrees = require("src.data.skill_trees")
-local starterAbilities = {basic_attack = true, gs_step_slash = true, dg_ambush = true}
+local AbilityComponent = require("src.components.ability")
+local StarterLoadout = require("src.story.starter_loadout")
 
 local function sprite(index, name, canvas, scale, inkW, inkH)
     local units = scale / worldScale
@@ -25,7 +25,7 @@ local builtins = {
             attributePoints = 0,
             skillPoints = 0,
         },
-        Weapon = {weaponId = "greatsword"},
+        Weapon = {weaponId = "fists"},
         Stats = {
             base = {strength = 10, agility = 5, sensing = 5, spirit = 5, magic = 5, tenacity = 0},
             current = {hp = 100, energy = 50},
@@ -58,27 +58,13 @@ local builtins = {
             },
             modifiers = {},
         },
-        Ability = {
-            abilities = starterAbilities,
-            hotbar = SkillTrees.hotbar("greatsword", starterAbilities),
-            cooldowns = {},
-            charges = {},
-            skillPoints = 0,
-        },
+        Ability = AbilityComponent.create(),
         Buffs = {activeBuffs = {}},
         Inventory = {
-            gridCols = 10, gridRows = 8,
-            slots = {[1] = {[1] = 5, [2] = 2, [3] = 3, [4] = 4}},
-            items = {
-                [1] = {itemId = "weapon_greatsword", row = 0, col = 0},
-                [2] = {itemId = "consumable_health_potion", row = 1, col = 2},
-                [3] = {itemId = "consumable_bandage", row = 1, col = 3},
-                [4] = {itemId = "consumable_bandage", row = 1, col = 4},
-                [5] = {itemId = "weapon_dagger", row = 1, col = 1},
-            },
-            nextKey = 6, _starterLoadoutInitialized = true,
+            gridCols = StarterLoadout.gridCols, gridRows = StarterLoadout.gridRows,
+            slots = {}, items = {}, nextKey = 1,
         },
-        Equipment = {slots = {main_hand = 1, off_hand = nil, armor = nil, helmet = nil}},
+        Equipment = {slots = {}},
     },
 
     goblin = {

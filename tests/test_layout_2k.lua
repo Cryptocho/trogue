@@ -2,6 +2,15 @@
 local Layout = require("src.ui.layout_2k")
 local Viewport = require("src.ui.viewport")
 local Trees = require("src.data.skill_trees")
+local AbilityDef = require("src.data.definitions.ability")
+local GreatswordAbilities = require("src.content.weapons.greatsword.definitions").abilities
+local DaggerAbilities = require("src.content.weapons.dagger.definitions").abilities
+local StarterLoadout = require("src.story.starter_loadout")
+local InventorySystem = require("src.systems.inventory_system")
+
+local function abilityDefinition(id)
+    return AbilityDef.builtin[id] or GreatswordAbilities[id] or DaggerAbilities[id]
+end
 
 local function assertTrue(value, message)
     if not value then error(message or "expected true", 2) end
@@ -32,7 +41,10 @@ local function makeHud()
     env.love = {
         graphics = {getDimensions = function() return 2560, 1440 end},
     }
-    local bag = assert(loadfile("src/systems/inventory_ui.lua", "t", env))()
+    -- RuntimeInput is cached and owns this same module instance; a fresh
+    -- loadfile instance would make the callback and assertions see different cursors.
+    local bag = require("src.systems.inventory_ui")
+    bag:resetCursor()
     env.require = function(name)
         if name == "src.systems.inventory_ui" then return bag end
         return require(name)
@@ -44,13 +56,17 @@ local function makeHud()
     prototypes:load("src.data.prototypes.entities")
     game.world = world
     game.playerId = prototypes:spawn("player", {Position = {x = 4, y = 4}})
+    local inventory = {}
+    for key, value in pairs(InventorySystem) do inventory[key] = value end
+    inventory:init(world)
+    assert(inventory:initializePlayerLoadout(game.playerId, StarterLoadout))
     game.characterModal = require("src.ui.character_modal").create()
     local input = assert(loadfile("src/systems/input.lua", "t", env))()
     world:addSystem(input)
     game.inputSystem = input
     input:setRuleEngine({
         canUse = function() return true end,
-        getAbilityDef = function(_, id) return require("src.data.definitions.ability").builtin[id] end,
+        getAbilityDef = function(_, id) return abilityDefinition(id) end,
     })
     local handleKey = input.handleKey
     function input:handleKey(key, ...)
@@ -211,7 +227,7 @@ return function(register)
                 local slot = Layout.hotbarSlot(index)
                 click(slot)
                 assertEqual(trace.keys[#trace.keys], tostring(index))
-                local selfCast = require("src.data.definitions.ability").builtin[id].targetType == "self"
+                local selfCast = abilityDefinition(id).targetType == "self"
                 if selfCast then
                     casts = casts + 1
                     assertEqual(trace.casts, casts, "self-cast must fire once without entering aim")

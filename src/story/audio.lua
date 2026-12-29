@@ -94,6 +94,7 @@ local function voiceForPanel(story)
         return nil
     end
 
+    local timber = story.timber or {}
     if context == "omi_village" then
         return story.omiAsked and "omi_village_short" or "omi_village"
     elseif context == "omi_answer" or context == "omi_answer_short" then
@@ -101,27 +102,27 @@ local function voiceForPanel(story)
     elseif context == "church_omi" or context == "church_met" then
         local prefix = context
         if story.building then return prefix .. "_building" end
-        if story.reportType == "timber" then return prefix .. "_timber" end
-        if story.reportType == "news" then return prefix .. "_news" end
+        if timber.reportType == "timber" then return prefix .. "_timber" end
+        if timber.reportType == "news" then return prefix .. "_news" end
         return prefix
     elseif context == "elder_followup" then
         if story.building then return "elder_followup_building" end
-        if story.reportType == "timber" then return "elder_followup_timber" end
-        if story.reportType == "news" then return "elder_followup_news" end
-        if story.jobStatus == "requested" then return "elder_followup_requested" end
-        if story.jobStatus == "marked" or story.jobStatus == "at_site" then
+        if timber.reportType == "timber" then return "elder_followup_timber" end
+        if timber.reportType == "news" then return "elder_followup_news" end
+        if timber.jobStatus == "requested" then return "elder_followup_requested" end
+        if timber.jobStatus == "marked" or timber.jobStatus == "at_site" then
             return "elder_followup_marked"
         end
         return "elder_followup"
     elseif context == "carpenter_request" then
-        if story.jobStatus == "marked" or story.jobStatus == "at_site" then
+        if timber.jobStatus == "marked" or timber.jobStatus == "at_site" then
             return "carpenter_request_marked"
         end
     elseif context == "carpenter_news_confirm" then
         local portrait = panel.portrait == "guard" and "guard" or "sword"
         return portrait .. "_report" .. (story.wolfTrailKnown and "_claw" or "")
     elseif context == "carpenter_building" or context == "carpenter_reported" then
-        if story.reportType == "timber" then return "carpenter_timber" end
+        if timber.reportType == "timber" then return "carpenter_timber" end
     end
     return context
 end
@@ -389,8 +390,7 @@ function Audio.create()
 
         local visibleBoss = type(game) == "table" and game.visibleBoss ~= nil
             and game.visibleBoss ~= false
-        local defeatedBoss = type(game) == "table" and game.bossDefeated == true
-        local wolfAllowed = roadToForest and not visibleBoss and not defeatedBoss
+        local wolfAllowed = roadToForest and not visibleBoss and not story.wolfDefeated
         if wolfAllowed then
             if not self.forestActive then self.distantRemaining = 4.5 end
             self.forestActive = true

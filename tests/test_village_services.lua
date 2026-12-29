@@ -283,7 +283,7 @@ return function(register)
             "Escape from the forge refusal returns to the smith dialogue")
         choose(story, "close")
 
-        story.axeReferral = true
+        story.timber.axeReferral = true
         story:interact("smith")
         assertEqual(story.panel.context, "smith_referral",
             "the existing carpenter referral dialogue stays in place")
