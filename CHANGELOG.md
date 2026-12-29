@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 补充暗门伪装配置的回归测试
+
+- 影响的文件: `CHANGELOG.md`, `tests/test_story_object_view.lua`
+- 检查橡木洞暗门的显示配置引用石墙伪装素材 `oak_seal_wall`。
+
 ### 修复橡木洞暗门的伪装与遮挡
 
 - 影响的文件: `CHANGELOG.md`, `src/assets/story/oak_seal_wall.png` (新建), `src/content/areas/oak_hollow/plugin.lua`, `src/ui/story_art.lua`, `tests/test_overworld_art.lua`

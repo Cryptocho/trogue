@@ -217,6 +217,8 @@ return function(register)
             and door.visual.pick.w == 160)
         assert(door.visual.openAnimation.image == "oak_door_open"
             and door.visual.openAnimation.frames == 9)
+        assert(door.visual.hiddenGround == "oak_seal_wall",
+            "hidden wall art is authored alongside the door metadata")
         local entrance = assert(objects.oak_entrance)
         assert(entrance.visual.baked and entrance.visual.pick.x == -300
             and entrance.visual.pick.w == 260 and entrance.visual.pick.h == 280,
