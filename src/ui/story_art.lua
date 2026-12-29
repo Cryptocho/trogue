@@ -3,6 +3,7 @@ local IntroCutscene = require('src.story.intro_cutscene')
 local Viewport = require('src.ui.viewport')
 local TILE = require('src.config').TILE_SIZE
 local Content = require('src.core.content')
+local RothenforstInteriors = require('src.story.rothenforst_interiors')
 local ForestEcology = require('src.utils.forest_ecology')
 local SCALE = Viewport.WORLD_SCALE
 local Art = {}
@@ -132,6 +133,12 @@ function Art.drawGround(game, ox, oy, fog)
     local g, story = love.graphics, game.story
     local area = Content.get().areas[story.area]
     g.setColor(1, 1, 1, 1)
+    local interior = RothenforstInteriors.areas[story.area]
+    if interior then
+        g.draw(Images.get(interior.image), ox, oy)
+        g.setColor(1, 1, 1, 1)
+        return
+    end
     if area and type(area.drawGround) == 'function' then
         area.drawGround(game, ox, oy, fog)
     elseif area and type(area.ground) == 'table' then
@@ -259,9 +266,24 @@ local body = {soldier1 = true, soldier2 = true, soldier3 = true, driver = true}
 local residents = {omi = true, elder = true, smith = true, seated = true, hammer = true,
     lord = true, town_guard = true, francis = true,
     refugee1 = true, refugee2 = true, refugee3 = true, refugee4 = true, refugee5 = true}
+local staticResidents = {shop_blacksmith = true, shop_tailor = true,
+    shop_weapons = true, shop_market = true,
+    ['church/amanda'] = true, ['church/isobel'] = true}
+for art in pairs(staticResidents) do residents[art] = true end
 local facesRight = {refugee1 = true, refugee2 = true, refugee3 = true, refugee4 = true}
 local buildings = {blacksmith = true, tailor = true, weapons = true, tavern = true,
     guild = true, market = true, chapel = true, lord_hall = true, gate_tower = true, wall = true}
+-- Ambient wildlife sprites are horizontal strips of square animation cels.
+-- Source pixels stay on an integer 2x grid so they read crisply beside the
+-- authored 2K world props.
+local wildlife = {
+    wild_hare = {scale = 2, fps = 5, shadow = {28, 8}},
+    wild_squirrel = {scale = 2, fps = 5, shadow = {26, 8}},
+    wild_fox = {scale = 2, fps = 5, shadow = {30, 8}},
+    wild_wolf = {scale = 2, fps = 4, shadow = {42, 11}},
+    wild_stag = {scale = 2, fps = 4, shadow = {44, 11}},
+    wild_stag_ancient = {scale = 2, fps = 3, shadow = {46, 11}},
+}
 
 -- Only the cloth or wall covering a substantial part of another sprite
 -- warrants fading. The ends of the guy ropes and the overhanging floor are
@@ -351,6 +373,14 @@ local function resident(game, art, x, y, t, faceRight)
         shade(x, y - 2, 35, 14, 0.92)
         stamp(art, x, y, 3, nil, 1, faceRight ~= (facesRight[art] or false))
         return
+    elseif staticResidents[art] then
+        local size = 3
+        if art == 'church/amanda' then size = 2.55
+        elseif art == 'church/isobel' then size = 2.7 end
+        shade(x, y - 1, art:match('^church/') and 39 or 35,
+            art:match('^church/') and 11 or 10, 0.92)
+        stamp(art, x, y, size, nil, 1, faceRight)
+        return
     elseif art == 'lord' or art == 'francis' then
         local name = art == 'lord' and 'rothenforst/lord' or 'old_bridge/francis'
         if art == 'francis' then y = y - 7 end -- leaning against the northern pier
@@ -379,6 +409,18 @@ local function resident(game, art, x, y, t, faceRight)
         stamp('craft', x, y + 6, 3)
         if frame == 7 or frame == 8 then effect('dust', x, y - 6, 13, 7, 0.95) end
     end
+end
+
+local function wildlifeProp(art, obj, x, y, t, mist)
+    local spec = wildlife[art]
+    local image = Images.get(art)
+    local cell = image:getHeight()
+    local frames = math.max(1, floor(image:getWidth() / cell + 0.5))
+    local phase = ((obj.x * 17 + obj.y * 29) % 97) / 97
+    local frame = frames > 1 and floor(t * spec.fps + phase) % frames or 0
+    local brightness = 1 - mist
+    shade(x, y - 1, spec.shadow[1], spec.shadow[2], 0.8 * brightness)
+    stamp(art, x, y, spec.scale, frame, 1, obj.facingRight == false, brightness)
 end
 
 local function prop(art, obj, x, y, t, protected, mist, overworld)
@@ -440,6 +482,7 @@ end
 function Art.drawObject(game, obj, ox, oy, fog, protected)
     local art, story = obj.art, game.story
     if art == 'bridge_rail' then return bridgeRail(ox, oy, fog) end
+    if art == 'interior_exit' then return end
     if art == 'omi' and intro(game) then return end
     if art == 'logs' and (story.timberTaken or story.timberHandedIn) then return end
     local drawX, drawY = obj.visualX or obj.x, obj.visualY or obj.y
@@ -474,6 +517,8 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
         stamp(art, x, y, 3, nil, 1 - mist)
     elseif art == 'oak_door' then
         stamp(art, x, y, 5, nil, 1 - mist)
+    elseif wildlife[art] then
+        wildlifeProp(art, obj, x, y, t, mist)
     else
         prop(art, obj, x, y, t, protected, mist, overworld)
     end

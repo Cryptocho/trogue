@@ -30,7 +30,8 @@ function Images.get(name)
         local plate = name:match('^overworld/(.+)$')
         local path = plate and blendedPlate(plate)
             or name == 'sword_still' and 'assets/sprites/player_greatsword.png'
-            or (name:match('^rothenforst/') or name:match('^old_bridge/')) and 'assets/' .. name .. '.png'
+            or (name:match('^rothenforst/') or name:match('^old_bridge/')
+                or name:match('^church/')) and 'assets/' .. name .. '.png'
             or 'assets/story/' .. name .. '.png'
         local image = love.graphics.newImage(path)
         image:setFilter('nearest', 'nearest')

@@ -12,6 +12,16 @@ Names.ITEM = {
     equipment_iron_helmet = "铁盔", equipment_chainmail = "锁子甲",
     quest_solby_letter = "索尔比的书信",
 }
+Names.ITEM_DESC = {
+    weapon_iron_sword = "均衡可靠的铁剑，剑刃宽厚。",
+    weapon_longbow = "弓身修长的长弓，射程更远、威力更强。",
+    equipment_leather_armor = "轻便的皮甲，不妨碍闪转腾挪。",
+    equipment_iron_helmet = "结实的铁盔，护住头顶与面门。",
+    equipment_chainmail = "厚重的锁子甲，以少许灵活换取坚实防护。",
+    consumable_bandage = "止血包扎用的干净布条，可处理流血。",
+    consumable_health_potion = "小瓶治疗药剂，可快速恢复生命。",
+    consumable_energy_potion = "提神的药剂，可恢复少量精力。",
+}
 Names.RARITY = {common = "普通", uncommon = "精良", rare = "稀有"}
 Names.ACTOR = {
     rat = "巨鼠", goblin = "哥布林", orc = "兽人", soul = "游魂", guard = "守卫",

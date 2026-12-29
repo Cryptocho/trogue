@@ -24,7 +24,7 @@ local function makeGame()
     assert(game:initializeFreshRun())
     game.storyIntro.phase = "ready"
     game.storyIntro.elapsed = game.storyIntro.duration
-    return game
+    return game, env
 end
 
 local function startWorld(game, survivor)
@@ -613,7 +613,85 @@ return function(register)
             "a dead neutral unit is not resurrected by a full overworld refresh")
     end)
 
+    register("neutral residents show profession names and attack only through a selected skill", function()
+        local game, env = makeGame()
+        startWorld(game, "sword")
+        stageTravel(game, "rothenforst", "village", 300)
+        local world, playerId = game.world, game:getPlayerId()
+        local input, fog = game.inputSystem, game:getSystem("FogOfWar")
+        local guardObject, villagerObject
+        for _, object in ipairs(game.storyScene.objects) do
+            if object.id == "town_guard_1" then guardObject = object end
+            if object.id == "townsfolk_1" then villagerObject = object end
+        end
+        assert(guardObject and guardObject.label == "守卫" and guardObject.interactive,
+            "the town guard displays its profession and remains conversational")
+        assert(villagerObject and villagerObject.label == "村民"
+            and villagerObject.staticLabel and not villagerObject.interactive,
+            "the ordinary resident displays a static profession name")
+
+        local function findNeutral(id)
+            return assert(findEntity(world, function(components)
+                return components.StoryObject and components.StoryObject.id == id
+            end), id .. " should exist as a neutral ECS unit")
+        end
+        local function place(x, y)
+            world:setComponent(playerId, "Position", {x = x, y = y})
+            game:_resetPositionTween(playerId, {x = x, y = y})
+            fog:update(world, 0)
+            game:updateOverworldPosition()
+        end
+
+        local guard, villager = findNeutral("town_guard_1"), findNeutral("townsfolk_1")
+        assert(world:getComponent(guard.id, "Actor").displayName == "守卫")
+        assert(world:getComponent(villager.id, "Actor").displayName == "村民")
+        local villagerHp = assert(world:getComponent(villager.id, "Stats")).current.hp
+
+        -- A plain mouse click on a non-functional villager must not attack.
+        place(329, 28)
+        input._screenToWorldTile = function() return 330, 28 end
+        withGuaranteedCombatHit(function() env.love.mousepressed(1280, 720, 1) end)
+        assert(world:getComponent(villager.id, "Stats").current.hp == villagerHp,
+            "plain click must not damage a neutral villager")
+        assert(not (game.story.neutralUnits.townsfolk_1
+            and game.story.neutralUnits.townsfolk_1.hostile))
+        assert(game.story.panel == nil, "static villagers do not open dialogue")
+        assert(game.turnSystem:isInputAllowed(),
+            "clicking a neutral villager must not consume the player turn")
+
+        -- Clicking an interactive guard opens dialogue instead of attacking.
+        place(313, 29)
+        input._screenToWorldTile = function() return 314, 29 end
+        withGuaranteedCombatHit(function() env.love.mousepressed(1280, 720, 1) end)
+        assert(game.story.panel
+            and game.story.panel.context == "road_service_town_guard_1",
+            "clicking an unprovoked guard should open guard dialogue")
+        assert(not (game.story.neutralUnits.town_guard_1
+            and game.story.neutralUnits.town_guard_1.hostile),
+            "the dialogue click must not provoke the guard")
+        assert(game:backStoryPanel())
+
+        -- Selecting the basic attack skill first, then clicking, attacks.
+        place(313, 29)
+        input._screenToWorldTile = function() return 314, 29 end
+        env.love.keypressed("1")
+        assert(input:isInAimMode() and input:getPendingAbility() == "basic_attack",
+            "the basic attack skill enters aim mode before targeting")
+        guard = findNeutral("town_guard_1")
+        local guardHp = assert(world:getComponent(guard.id, "Stats")).current.hp
+        withGuaranteedCombatHit(function() env.love.mousepressed(1280, 720, 1) end)
+        assert(game.story.neutralUnits.town_guard_1
+            and game.story.neutralUnits.town_guard_1.hostile == true,
+            "a skill-targeted click provokes the neutral guard")
+        assert(assert(world:getComponent(guard.id, "Stats")).current.hp < guardHp,
+            "the selected basic attack damages the neutral guard")
+        assert(not input:isInAimMode(), "committing the attack clears aim mode")
+    end)
+
     register("town service purchases, rest and deadline changes use live player state", function()
+        local Layout = require("src.ui.layout_2k")
+        local ShopUI = require("src.ui.shop_ui")
+        local MerchantStock = require("src.story.merchant_stock")
         local game = makeGame()
         startWorld(game, "guard")
         game.story.gold = 200
@@ -627,23 +705,43 @@ return function(register)
             assert(game:interactStoryObject(id), "adjacent live service should open")
         end
 
-        approach(353, 43, "market")
-        local choiceIndex
-        for index, option in ipairs(game.story.panel.choices) do
-            if option.itemId == "consumable_bandage" then choiceIndex = index end
-        end
-        assert(choiceIndex, "the market offers the real consumable item")
-        assert(game:chooseStory(choiceIndex))
-        assert(game.story.gold == 190)
-        assert(game.story.panel.context == "road_service_market"
-            and game.story.panel.text:find("你的金币：190 G", 1, true),
-            "purchase feedback retains the reopened market and updated balance")
         local inventory = assert(game.world:getComponent(playerId, "Inventory"))
-        local bought = false
+        local freeRow, freeCol = MerchantStock.firstFreeSlot(inventory, 1, 1)
+        assert(freeRow, "starter bag should leave room for a purchased bandage")
+
+        approach(351, 44, "market_vendor")
+        local session = assert(game.shopSession, "market vendor should open the warehouse overlay")
+        assert(session.shopId == "market" and game.story.panel == nil)
+        local source = Layout.shopCell(1, 1)
+        local target = Layout.bagCell(freeRow, freeCol)
+        assert(ShopUI.handleMousePress(source.x + 20, source.y + 20, 1, game),
+            "pressing a warehouse item should start a drag")
+        assert(ShopUI.handleMouseMoved(target.x + 20, target.y + 20, game))
+        assert(ShopUI.handleMouseRelease(target.x + 20, target.y + 20, 1, game),
+            "releasing over the bag should buy the item")
+        assert(game.story.gold == 190)
+        assert(session.message and session.message:find("购得", 1, true))
+        assert(inventory.slots[freeRow][freeCol]
+            and inventory.items[inventory.slots[freeRow][freeCol]].itemId == "consumable_bandage",
+            "the bought bandage lands on the exact dropped backpack cells")
+        assert(MerchantStock.remainingCount(game.story, "market") == 6,
+            "one bandage leaves the market warehouse")
+        assert(ShopUI.handleKey("escape", game) and game.shopSession == nil)
+
+        approach(351, 44, "market_vendor")
+        assert(game.shopSession and game.shopSession.cursorRow == 1
+            and game.shopSession.cursorCol == 2,
+            "the next visit starts on the first remaining warehouse item")
+        assert(ShopUI.handleKey("return", game))
+        assert(game.story.gold == 180, "Enter buys into the first free bag slot")
+        assert(game.shopSession.message
+            and game.shopSession.message:find("购得", 1, true))
+        assert(ShopUI.handleKey("escape", game) and game.shopSession == nil)
+        local bought = 0
         for _, item in pairs(inventory.items) do
-            if item.itemId == "consumable_bandage" then bought = true end
+            if item.itemId == "consumable_bandage" then bought = bought + 1 end
         end
-        assert(bought, "the purchased catalog item is placed in the live inventory")
+        assert(bought >= 3, "both purchases are present in the live inventory")
 
         game.story.panel = nil
         local stats = assert(game.world:getComponent(playerId, "Stats"))
@@ -682,5 +780,123 @@ return function(register)
         assert(not game:reopenStoryService("tavern", "must not replace ending"))
         assert(game.story.panel.text == "ending remains",
             "a service response never overwrites an existing ending panel")
+    end)
+
+    register("enterable Rothenforst shops switch to an interior and return to the street", function()
+        local Layout = require("src.ui.layout_2k")
+        local ShopUI = require("src.ui.shop_ui")
+        local MerchantStock = require("src.story.merchant_stock")
+        local game = makeGame()
+        startWorld(game, "guard")
+        game.story.gold = 200
+        stageTravel(game, "rothenforst", "village", 300)
+        local playerId = game:getPlayerId()
+        local function place(x, y)
+            game.world:setComponent(playerId, "Position", {x = x, y = y})
+            game:_resetPositionTween(playerId, {x = x, y = y})
+            game:getSystem("FogOfWar"):update(game.world, 0)
+        end
+
+        place(322, 24)
+        assert(game:interactStoryObject("blacksmith"), "the blacksmith door opens its interior")
+        assert(game.currentMapType == "rothenforst_blacksmith"
+            and game.story.area == "rothenforst_blacksmith")
+        assert(game.storyScene and #game.storyScene.mapData == 16)
+        local pos = assert(game.world:getComponent(playerId, "Position"))
+        assert(pos.x == 8 and pos.y == 14, "the player lands inside the doorway")
+        local merchantEntity
+        for _, result in ipairs(game.world:query({"StoryObject", "Position"})) do
+            if result.components.StoryObject.id == "shopkeeper" then
+                merchantEntity = result.id
+                break
+            end
+        end
+        assert(merchantEntity, "the interior merchant is a solid story object")
+
+        place(10, 9)
+        assert(game:interactStoryObject("shopkeeper"), "talking to the merchant opens stock")
+        assert(game.shopSession and game.shopSession.shopId == "blacksmith")
+        local inventory = assert(game.world:getComponent(playerId, "Inventory"))
+        local freeRow, freeCol = MerchantStock.firstFreeSlot(inventory, 2, 2)
+        assert(freeRow, "room for chainmail")
+        local source = Layout.shopCell(1, 1)
+        local target = Layout.bagCell(freeRow, freeCol)
+        assert(ShopUI.handleMousePress(source.x + 20, source.y + 20, 1, game))
+        assert(ShopUI.handleMouseMoved(target.x + 20, target.y + 20, game))
+        assert(ShopUI.handleMouseRelease(target.x + 20, target.y + 20, 1, game))
+        assert(game.story.gold == 90)
+        assert(MerchantStock.remainingCount(game.story, "blacksmith") == 1,
+            "chainmail is removed from the blacksmith warehouse")
+        assert(ShopUI.handleKey("escape", game) and game.shopSession == nil)
+
+        place(8, 15)
+        assert(game:interactStoryObject("interior_exit"), "the doorway interaction leaves the shop")
+        assert(game.currentMapType == "overworld" and game.story.area == "rothenforst")
+        pos = assert(game.world:getComponent(playerId, "Position"))
+        assert(pos.x == 322 and pos.y == 24,
+            "the player returns to the street tile used to enter")
+        assert(#game.storyScene.mapData == 60 and #game.storyScene.mapData[1] == 360,
+            "the full continuous overworld is restored")
+
+        place(322, 24)
+        assert(game:interactStoryObject("blacksmith"))
+        assert(game.currentMapType == "rothenforst_blacksmith")
+        place(8, 16)
+        local doorwayPos = game.world:getComponent(playerId, "Position")
+        assert(game:updateInteriorDoorway(Terrain.get(game.world), doorwayPos),
+            "stepping into the painted doorway leaves the shop")
+        assert(game.currentMapType == "overworld" and game.story.area == "rothenforst")
+    end)
+
+    register("Three Saints church keeps its whole interior visible with static core NPCs", function()
+        local game = makeGame()
+        startWorld(game, "sword")
+        game.story.noteRead, game.story.omiAtChurch = true, true
+        stageTravel(game, "forest", "village", 240)
+        stageTravel(game, "church", "forest", 0)
+        assert(game.currentMapType == "church" and game.story.area == "church")
+
+        local fog = game:getSystem("FogOfWar")
+        assert(fog.viewRange >= 49, "the authored church interior is revealed as one room")
+        local playerId = game:getPlayerId()
+        local pos = game.world:getComponent(playerId, "Position")
+        assert(pos.x == 25 and pos.y == 33, "the south door lands on the restored central axis")
+        local map = assert(game.storyScene.mapData)
+        assert(#map == 35 and #map[1] == 49)
+
+        local objects = {}
+        for _, object in ipairs(game.storyScene.objects) do objects[object.id] = object end
+        assert(objects.amanda and objects.amanda.art == "church/amanda"
+            and objects.amanda.staticLabel and not objects.amanda.interactive,
+            "Amanda is staged without interaction")
+        assert(objects.isobel and objects.isobel.art == "church/isobel"
+            and objects.isobel.staticLabel and not objects.isobel.interactive,
+            "Isobel is staged without interaction")
+        assert(objects.omi and objects.omi.interactive, "Omi still appears for the reunion")
+        local solids = 0
+        for _, result in ipairs(game.world:query({"StoryObject", "Solid"})) do
+            local id = result.components.StoryObject.id
+            if id == "amanda" or id == "isobel" then solids = solids + 1 end
+        end
+        assert(solids == 2, "both static residents block movement")
+
+        -- Leaving through the south exit and stepping back onto the forest
+        -- gate must land inside the nave, not on the church exit trigger.
+        local exit = assert(Terrain.get(game.world).exitPos)
+        game.world:setComponent(playerId, "Position", {x = exit.x, y = exit.y})
+        assert(game:returnFromChurch())
+        assert(game.currentMapType == "forest")
+        assert(fog.viewRange == 7, "leaving the church restores the forest view radius")
+        local forestTerrain = assert(Terrain.get(game.world))
+        local entrance = assert(forestTerrain.entrancePos)
+        game.world:setComponent(playerId, "Position", {x = entrance.x, y = entrance.y})
+        assert(game:loadChurchMap())
+        assert(game.currentMapType == "church" and game.story.area == "church")
+        local reentered = game.world:getComponent(playerId, "Position")
+        local churchTerrain = assert(Terrain.get(game.world))
+        assert(not churchTerrain:isExitTile(reentered.x, reentered.y),
+            "re-entering the church must not land on its exit trigger")
+        assert(reentered.x == 25 and reentered.y == 33,
+            "the south door lands one tile north of the exit")
     end)
 end

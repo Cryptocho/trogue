@@ -1,6 +1,7 @@
 local Story = {}
 local Content = require("src.core.content")
 local Overworld = require("src.story.overworld")
+local RothenforstInteriors = require("src.story.rothenforst_interiors")
 
 local DEADLINE_MINUTES = 72 * 60
 local REST_MINUTES = 8 * 60
@@ -12,17 +13,6 @@ local WELL_ENERGY_RESTORE = 8
 
 -- What the village smith salvaged from the burned shop. Prices are in gold
 -- and details mirror the weapon definitions in src/data/definitions/weapon.lua.
-local SMITH_STOCK = {
-    { itemId = "weapon_shortsword", name = "短剑", price = 35,
-        detail = "伤害 9 · 破甲 4 · 物理 +2 · 暴击 7%" },
-    { itemId = "weapon_spear", name = "长矛", price = 40,
-        detail = "伤害 10 · 破甲 4 · 物理 +2 · 击退 20%" },
-    { itemId = "weapon_mace", name = "钉锤", price = 50,
-        detail = "伤害 11 · 破甲 6 · 物理 +2 · 眩晕 15%" },
-    { itemId = "weapon_iron_sword", name = "铁剑", price = 70,
-        detail = "伤害 15 · 破甲 3 · 物理 +2 · 流血 10%" },
-}
-
 local AREA_NAMES = {
     village = "索尔比",
     village_woods = "村外林地",
@@ -48,6 +38,9 @@ local BUILT_IN_AREA_IDS = {
     church = true,
     thorsby = true,
 }
+for id in pairs(RothenforstInteriors.areas) do
+    BUILT_IN_AREA_IDS[id] = true
+end
 local pluginAreaIds = {}
 local catalog = Content.get()
 local contentAreas = catalog.areas
@@ -223,7 +216,8 @@ end
 
 local function areaName(id)
     local area = contentAreas[id]
-    return (area and area.name) or AREA_NAMES[id] or id
+    return (area and area.name) or AREA_NAMES[id]
+        or RothenforstInteriors.name(id) or id
 end
 
 local SOURCE_QUOTES = {
@@ -346,29 +340,6 @@ local function openSmithForgeRefusal(story)
         "“打造兵器？”铁匠看了一眼坍塌的炉台，“铁匠铺早被那场火烧毁了，铁料和木炭也凑不出。物资这么缺，别说斧子，连一把新刀我都打不了。”\n\n他把旧钳子搁回原处，摇了摇头。",
         {choice("smith_forge_back", "回到铁匠", "问点别的"),
             choice("close", "离开")}, nil, "smith_forge_refusal")
-end
-
-local function openSmithShop(story, message)
-    local choices = {}
-    for _, item in ipairs(SMITH_STOCK) do
-        local affordable = (story.gold or 0) >= item.price
-        local option = choice("smith_buy_" .. item.itemId,
-            item.name .. "   " .. item.price .. " G",
-            item.detail .. (affordable and "" or " · 金币不足"), {
-                itemId = item.itemId, price = item.price, name = item.name,
-            })
-        option.enabled = affordable
-        choices[#choices + 1] = option
-    end
-    choices[#choices + 1] = choice("close", "离开")
-    local text = (message and (message .. "\n") or "")
-        .. "“炉子打不了新东西了，这些是从火场里抢出来的存货。看上哪件？”\n\n你的金币："
-        .. tostring(story.gold or 0) .. " G"
-    setPanel(story, "shop", "铁匠的存货", "铁匠", "smith", text, choices, nil, "smith_shop")
-end
-
-function Story:openSmithShop(message)
-    openSmithShop(self, message)
 end
 
 local function showVillageOmi(story)
@@ -823,6 +794,7 @@ function Story.create()
         churchReunion = false,
         gold = 0,
         reputation = 0,
+        merchantStocks = {},
         panel = nil,
 
         invitationStatus = "not_started",
@@ -854,7 +826,6 @@ function Story.create()
         interact = Story.interact,
         openMap = Story.openMap,
         openJournal = Story.openJournal,
-        openSmithShop = Story.openSmithShop,
         choose = Story.choose,
         back = Story.back,
         advanceTurn = Story.advanceTurn,
@@ -872,6 +843,17 @@ function Story:interact(id)
     if type(id) ~= "string" or self.panel ~= nil or self.phase == "departed" then return nil end
     local neutral = self.neutralUnits and self.neutralUnits[id]
     if neutral and (neutral.dead or neutral.hostile) then return nil end
+
+    if RothenforstInteriors.isInterior(self.area) then
+        return RothenforstInteriors.interact(self, id)
+    end
+    if self.area == "rothenforst" then
+        local interior = RothenforstInteriors.areaForBuilding(id)
+        if interior then return {type = "enter_interior", area = interior} end
+        if id == RothenforstInteriors.marketVendorId then
+            return {type = "open_shop", shopId = RothenforstInteriors.marketShopId}
+        end
+    end
 
     if id == "elder" and self.area == "village" then
         if self.jobStatus == "not_started" then
@@ -949,6 +931,10 @@ function Story:interact(id)
         return nil
     end
 
+    if id == "church_portal" and self.area == "village" then
+        return {type = "church_portal"}
+    end
+
     if id == "note" and self.area == "village" and self.noteAvailable then
         setPanel(self, "note", "桌上的字条", nil, nil,
             "字迹匆忙：“我先走一步。若想再谈，请到三圣一教堂找我。”",
@@ -989,7 +975,7 @@ function Story:interact(id)
 end
 
 function Story:openMap()
-    if self.phase == "departed" then return nil end
+    if self.phase == "departed" or RothenforstInteriors.isInterior(self.area) then return nil end
     openMapPanel(self)
 end
 
@@ -1117,14 +1103,9 @@ function Story:choose(index)
         return nil
     end
 
-    if panel.kind == "shop" and option.itemId then
-        return {type = "buy_weapon", itemId = option.itemId, price = option.price,
-            name = option.name}
-    end
-
     if panel.kind == "dialogue" and id == "smith_buy" then
-        openSmithShop(self)
-        return nil
+        closePanel(self)
+        return {type = "open_shop", shopId = "village_smith"}
     end
     if panel.kind == "dialogue" and id == "smith_forge" then
         openSmithForgeRefusal(self)
@@ -1372,7 +1353,7 @@ function Story:back()
         showIntroduction(self)
         return true
     end
-    if self.panel.context == "smith_shop" or self.panel.context == "smith_forge_refusal" then
+    if self.panel.context == "smith_forge_refusal" then
         openSmithDialogue(self)
         return true
     end
@@ -1404,7 +1385,7 @@ end
 
 local function applyArrivalEffects(story, area, from)
     story.area = area
-    story:discover(area)
+    if not RothenforstInteriors.isInterior(area) then story:discover(area) end
 
     if area == "convoy" and (story.jobStatus == "marked" or story.jobStatus == "at_site") then
         story.jobStatus = "at_site"
@@ -1443,6 +1424,12 @@ function Story:arrive(area)
         self.pendingTravelCostMinutes = nil
         self.pendingTravelArea = nil
         self.pendingTravelFrom = nil
+    elseif RothenforstInteriors.isInterior(area) then
+        if RothenforstInteriors.parent(area) ~= from then return false end
+        travelMinutes = 0
+    elseif RothenforstInteriors.isInterior(from) then
+        if area ~= RothenforstInteriors.parent(from) then return false end
+        travelMinutes = 0
     elseif (from == "forest" and area == "church")
         or (from == "church" and area == "forest") then
         travelMinutes = 0
@@ -1459,7 +1446,11 @@ function Story:arrive(area)
     end
 
     self.timeMinutes = self.timeMinutes + travelMinutes
-    if area == "church" and from == "forest" then
+    if RothenforstInteriors.isInterior(area) then
+        -- Interior visits keep the current overworld return route untouched.
+    elseif RothenforstInteriors.isInterior(from) then
+        self.sideReturnArea = nil
+    elseif area == "church" and from == "forest" then
         self.sideReturnArea = "forest"
     elseif from == "church" and area == "forest" then
         self.sideReturnArea = nil
@@ -1474,7 +1465,10 @@ end
 
 function Story:summary()
     local objectiveParts = {}
-    if self.area == "church" then
+    if RothenforstInteriors.isInterior(self.area) then
+        objectiveParts[1] = RothenforstInteriors.areas[self.area].objective
+            or "看看店里有什么，或从门口离开。"
+    elseif self.area == "church" then
         if self.invitationStatus == "reunited" then
             objectiveParts[1] = "“这回不用我喊，你就自己走出来了。”经林间通道返回林地，再在地图上选择索尔比。"
         elseif self.omiAtChurch then

@@ -103,9 +103,6 @@ local function choice(panel, index)
         return rect(1090, 1070, 380, 88)
     elseif panel.kind == 'map' then
         return rect(1704, 536 + (index - 1) * 96, 620, 82)
-    elseif panel.kind == 'shop' then
-        -- Five rows sit fully inside the dark conversation band (y >= 938).
-        return rect(1824, 952 + (index - 1) * 76, 526, 74)
     elseif panel.kind == 'journal' then
         return rect(1096, 1284, 368, 92)
     elseif panel.kind == 'note' then
@@ -120,7 +117,6 @@ end
 local back = {
     selection = rect(536, 1162, 188, 64),
     map = rect(1704, 1138, 196, 72),
-    shop = rect(2080, 1340, 220, 64),
     journal = rect(1938, 1294, 212, 72),
     note = rect(1582, 1162, 196, 72),
 }

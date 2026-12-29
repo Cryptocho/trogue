@@ -1,6 +1,7 @@
 -- Developer-only jump points into real story scenes and gameplay systems.
 local Terrain = require("src.core.terrain")
 local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
+local RothenforstInteriors = require("src.story.rothenforst_interiors")
 
 local Scenarios = {}
 
@@ -101,20 +102,16 @@ end
 local function addAndEquip(game, itemId)
     local playerId = game:getPlayerId()
     local inventorySystem = game:getSystem("InventorySystem")
-    local ok, reason = game:addPlayerItem(itemId)
-    check(ok, reason or ("无法加入装备：" .. itemId))
     local inventory = game.world:getComponent(playerId, "Inventory")
-    local itemKey
-    for key, item in pairs(inventory.items or {}) do
-        if item.itemId == itemId and item.row and item.row > 0 then
-            itemKey = key
-            break
-        end
-    end
-    check(itemKey ~= nil, "找不到背包里的装备：" .. itemId)
-    game.events:emit("InventoryEquipItem", {entity = playerId, itemKey = itemKey})
     local item = inventorySystem:getItemDef(itemId)
-    check(item and game.world:getComponent(playerId, "Weapon").weaponId == item.weaponId,
+    check(inventory and item, "无法加入装备：" .. itemId)
+    local row, col = inventorySystem:findFreeSlot(inventory, item.gridWidth, item.gridHeight)
+    check(row, "背包无法容纳装备：" .. itemId)
+    local itemKey = inventorySystem:placeItem(inventory, itemId, row, col,
+        item.gridWidth, item.gridHeight)
+    check(itemKey, "无法放入装备：" .. itemId)
+    game.events:emit("InventoryEquipItem", {entity = playerId, itemKey = itemKey})
+    check(game.world:getComponent(playerId, "Weapon").weaponId == item.weaponId,
         "装备没有交给战斗系统：" .. itemId)
     return true
 end
@@ -286,7 +283,7 @@ local entries = {
             prepareWorld(game, {gold = 160})
             interact(game, "smith")
             check(game:chooseStory(1), "无法打开铁匠存货")
-            check(game.story.panel and game.story.panel.kind == "shop",
+            check(game.shopSession and game.shopSession.shopId == "village_smith",
                 "铁匠没有展示武器存货")
             return true
         end,
@@ -345,11 +342,17 @@ local entries = {
     {
         group = "徒步世界",
         title = "红林前哨铁匠铺",
-        description = "挑选护具；关闭面板后按 M 看行程、J 看札记。",
+        description = "在室内挑选护具；离开商店后从门口返回街道。",
         activate = function(game)
             prepareWorld(game, {gold = 180})
             travel(game, "rothenforst", 5 * 60)
-            interact(game, "blacksmith")
+            moveBeside(game, "blacksmith")
+            check(game:interactStoryObject("blacksmith"), "无法进入铁匠铺")
+            local merchant = RothenforstInteriors.merchantId
+            moveBeside(game, merchant)
+            check(game:interactStoryObject(merchant), "无法与铁匠交易")
+            check(game.shopSession and game.shopSession.shopId == "blacksmith",
+                "铁匠没有展示护具存货")
             return true
         end,
     },

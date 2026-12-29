@@ -32,6 +32,8 @@ local Layout2K = require("src.ui.layout_2k")
 local Skin = require("src.ui.skin")
 local StoryAreas = require("src.core.story_areas")
 local StoryControls = require("src.core.story_controls")
+local RothenforstInteriors = require("src.story.rothenforst_interiors")
+local ShopUI = require("src.ui.shop_ui")
 local StoryPrologue, StoryScenes, Overworld, StoryAudio, StoryView, StoryArt, StoryCutscene, IntroCutscene, StoryNeutralUnits
 local spawnStoryObjects, spawnStoryActors, setStoryPlayerEnergy
 
@@ -122,11 +124,13 @@ local RUN_STATE_FIELDS = {
     "world", "events", "prototypes", "turnSystem", "inputSystem", "ruleEngine",
     "progression", "recovery", "combatFeedback", "weaponSystem", "selectedAbility",
     "inventoryVisible", "gameState", "runId", "enemiesKilled", "bossDefeated",
+    "shopSession", "interiorReturn",
     "levelReached", "turnCount", "runSummary", "bossSpawn", "visibleBoss",
     "bossSighted", "currentMapType", "churchEntrancePos",
     "lastEnemySpawns", "initialItemSpawnCount",
     "lastCameraX", "lastCameraY", "lastWorldScale", "lastWorldWidth", "lastWorldHeight", "playerId",
     "hoveredTile", "hoveredEntity", "_blockedChurchEntry", "_blockedVillageEntry",
+    "_blockedInteriorExit",
     "_storyAbilityStarts",
     "villageEntrancePos", "story", "storyScene",
     "overworldSpawns",
@@ -150,6 +154,8 @@ local game = {
     runLifecycle = nil,
     selectedAbility = nil,
     inventoryVisible = false,
+    shopSession = nil,
+    interiorReturn = nil,
     hoveredTile = nil,
     hoveredEntity = nil,
     gameState = "playing",
@@ -270,8 +276,10 @@ function game:_clearTransitionTransients()
         self.combatFeedback:clearLabels()
     end
     self.inventoryVisible = false
+    self.shopSession = nil
     self._blockedChurchEntry = false
     self._blockedVillageEntry = false
+    self._blockedInteriorExit = false
     self._down_p = false
     self._down_tab = false
     self._down_i = false
@@ -405,6 +413,14 @@ function game:_finishAreaTransition(playerId, position, state)
     if self.currentMapType == "thorsby" then
         local terrain = Terrain.get(self.world)
         viewRange = math.max(terrain.width, terrain.height)
+    elseif self.currentMapType == "church" then
+        -- The church is one authored interior; keep its whole nave and
+        -- sanctuary revealed as the camera moves instead of a 15x15 peephole.
+        local terrain = Terrain.get(self.world)
+        viewRange = terrain and math.max(terrain.width, terrain.height) or viewRange
+    elseif RothenforstInteriors.isInterior(self.currentMapType) then
+        local terrain = Terrain.get(self.world)
+        viewRange = terrain and (math.max(terrain.width, terrain.height) + 2) or viewRange
     end
     self:_restoreAreaFog(state and state.explored, viewRange)
     self:updateVisibleBoss()
@@ -600,6 +616,8 @@ function game:initializeFreshRun()
     self.lastWorldHeight = nil
     self.selectedAbility = nil
     self.inventoryVisible = false
+    self.shopSession = nil
+    self.interiorReturn = nil
     self.visibleBoss = nil
     self.bossSighted = false
     self.bossSpawn = nil
@@ -689,6 +707,7 @@ end
 local function storyOverlayBlocksWorld()
     return game.story ~= nil and (
         game.story.panel ~= nil
+        or game.shopSession ~= nil
         or (game.storyIntro and game.storyIntro.phase == "dispatch")
         or game.storyAction ~= nil
         or game.story.phase == "departed"
@@ -848,6 +867,8 @@ function love.update(dt)
                     elseif game.currentMapType == "thorsby" then
                         game:returnFromVillage()
                     end
+                elseif RothenforstInteriors.isInterior(game.currentMapType) then
+                    game:updateInteriorDoorway(terrain, pos)
                 end
             end
             game:updateVisibleBoss()
@@ -1008,6 +1029,17 @@ function love.draw()
                     math.min(mapRenderer.width - halfWidth + 0.5, cameraX))
                 cameraY = math.max(halfHeight + 0.5,
                     math.min(mapRenderer.height - halfHeight + 0.5, cameraY))
+            elseif RothenforstInteriors.isInterior(game.currentMapType) and mapRenderer then
+                -- Shop rooms are small dioramas; keep the whole painted room
+                -- framed above the console instead of scrolling past its void.
+                cameraX = (mapRenderer.width + 1) / 2
+                cameraY = (mapRenderer.height + 1) / 2 + 0.75
+            elseif game.currentMapType == "church" then
+                -- Lift the camera toward the north wall in the sanctuary so
+                -- the Three Saints murals stay framed from the altar rail.
+                local t = math.max(0, math.min(1, (18 - cameraY) / 10))
+                t = t * t * (3 - 2 * t)
+                cameraY = math.max(2.75, cameraY - 3.5 * t)
             end
         else
             -- Player dead or not found, keep last rendered position.
@@ -1053,6 +1085,7 @@ function love.draw()
             and StoryArt.hasCustomGround(areaDefinition)
         local sceneArea = game.story and (game.currentMapType == "village"
             or game.currentMapType == "convoy"
+            or RothenforstInteriors.isInterior(game.currentMapType)
             or customGround)
         local safeVillage = game.story and game.currentMapType == "village"
         local function storyVisible(tileX, tileY)
@@ -1195,28 +1228,31 @@ function love.draw()
                             local right, bottom = tree.drawX + tree.w, tree.drawY + tree.h
                             local anchorTop = bottom - (tree.anchorH or 6)
                             local keepAnchor = true
-                            for _, box in ipairs(protected) do
-                                if (not box.row or box.row < y)
-                                    and box.x < right and box.x + box.w > tree.drawX
-                                    and box.y < bottom and box.y + box.h > tree.drawY then
-                                    if box.y + box.h > anchorTop then
-                                        keepAnchor = false
-                                    end
-                                    -- Retain the canopy silhouette above a
-                                    -- small trap; clear it further for faces.
-                                    if box.row and tree.drawY < box.y + box.h / 2
-                                        and tree.drawX < box.x + box.w * 0.75
-                                        and right > box.x + box.w * 0.25 then
-                                        alpha = math.min(alpha, 0.16)
-                                        if not keepAnchor then break end
-                                    else
-                                        alpha = math.min(alpha, box.trap and 0.42 or 0.3)
+                            if not tree.churchFixture then
+                                for _, box in ipairs(protected) do
+                                    if (not box.row or box.row < y)
+                                        and box.x < right and box.x + box.w > tree.drawX
+                                        and box.y < bottom and box.y + box.h > tree.drawY then
+                                        if box.y + box.h > anchorTop then
+                                            keepAnchor = false
+                                        end
+                                        -- Retain the canopy silhouette above a
+                                        -- small trap; clear it further for faces.
+                                        if box.row and tree.drawY < box.y + box.h / 2
+                                            and tree.drawX < box.x + box.w * 0.75
+                                            and right > box.x + box.w * 0.25 then
+                                            alpha = math.min(alpha, 0.16)
+                                            if not keepAnchor then break end
+                                        else
+                                            alpha = math.min(alpha, box.trap and 0.42 or 0.3)
+                                        end
                                     end
                                 end
-                            end
-                            if not pointerBlocked and mx >= tree.drawX and mx < right
-                                and my >= tree.drawY and my < bottom then
-                                alpha = math.min(alpha, 0.3)
+                                if not pointerBlocked
+                                    and mx >= tree.drawX and mx < right
+                                    and my >= tree.drawY and my < bottom then
+                                    alpha = math.min(alpha, 0.3)
+                                end
                             end
                             
                             mapRenderer:drawSingleTree(tree, alpha, keepAnchor, visibilityAlpha)
@@ -1313,6 +1349,10 @@ function love.draw()
 end
 
 function game:drawUI()
+    if self.shopSession and ShopUI then
+        ShopUI.draw(self)
+        return
+    end
     if self.story and StoryView and self.story.panel then
         StoryView.draw(self)
         return
@@ -1334,6 +1374,15 @@ end
 function game:playStoryCue(cue, options)
     if self.storyAudio and self.storyAudio.play then return self.storyAudio:play(cue, options) end
     return false
+end
+
+local function churchStoryObjects()
+    return {
+        {id = "amanda", art = "church/amanda", x = 20, y = 7,
+            solid = true, interactive = false, staticLabel = true, label = "阿曼达"},
+        {id = "isobel", art = "church/isobel", x = 30, y = 7,
+            solid = true, interactive = false, staticLabel = true, label = "伊索贝尔"},
+    }
 end
 
 local function updateChurchStoryObject(scene, mapData, story, playerPosition)
@@ -1364,6 +1413,11 @@ function game:_buildStoryArea(area)
         local scene = self:_buildOverworldScene()
         if not scene then return nil, "Overworld scene builder returned invalid data" end
         if state and state.mapData then scene.mapData = copyMapData(state.mapData) end
+        return scene, nil, state
+    end
+    if RothenforstInteriors.isInterior(area) then
+        local scene = RothenforstInteriors.buildScene(area)
+        if not scene then return nil, "Unknown interior: " .. tostring(area) end
         return scene, nil, state
     end
     if area == "village" or area == "convoy" then
@@ -1407,7 +1461,10 @@ function game:_buildStoryArea(area)
         local mapData = state and copyMapData(state.mapData)
             or MapGenerator.generateMap("church", 30, 32)
         local spawn = passageSpawn(area, mapData)
-        local scene = {mapData = mapData, spawn = spawn, objects = {}, enemies = {}}
+        local scene = {
+            mapData = mapData, spawn = spawn,
+            objects = churchStoryObjects(), enemies = {},
+        }
         updateChurchStoryObject(scene, mapData, self.story, spawn)
         return scene, nil, state
     end
@@ -1445,6 +1502,7 @@ function game:refreshStoryScene(force)
     local area = self.currentMapType
     if area ~= "overworld" and area ~= "village" and area ~= "convoy"
         and area ~= "forest" and area ~= "church"
+        and not RothenforstInteriors.isInterior(area)
         and not Content.get().areas[area] then
         return false
     end
@@ -1699,11 +1757,27 @@ end
 function game:handleStoryCommand(command)
     if type(command) ~= "table" then return false end
     if command.type == "survivor" then return self:startStorySurvivor(command.id) end
-    if command.type == "buy_weapon" then return self:purchaseStoryWeapon(command) end
-    if command.type == "buy_supply" then return self:purchaseStorySupply(command) end
+    if command.type == "enter_interior" then return self:enterInterior(command.area) end
+    if command.type == "exit_interior" then return self:exitInterior() end
+    if command.type == "open_shop" then return self:openMerchantShop(command.shopId) end
     if command.type == "rest" then return self:restAtStoryService(command) end
     if command.type == "drink_well" then return self:drinkStoryWell(command) end
     if command.type == "attack_story_unit" then return self:attackStoryUnit(command.id) end
+    if command.type == "church_portal" then
+        local story = self.story
+        if not story or story.area ~= "village" then return false end
+        story.pendingTravelArea = "church"
+        story.pendingTravelCostMinutes = 0
+        story.pendingTravelFrom = "forest"
+        local arrived, reason = self:arriveStoryArea("church")
+        if not arrived then
+            story.pendingTravelArea = nil
+            story.pendingTravelCostMinutes = nil
+            story.pendingTravelFrom = nil
+            print("教堂传送门失败: " .. tostring(reason))
+        end
+        return arrived
+    end
     if command.type == "oak_body_loot" then return self:lootOakBody(command.bodyId) end
     if command.type == "travel" then
         local arrived, reason = self:arriveStoryArea(command.area)
@@ -1743,19 +1817,54 @@ function game:handleStoryCommand(command)
     return false
 end
 
-function game:addPlayerItem(itemId)
+function game:openMerchantShop(shopId)
+    if not self.story or self.story.panel or self.shopSession then return false end
+    if self.inventoryVisible then self:setInventoryVisible(false) end
+    self:cancelWorldInput()
+    return ShopUI.open(self, shopId) ~= nil
+end
+
+function game:enterInterior(areaId)
+    if not self.story or not RothenforstInteriors.isInterior(areaId) then return false end
+    local def = RothenforstInteriors.areas[areaId]
+    if self.story.area ~= def.parent then return false end
     local playerId = self:getPlayerId()
-    local inventorySystem = self:getSystem("InventorySystem")
-    if not playerId or not inventorySystem then return false, "无法存取物品" end
-    local inv = self.world:getComponent(playerId, "Inventory")
-    local itemDef = inventorySystem:getItemDef(itemId)
-    if not inv or not itemDef then return false, "没有这件物品" end
-    local row, col = inventorySystem:findFreeSlot(inv, itemDef.gridWidth, itemDef.gridHeight)
-    if not row then return false, "背包已满" end
-    local key = inventorySystem:placeItem(inv, itemId, row, col,
-        itemDef.gridWidth, itemDef.gridHeight)
-    if not key then return false, "背包已满" end
+    local position = playerId and self.world:getComponent(playerId, "Position")
+    if not position then return false end
+    local previous = self.interiorReturn
+    self.interiorReturn = {area = def.parent, x = position.x, y = position.y}
+    local arrived, reason = self:arriveStoryArea(areaId, {spawn = def.spawn})
+    if not arrived then
+        self.interiorReturn = previous
+        return false, reason
+    end
     return true
+end
+
+function game:exitInterior()
+    if not self.story then return false end
+    local areaId = self.currentMapType
+    if not RothenforstInteriors.isInterior(areaId) then return false end
+    local def = RothenforstInteriors.areas[areaId]
+    local returnTo = self.interiorReturn
+    local targetArea = returnTo and returnTo.area or def.parent
+    local spawn = returnTo and {x = returnTo.x, y = returnTo.y}
+        or {x = def.returnPos.x, y = def.returnPos.y}
+    local arrived, reason = self:arriveStoryArea(targetArea, {spawn = spawn})
+    if arrived then self.interiorReturn = nil end
+    return arrived, reason
+end
+
+function game:updateInteriorDoorway(terrain, position)
+    if not RothenforstInteriors.isInterior(self.currentMapType) then return false end
+    if not RothenforstInteriors.isExitTile(self.currentMapType, position.x, position.y) then
+        self._blockedInteriorExit = false
+        return false
+    end
+    if self._blockedInteriorExit then return false end
+    local exited = self:exitInterior()
+    self._blockedInteriorExit = not exited
+    return exited
 end
 
 function game:lootOakBody(bodyId)
@@ -1825,64 +1934,18 @@ function game:lootOakBody(bodyId)
     return result(message)
 end
 
-function game:purchaseStoryWeapon(command)
-    local story = self.story
-    if not story then return false end
-    local price = tonumber(command.price) or 0
-    local itemName = command.name or "武器"
-    if price < 0 or (story.gold or 0) < price then
-        self:reopenStoryService(command.serviceId, "金币不够。", true)
-        return false
-    end
-    local added, reason = self:addPlayerItem(command.itemId)
-    if not added then
-        self:reopenStoryService(command.serviceId, reason .. "，" .. itemName .. "放不下。", true)
-        return false
-    end
-    story.gold = (story.gold or 0) - price
-    self:reopenStoryService(
-        command.serviceId, "你买下了" .. itemName .. "（-" .. price .. " G），已放进背包。", true)
-    return true
-end
-
-function game:reopenStoryService(serviceId, message, fallbackToSmith)
+function game:reopenStoryService(serviceId, message)
     local story = self.story
     if not story then return false end
     local opened = false
     if serviceId then
         local services = require("src.story.road_services")
         opened = services.interact and services.interact(story, serviceId) == true or false
-    elseif fallbackToSmith and story.openSmithShop then
-        story:openSmithShop(message)
-        return story.panel ~= nil
     end
     if opened and story.panel and message then
         story.panel.text = message
-        if story.panel.kind == "shop" then
-            story.panel.text = story.panel.text .. "\n\n你的金币：" .. tostring(story.gold or 0) .. " G"
-        end
     end
     return opened
-end
-
-function game:purchaseStorySupply(command)
-    local story = self.story
-    if not story then return false end
-    local price = tonumber(command.price) or 0
-    local itemName = command.name or "物品"
-    if price < 0 or (story.gold or 0) < price then
-        self:reopenStoryService(command.serviceId, "金币不够。")
-        return false
-    end
-    local added, reason = self:addPlayerItem(command.itemId)
-    if not added then
-        self:reopenStoryService(command.serviceId, reason .. "，" .. itemName .. "放不下。")
-        return false
-    end
-    story.gold = (story.gold or 0) - price
-    self:reopenStoryService(
-        command.serviceId, "你买下了" .. itemName .. "（-" .. price .. " G），已放进背包。")
-    return true
 end
 
 function game:restAtStoryService(command)
@@ -2350,6 +2413,12 @@ function love.keypressed(key, scancode, isrepeat)
         return
     end
 
+    if game.shopSession then
+        if isrepeat then return end
+        ShopUI.handleKey(key, game)
+        return
+    end
+
     if game.story and game.story.panel then
         local kind = game.story.panel.kind
         if key == "escape" and (kind == "intro" or kind == "ending") then
@@ -2425,7 +2494,10 @@ function love.keypressed(key, scancode, isrepeat)
 
     if game.story and canWorldInput() then
         if key == "m" then
-            if game.currentMapType ~= "thorsby" then game:openStoryMap() end
+            if game.currentMapType ~= "thorsby"
+                and not RothenforstInteriors.isInterior(game.currentMapType) then
+                game:openStoryMap()
+            end
             return
         end
         if key == "j" then game:openStoryJournal(); return end
@@ -2471,6 +2543,11 @@ function love.mousemoved(x, y)
         if x then game.devOverlay:mousemoved(x, y) end
         return
     end
+    if isGameplayAllowed() and game.shopSession then
+        local logicalX, logicalY = Viewport.mouseToLogical(x, y, love.graphics)
+        if logicalX then ShopUI.handleMouseMoved(logicalX, logicalY, game) end
+        return
+    end
     if isGameplayAllowed() and game.inventoryVisible then
         local logicalX, logicalY = Viewport.mouseToLogical(x, y, love.graphics)
         InventoryUI:handleMouseMoved(logicalX, logicalY)
@@ -2489,6 +2566,12 @@ function love.mousepressed(x, y, button)
         return
     end
     if not isGameplayAllowed() then return end
+    if game.shopSession then
+        local shiftDown = love.keyboard and love.keyboard.isDown
+            and (love.keyboard.isDown("lshift") or love.keyboard.isDown("rshift"))
+        ShopUI.handleMousePress(x, y, button, game, shiftDown == true)
+        return
+    end
     if game.story and game.story.panel then
         if game.storyIntro and game.storyIntro.phase == "dispatch" then
             if button == 1 then game:skipStoryIntro() end
@@ -2533,17 +2616,6 @@ function love.mousepressed(x, y, button)
     end
     if game.story and button == 1 and game.inputSystem
         and not game.inputSystem:isInAimMode() and canWorldInput() then
-        local tileX, tileY = game.inputSystem:_screenToWorldTile(x, y)
-        local playerId = game:getPlayerId()
-        local targetId = tileX and game.inputSystem:getEntityAt(tileX, tileY, playerId)
-        if targetId and game.world:hasComponent(targetId, "Actor") then
-            game.inputSystem:handleClick(x, y)
-            game.selectedAbility = game.inputSystem:getPendingAbility()
-            return
-        end
-    end
-    if game.story and button == 1 and game.inputSystem
-        and not game.inputSystem:isInAimMode() and canWorldInput() then
         local picked = StoryView and StoryView.pickObject
             and StoryView.pickObject(game, x, y)
         if picked and game:approachStoryObject(picked) then return end
@@ -2568,6 +2640,14 @@ function love.mousepressed(x, y, button)
         end
         game.selectedAbility = game.inputSystem:getPendingAbility()
     end
+end
+
+function love.mousereleased(x, y, button)
+    if game.devOverlay and game.devOverlay:isOpen() then return end
+    if not isGameplayAllowed() or not game.shopSession then return end
+    x, y = Viewport.mouseToLogical(x, y, love.graphics)
+    if not x then return end
+    ShopUI.handleMouseRelease(x, y, button, game)
 end
 
 -- Get system by name

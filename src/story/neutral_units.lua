@@ -18,7 +18,7 @@ local PROFILES = {
         weaponId = "iron_sword", critChance = 0.08,
     },
     town_guard = {
-        name = "卫兵",
+        name = "守卫",
         hp = 44, energy = 30, defense = 1, fieldOfView = 5,
         base = baseStats(9, 6, 5, 3, 2, 1),
         weaponId = "spear", critChance = 0.05,
@@ -63,7 +63,7 @@ local PROFILES = {
 
 for index = 1, 5 do
     PROFILES["refugee" .. index] = {
-        name = "难民",
+        name = "村民",
         hp = 26, energy = 20, defense = 0, fieldOfView = 4,
         base = baseStats(6, 4, 4, 3, 2, 0),
         weaponId = "fists", critChance = 0.04,

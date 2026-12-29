@@ -433,6 +433,8 @@ end
 
 
 -- Handle mouse click for movement or an enemy target.
+-- Handle mouse click for movement or approaching a hostile target. Attacks
+-- require selecting an ability first; clicks alone never swing a weapon.
 function InputSystem:handleClick(x, y)
     if not self.enabled then return end
     if self.turnSystem and not self.turnSystem:isInputAllowed() then return end
@@ -468,15 +470,9 @@ function InputSystem:handleClick(x, y)
     self.moveMarker = nil
 
     if targetEntity then
-        local isHostile = self.world:hasComponent(targetEntity, "Actor")
-            and not self.world:hasComponent(targetEntity, "Player")
-        if not isHostile then return end
-
+        if not Hostility.isHostileActor(self.world, targetEntity) then return end
         if distance == 0 then return end
-        if distance == 1 then
-            self:_emitAbilityUse(playerId, "basic_attack", worldX, worldY)
-            return
-        end
+        if distance == 1 then return end
 
         local path = self:findPathToAdjacent(
             playerPos.x, playerPos.y, worldX, worldY, playerId

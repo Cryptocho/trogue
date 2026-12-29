@@ -22,7 +22,10 @@ function Areas.findSafePosition(area, mapData, scene, state, preferred)
 
     local function blocked(x, y)
         if terrain:isSolid(x, y) then return true end
-        -- The forest entrance/exit is a transition trigger, never a landing.
+        -- Transition tiles are triggers, never landings: re-entering a church
+        -- or village on its exit tile would immediately bounce back out.
+        if terrain:isExitTile(x, y) then return true end
+        -- The forest entrance is a transition trigger, never a landing.
         if area == "forest" and terrain:isEntranceTile(x, y) then return true end
         local object = objectAt(scene, x, y)
         if object and object.solid then return true end
@@ -104,6 +107,13 @@ function Areas.attach(game, copyTable, copyMapData)
         if not terrain or not player then return nil end
         local renderer = self:getSystem("MapRenderer")
         local fog = self:getSystem("FogOfWar")
+        local position = entryPosition or self.world:getComponent(player, "Position")
+        local entryPos
+        local onExit = position and terrain.isExitTile
+            and terrain:isExitTile(position.x, position.y)
+        if position and not onExit then
+            entryPos = copyTable(position)
+        end
         local state = {
             mapData = copyMapData(terrain.mapData),
             treeVariantMap = copyTable(renderer and renderer.treeVariantMap),
@@ -113,7 +123,7 @@ function Areas.attach(game, copyTable, copyMapData)
             fogViewRange = fog and fog.viewRange,
             entities = {},
             entityIds = {},
-            entryPos = copyTable(entryPosition or self.world:getComponent(player, "Position")),
+            entryPos = entryPos,
             scene = copyTable(self.storyScene),
             bossSpawn = copyTable(self.bossSpawn),
         }

@@ -1,5 +1,6 @@
 local DevOverlay = require("src.ui.dev_overlay")
 local Scenarios = require("src.dev_scenarios")
+local Layout = require("src.ui.layout_2k")
 
 local function equal(actual, expected, message)
     if actual ~= expected then
@@ -100,7 +101,10 @@ return function(register)
             ["木匠标记旧路"] = function() equal(game.story.panel.context, "carpenter_request") end,
             ["营建与篝火休整"] = function() equal(game.story.panel.context, "fire_rest") end,
             ["奥米乌斯的三日之约"] = function() equal(game.story.panel.context, "omi_village") end,
-            ["武器存货与井水"] = function() equal(game.story.panel.kind, "shop") end,
+            ["武器存货与井水"] = function()
+                equal(game.story.panel, nil)
+                equal(game.shopSession.shopId, "village_smith")
+            end,
             ["湖畔与绕行小路"] = function()
                 equal(game.story.area, "village_woods")
                 equal(game.currentMapType, "overworld")
@@ -114,8 +118,8 @@ return function(register)
                 assert(game.story.panel, "bridge interaction should open its story panel")
             end,
             ["红林前哨铁匠铺"] = function()
-                equal(game.story.area, "rothenforst")
-                equal(game.story.panel.context, "road_service_blacksmith")
+                equal(game.currentMapType, "rothenforst_blacksmith")
+                equal(game.shopSession.shopId, "blacksmith")
             end,
             ["行程图与旅途札记"] = function() equal(game.story.panel.kind, "map") end,
             ["东侧林地猎狼"] = function()
@@ -177,6 +181,43 @@ return function(register)
             local verified, failure = pcall(verify)
             assert(verified, entry.title .. ": " .. tostring(failure))
         end
+    end)
+
+    register("F1 intercepts shop mouse input and cancel preserves the merchant session", function()
+        local game, love = makeGame()
+        local entries = Scenarios.create()
+        for _, entry in ipairs(entries) do
+            if entry.title == "武器存货与井水" then
+                assert(game:launchDevScenario(entry))
+                break
+            end
+        end
+        local session = assert(game.shopSession)
+        local source, target = Layout.shopCell(1, 1), Layout.bagCell(4, 4)
+        local gold = game.story.gold
+        love.mousepressed(source.x + 20, source.y + 20, 1)
+        local drag = assert(session.drag, "shop starts the drag before F1 opens")
+        local mx, my = session.mx, session.my
+        love.keypressed("f1")
+        love.mousemoved(target.x + 20, target.y + 20)
+        love.mousereleased(target.x + 20, target.y + 20, 1)
+        equal(session.mx, mx, "mouse motion does not reach the shop")
+        equal(session.my, my, "mouse motion does not reach the shop")
+        equal(session.drag, drag, "mouse release does not end the paused drag")
+        equal(game.story.gold, gold, "an overlaid shop cannot sell anything")
+        love.keypressed("escape")
+        equal(game.shopSession, session)
+        love.keypressed("escape")
+        equal(session.drag, nil, "the restored shop can cancel its paused drag")
+        love.mousepressed(source.x + 20, source.y + 20, 1)
+        love.mousereleased(target.x + 20, target.y + 20, 1)
+        equal(session.drag, nil)
+        equal(game.story.gold, gold - 35)
+
+        love.keypressed("f1")
+        love.keypressed("home")
+        love.keypressed("enter")
+        equal(game.shopSession, nil, "replacing the run clears the previous shop")
     end)
 
     register("F1 overlay pauses input and time; keyboard and mouse jumps work; cancel preserves run", function()

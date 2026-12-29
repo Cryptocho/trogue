@@ -44,6 +44,68 @@ All notable changes to this project will be documented in this file.
 - 保留原开场 cue 时序；第三次灵魂命中以绝对增益 0.60、音高 0.86 播放。开场至 intro_call 配音结束期间不叠加环境床，随后恢复当前区域环境；语音增益 0.88、环境增益 0.18。
 - 战斗、能力、拾取、装备、死亡及有效剧情互动接入对应音效。
 
+### 林地新增 PixelLab 野生动物与待机动画
+
+- 影响的文件: `CHANGELOG.md`, `src/assets/story/wild_hare.png` (新建), `src/assets/story/wild_squirrel.png` (新建), `src/assets/story/wild_fox.png` (新建), `src/assets/story/wild_wolf.png` (新建), `src/assets/story/wild_stag.png` (新建), `src/assets/story/wild_stag_ancient.png` (新建), `src/story/overworld.lua`, `src/ui/story_art.lua`
+- 使用 PixelLab 生成并多轮筛选六套侧视像素动物：棕色野兔、红松鼠、赤狐、灰狼、赤鹿与古林巨角鹿；每套均带 5–9 帧循环待机动画（呼吸、抖耳、甩尾、啃橡果、踱步等），在 2K 场景以整数 2× 像素比例绘制以贴合现有世界美术。
+- 在 `Overworld.build` 中按本局种子生成 19 只非阻挡、非交互的野生动物：野兔 5、红松鼠 5、赤狐 3、赤鹿 3（湖岸 2 + 老林 1）、古林巨角鹿 1、灰狼 2。它们分布在道路旁、近树林、湖岸与深林，避开出生点、敌人、既有物件与水域；同一局重建位置和朝向稳定，不影响碰撞与寻路。
+- `StoryArt` 增加野生动物动画条带渲染与接地阴影，随 `storyClock` 播放待机帧、按种子朝向翻转并遵循战争迷雾。使用脚本验证 24 个种子下六种动物数量均完整生成。
+
+### 树洞地宫设定同步与文档补充
+
+- 影响的文件: `CHANGELOG.md`, `doc/Story/story.md`
+- 同步 GitHub `origin/cryptocho` 的橡木洞石造地宫、探查动作与村外林地种子湖泊改动，并保留本地教堂、铁匠商店等改动。
+- 在 `doc/Story/story.md` 的「林间低语」任务下补充树洞地宫设定：树洞入口通往五间石室与走廊、12 只游魂、伐木斧与木柴捆线索、三具可搜查村民尸体及随机 1–2 级装备/0–20 G/任务物品「索尔比的书信」、4 处隐蔽铁刺陷阱与东北石室隐藏石门、探查能力规则与进度持久化，以及石门后续区域、贵重遗物和任务最终结算尚未实装。
+
+### 索尔比铁匠仓库式商店与快捷买卖
+
+- 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/story/merchant_stock.lua`, `src/story/prologue.lua`, `src/ui/shop_ui.lua`, `src/ui/story_layout.lua`, `tests/test_shop_ui.lua`, `tests/test_village_services.lua`
+- 索尔比铁匠的「购买武器」不再打开旧式对话选项列表，而是关闭对话并打开与红林前哨一致的仓库式商店：左侧 10×8 货架摆放短剑 35 G、长矛 40 G、钉锤 50 G、铁剑 70 G，可拖入右侧背包空格或按 Enter 买入；打造武器的拒绝对话保持不变。
+- 商店浮层新增 Shift+左键快捷键：按住 Shift 左键点击商品立即买入到最近的空格；按住 Shift 左键点击背包中的物品立即出售，获得基础价一半的金币并移入商店货架供再次购买。任务物品、已装备物品与货架已满时拒绝出售，满包或金币不足时买入失败且不扣款。
+- 商店详情卡会显示背包物品的回收价与快捷出售提示；移除旧的 `shop` 面板布局、`buy_weapon`/`purchaseStoryWeapon`/`openSmithShop` 代码路径。
+- 补充仓库式铁匠商店、真实游戏 LÖVE 鼠标事件下的 Shift 快捷买入/卖出、失败回滚与 2K 布局回归测试。
+
+### 三圣一教堂出口重入修复
+
+- 影响的文件: `CHANGELOG.md`, `src/core/story_areas.lua`, `tests/test_overworld_runtime.lua`
+- 区域落点筛选把教堂/村庄的出口格视为过渡触发格，不再将其作为安全落点；离开教堂时区域快照也不再记录站在出口格上的位置。
+- 修复从教堂南侧出口返回森林后，再次走到林地教堂入口会落在教堂出口格上、下一帧立刻被弹回森林的问题；现在重入会落在南门内侧的中央过道。
+- 补充离开教堂后从林地入口重入的回归测试。
+
+### 三圣一教堂调试传送门
+
+- 影响的文件: `CHANGELOG.md`, `src/story/scenes.lua`, `src/story/prologue.lua`, `src/main.lua`
+- 调试用途：索尔比出生点 (20,13) 旁新增金色裂隙「三圣一教堂传送门」（21,13），靠近按 F 可直接抵达三圣一教堂；不消耗旅途时间，保留原有教堂流程与出口返回森林。
+
+### 中立NPC名牌与技能指向攻击
+
+- 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/systems/input.lua`, `src/story/neutral_units.lua`, `src/story/overworld.lua`, `src/story/scenes.lua`, `src/ui/game_hud.lua`, `tests/test_controls.lua`, `tests/test_hud_art.lua`, `tests/test_overworld_land.lua`, `tests/test_overworld_runtime.lua`
+- 未敌对的中立故事 NPC 悬停时显示 NPC 名称与「中立」卡片（可交谈或不会主动攻击），不再显示敌人血条卡；被激怒后仍然保留姓名并切回战斗信息。
+- 非功能性村民统一显示职业名「村民」（索尔比难民与红林前哨镇民），红林前哨门卫显示「守卫」并保留可交谈性；普通村民显示静态名牌且不可直接互动。
+- 鼠标单击不再直接普通攻击：未选择技能时点击中立村民不触发攻击或消耗回合，点击可交谈守卫会接近并打开对话；必须先选择普通攻击或攻击技能，再点击目标才会攻击。
+
+### 三圣一教堂场景重制
+
+- 影响的文件: `AGENTS.md`, `CHANGELOG.md`, `doc/Story/story.md`, `src/assets/church/altar.png` (新建), `src/assets/church/amanda.png` (新建), `src/assets/church/banner.png` (新建), `src/assets/church/candelabra.png`, `src/assets/church/floor_texture.png` (新建), `src/assets/church/isobel.png` (新建), `src/assets/church/mural_father.png` (新建), `src/assets/church/mural_son.png` (新建), `src/assets/church/mural_spirit.png` (新建), `src/assets/church/nave.png`, `src/assets/church/pew.png` (新建), `src/assets/church/pillar.png`, `src/assets/church/pulpit.png`, `src/assets/church/side_window.png` (新建), `src/assets/church/stained_glass.png`, `src/assets/church/wall_texture.png` (新建), `src/assets/church/objects/` (删除), `src/assets/church/scene/church_nave_night.png` (删除), `src/assets/story/church/` (删除), `src/main.lua`, `src/systems/map_renderer.lua`, `src/ui/story_art.lua`, `src/ui/story_church.lua`, `src/ui/story_images.lua`, `src/ui/story_view.lua`, `src/utils/map_generator.lua`, `tests/test_church_scene.lua` (新建), `tests/test_overworld_runtime.lua`
+- 重做 49×35 教堂室内：中轴南门与深蓝金边地毯、双排长椅、八行间隔石柱、中央祭坛与圣所石阶；北墙重绘三圣壁画（圣父居中，圣子与圣灵居右，圣灵白鸽衔麦穗朝中间）并配三联彩窗；进入教堂时整间可见，走入圣所时镜头自动上抬以完整展示壁画。
+- 使用 PixelLab 生成新的无缝地面/墙体纹理、壁画、彩窗、祭坛、讲道坛、长椅、石柱、烛台、旗帜与 NPC 立绘；移除旧版 `src/assets/church` 半成品与 `src/assets/story/church` 旧图，`church/` 路径统一解析到 `src/assets/church/`。
+- 教堂圣所加入核心 NPC 静态形象：治疗师阿曼达（胡子斑白、持权杖、教皇装束）与骑士伊索贝尔（灰白金属全身甲、未戴头盔、长发青年），暂不提供互动对话；名牌仅作场景标识，奥米乌斯重逢与森林往返不变。
+- 新增教堂场景与地图回归测试，覆盖对称布局、可行走格、祭坛/长椅/石柱碰撞、前景家具列表、侧窗绘制、资源尺寸、整间可见与静态 NPC；同步更新 `doc/Story/story.md` 的 1.4 三圣一教堂设定。
+
+### 红林前哨室内碰撞与商品说明修正
+
+- 影响的文件: `CHANGELOG.md`, `src/story/rothenforst_interiors.lua`, `src/ui/names.lua`, `tests/test_rothenforst_interiors.lua`
+- 武器店柜台碰撞补上绘制出的正面柜体一行，避免角色穿过柜台；铁匠铺左下木料堆的阻挡收回一格，恢复上方空地板可走。
+- 长弓商品说明改为描述射程与威力，不再暗示未实现的双手开弓限制。
+
+### 红林前哨可进入商店与拖拽购买
+
+- 影响的文件: `CHANGELOG.md`, `SPEC.md`, `src/story/merchant_stock.lua` (新建), `src/story/rothenforst_interiors.lua` (新建), `src/ui/shop_ui.lua` (新建), `src/story/prologue.lua`, `src/story/road_services.lua`, `src/story/overworld.lua`, `src/core/story_controls.lua`, `src/main.lua`, `src/systems/inventory_ui.lua`, `src/ui/layout_2k.lua`, `src/ui/names.lua`, `src/ui/story_art.lua`, `src/ui/story_view.lua`, `src/assets/rothenforst/interior_blacksmith.png` (新建), `src/assets/rothenforst/interior_tailor.png` (新建), `src/assets/rothenforst/interior_weapons.png` (新建), `src/assets/story/shop_blacksmith.png` (新建), `src/assets/story/shop_tailor.png` (新建), `src/assets/story/shop_weapons.png` (新建), `src/assets/story/shop_market.png` (新建), `tests/test_rothenforst_interiors.lua` (新建), `tests/test_shop_ui.lua` (新建), `tests/test_overworld_art.lua`, `tests/test_overworld_land.lua`, `tests/test_overworld_runtime.lua`, `tests/test_road_services.lua`, `tests/test_story_view.lua`
+- 铁匠铺、裁缝铺、武器店改为可进入店铺：在门前互动进入各自的 16×16 室内场景，与屋内商人交谈开启商店；集市保留室外摊位，改由站在摊位旁的商贩售卖。离开店铺可点击门口或直接走进门槛，返回进城前的街道位置。
+- 三间室内背景由 PixelLab 生成（256×256 俯视像素房间，共用墙面/地板风格），按绘制家具配置碰撞阻挡；商人使用 PixelLab 生成的 32×32 角色贴图。
+- 商人货架改为与玩家背包同构的 10×8 仓库网格：左键按住商品拖到右侧背包空格即购买，校验金币与格子占用后放置到指定格、扣除金币并移出库存；右键或 Esc 取消拖拽，方向键/WASD 选择商品后 Enter 买入到最近空格，Esc 或离开按钮关闭商店。
+- 商店价格、品质、占格与中文属性/描述直接展示在中央详情卡；背包面板保留现有图标、品质底色与占格样式。补充室内可达性、仓库布局、拖拽/键盘购买、失败回滚、室内往返与门槛离开回归测试。
+
 ### 探查与瞄准、自动移动互斥
 
 - 影响的文件: `CHANGELOG.md`, `src/main.lua`, `tests/test_oak_hollow.lua`

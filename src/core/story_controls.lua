@@ -1,6 +1,7 @@
 -- Callback-driven story-panel selection, confirmation, and back controls.
 local Controls = {}
 local WorldMap = require("src.ui.world_map")
+local RothenforstInteriors = require("src.story.rothenforst_interiors")
 
 local function switchMap(story)
     local panel = story.panel
@@ -19,6 +20,7 @@ function Controls.attach(game)
     -- failed arrival goes straight back to the local routes, as before.
     function game:openStoryMap()
         if self.currentMapType == "thorsby" then return false end
+        if RothenforstInteriors.isInterior(self.currentMapType) then return false end
         if not self.story or not self.story.openMap then return false end
         self:cancelWorldInput()
         self.story:openMap()

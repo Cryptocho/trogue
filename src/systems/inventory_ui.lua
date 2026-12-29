@@ -563,4 +563,10 @@ function InventoryUI:isHolding()
     return self.heldItemKey ~= nil
 end
 
+-- Shared cell art for the merchant warehouse overlay so shop goods and
+-- backpack goods keep identical icons, rarity tints and native pixel scale.
+InventoryUI.drawItemIcon = drawItemIcon
+InventoryUI.drawRaritySurface = drawRaritySurface
+InventoryUI.rarityStyle = rarityStyle
+
 return InventoryUI

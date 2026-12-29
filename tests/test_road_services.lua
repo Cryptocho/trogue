@@ -12,60 +12,26 @@ end
 return function(register)
     register("road services only open in their own area and close without a cost", function()
         local story = makeStory("old_bridge")
-        local handled = RoadServices.interact(story, "market")
+        local handled = RoadServices.interact(story, "tavern")
         assert(not handled and story.panel == nil)
 
         story.area = "rothenforst"
-        handled = RoadServices.interact(story, "market")
-        assert(handled and story.panel.kind == "shop")
-        assert(story.panel.pluginInteraction and #story.panel.choices == 3)
+        handled = RoadServices.interact(story, "tavern")
+        assert(handled and story.panel.kind == "dialogue")
+        assert(story.panel.pluginInteraction and #story.panel.choices == 2)
         local result = story:choose("close")
         assert(result == nil and story.panel == nil)
         assert(story.gold == 0, "cancelling a service should not spend gold")
+
+        for _, id in ipairs({"blacksmith", "tailor", "weapons", "market", "market_vendor"}) do
+            assert(not RoadServices.interact(story, id),
+                id .. " must route through the interior or merchant shop flow")
+        end
 
         story.area = "old_bridge"
         handled = RoadServices.interact(story, "francis")
         assert(handled and story.panel.kind == "dialogue")
         assert(story.francisMet == true, "Francis should be marked met as his panel opens")
-    end)
-
-    register("shop offers remain affordable, return runtime commands, and never charge locally", function()
-        local story = makeStory("rothenforst")
-
-        assert(RoadServices.interact(story, "market"))
-        local bandage = story.panel.choices[1]
-        assert(bandage.id == "market_buy_consumable_bandage")
-        assert(bandage.enabled == false, "unaffordable supplies should be disabled")
-        assert(story:choose(bandage.id) == nil and story.panel ~= nil)
-        assert(story.gold == 0)
-        story:choose("close")
-
-        story.gold = 40
-        assert(RoadServices.interact(story, "market"))
-        local command = story:choose("market_buy_consumable_health_potion")
-        assert(command and command.type == "buy_supply")
-        assert(command.itemId == "consumable_health_potion" and command.price == 28)
-        assert(command.serviceId == "market" and command.name == "治疗药剂")
-        assert(story.panel == nil and story.gold == 40,
-            "runtime, not the interaction callback, performs the purchase")
-
-        story.gold = 120
-        assert(RoadServices.interact(story, "weapons"))
-        command = story:choose("weapons_buy_weapon_iron_sword")
-        assert(command and command.type == "buy_weapon")
-        assert(command.itemId == "weapon_iron_sword" and command.price == 70)
-        assert(command.serviceId == "weapons",
-            "runtime should return purchase feedback to the weapons store")
-
-        assert(RoadServices.interact(story, "blacksmith"))
-        command = story:choose("blacksmith_buy_equipment_iron_helmet")
-        assert(command and command.type == "buy_supply")
-        assert(command.itemId == "equipment_iron_helmet" and command.serviceId == "blacksmith")
-
-        assert(RoadServices.interact(story, "tailor"))
-        command = story:choose("tailor_buy_equipment_leather_armor")
-        assert(command and command.type == "buy_supply")
-        assert(command.itemId == "equipment_leather_armor" and command.serviceId == "tailor")
     end)
 
     register("tavern and chapel expose explicit time and recovery costs", function()

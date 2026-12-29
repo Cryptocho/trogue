@@ -6,6 +6,8 @@ local Content = require("src.core.content")
 
 local function village(story, scene, block, place)
     scene.spawn = {x = 20, y = 13}
+    -- Debug portal: step off the spawn tile and press F to enter the church.
+    place('church_portal', 'rift', 21, 13, true, '三圣一教堂传送门')
     -- The ruined main street curves west through a roofless house. Its table
     -- is visible before the appointment, but only the letter can be read.
     place('house', 'home', 9, 10)
@@ -87,7 +89,10 @@ local function village(story, scene, block, place)
     end
     for i, t in ipairs({{14, 12}, {15, 18}, {22, 18}, {28, 17}, {30, 17}}) do
         local id = 'refugee' .. i
-        place(id, id, t[1], t[2], true)
+        scene.objects[#scene.objects + 1] = {
+            id = id, art = id, x = t[1], y = t[2], solid = true,
+            interactive = false, staticLabel = true, label = '村民',
+        }
     end
     place('bundles', 'supplies', 16, 17, true)
     place('packs', 'supplies', 27, 16, true)

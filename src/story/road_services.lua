@@ -37,83 +37,6 @@ local function closeChoice()
     return choice("close", "告辞")
 end
 
-local function makeStoreChoice(story, serviceId, product, commandType)
-    local affordable = (story.gold or 0) >= product.price
-    local option = choice(
-        serviceId .. "_buy_" .. product.itemId,
-        product.name .. "　" .. tostring(product.price) .. " G",
-        product.detail .. (affordable and "" or " · 金币不足"),
-        function(_, selected)
-            return {
-                type = commandType,
-                itemId = selected.itemId,
-                price = selected.price,
-                name = selected.name,
-                serviceId = serviceId,
-            }
-        end,
-        {
-            itemId = product.itemId,
-            price = product.price,
-            name = product.name,
-        })
-    option.enabled = affordable
-    return option
-end
-
-local function openStore(story, serviceId, title, speaker, portrait, text, products, commandType)
-    local choices = {}
-    for _, product in ipairs(products) do
-        choices[#choices + 1] = makeStoreChoice(story, serviceId, product, commandType)
-    end
-    choices[#choices + 1] = closeChoice()
-    setPanel(story, "shop", title, speaker, portrait,
-        text .. "\n\n你的金币：" .. tostring(story.gold or 0) .. " G",
-        choices, "road_service_" .. serviceId)
-end
-
-local function openBlacksmith(story)
-    openStore(story, "blacksmith", "铁匠铺", "铁匠", "smith",
-        "铁匠指着展架：“这儿有锁子甲和铁盔。”",
-        {
-            {itemId = "equipment_chainmail", name = "锁子甲", price = 110,
-                detail = "护甲防护更强 · 需放入背包"},
-            {itemId = "equipment_iron_helmet", name = "铁盔", price = 45,
-                detail = "头部护具 · 需放入背包"},
-        }, "buy_supply")
-end
-
-local function openTailor(story)
-    openStore(story, "tailor", "裁缝铺", "裁缝", nil,
-        "裁缝将一件皮甲放上柜台，仔细理平肩上的缝线。",
-        {
-            {itemId = "equipment_leather_armor", name = "皮甲", price = 48,
-                detail = "轻便护具 · 需放入背包"},
-        }, "buy_supply")
-end
-
-local function openWeapons(story)
-    openStore(story, "weapons", "武器店", "店主", nil,
-        "店主把两件兵器摆上柜台，标价清楚。",
-        {
-            {itemId = "weapon_iron_sword", name = "铁剑", price = 70,
-                detail = "均衡的近战兵器 · 需放入背包"},
-            {itemId = "weapon_longbow", name = "长弓", price = 90,
-                detail = "远程武器 · 需放入背包"},
-        }, "buy_weapon")
-end
-
-local function openMarket(story)
-    openStore(story, "market", "集市", "商贩", nil,
-        "集市摊上摆着封好的绷带和治疗药剂。",
-        {
-            {itemId = "consumable_bandage", name = "绷带", price = 10,
-                detail = "治疗 10 点生命并处理流血 · 需放入背包"},
-            {itemId = "consumable_health_potion", name = "治疗药剂", price = 28,
-                detail = "恢复 35 点生命 · 需放入背包"},
-        }, "buy_supply")
-end
-
 local function openTavern(story)
     setPanel(story, "dialogue", "酒馆", "酒馆老板", nil,
         "店里有一张空床。睡足一夜要花八小时；你会恢复生命与精力，但旅途期限也会照常过去。",
@@ -231,10 +154,6 @@ local function openFrancis(story)
 end
 
 local function openService(story, id)
-    if id == "blacksmith" then return openBlacksmith(story) end
-    if id == "tailor" then return openTailor(story) end
-    if id == "weapons" then return openWeapons(story) end
-    if id == "market" then return openMarket(story) end
     if id == "tavern" then return openTavern(story) end
     if id == "guild" then return openGuild(story) end
     if id == "chapel" then return openChapel(story) end
@@ -256,8 +175,7 @@ function RoadServices.interact(story, id)
     if id == "francis" then
         if story.area ~= "old_bridge" then return false end
     elseif id:match("^town_guard_%d+$")
-        or id == "blacksmith" or id == "tailor" or id == "weapons"
-        or id == "tavern" or id == "guild" or id == "market"
+        or id == "tavern" or id == "guild"
         or id == "chapel" or id == "lord" then
         if story.area ~= "rothenforst" then return false end
     else

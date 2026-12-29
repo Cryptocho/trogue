@@ -105,6 +105,18 @@ Layout.BAG = {
     footer = rect(1736, 1256, 784, 40),
 }
 
+-- Merchant warehouse overlay: the shop grid mirrors the player's bag dock on
+-- the left, while the real backpack dock stays on the right for drag-to-buy.
+Layout.SHOP = {
+    dock = rect(40, 8, 884, 1312),
+    grid = rect(124, 296, 756, 604),
+    gridOrigin = {x = 124, y = 296},
+    cols = 10,
+    rows = 8,
+    info = rect(944, 96, 700, 1140),
+    leave = rect(1056, 1248, 480, 80),
+}
+
 -- ---------------------------------------------------------------- accessors
 function Layout.hotbarSlot(index)
     index = math.max(1, math.min(8, math.floor(index or 1)))
@@ -123,6 +135,14 @@ function Layout.bagCell(row, col)
     col = math.max(1, math.min(Layout.BAG.cols, math.floor(col or 1)))
     return rect(Layout.BAG.gridOrigin.x + (col - 1) * (Layout.CELL + Layout.CELL_GAP),
         Layout.BAG.gridOrigin.y + (row - 1) * (Layout.CELL + Layout.CELL_GAP),
+        Layout.CELL, Layout.CELL)
+end
+
+function Layout.shopCell(row, col)
+    row = math.max(1, math.min(Layout.SHOP.rows, math.floor(row or 1)))
+    col = math.max(1, math.min(Layout.SHOP.cols, math.floor(col or 1)))
+    return rect(Layout.SHOP.gridOrigin.x + (col - 1) * (Layout.CELL + Layout.CELL_GAP),
+        Layout.SHOP.gridOrigin.y + (row - 1) * (Layout.CELL + Layout.CELL_GAP),
         Layout.CELL, Layout.CELL)
 end
 

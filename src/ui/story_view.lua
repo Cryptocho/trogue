@@ -6,6 +6,7 @@ local Viewport = require('src.ui.viewport')
 local Names = require('src.ui.names')
 local CutsceneView = require('src.ui.story_cutscene')
 local Content = require('src.core.content')
+local RothenforstInteriors = require('src.story.rothenforst_interiors')
 local Config = require('src.config')
 local Layout2K = require('src.ui.layout_2k')
 local P = Skin.PAL
@@ -97,9 +98,13 @@ local function balance(story)
     return string.format('金币  %d G      索尔比声望  %d', story.gold, story.reputation)
 end
 
-local function plate(game, obj)
-    if obj.hidden or not obj.interactive or obj.id == 'fire' then return end
-    if game.currentMapType == 'overworld' or game.story.area == 'church' then
+local function plate(game, obj, includeStatic)
+    if obj.hidden then return end
+    if not obj.interactive
+        and not (includeStatic and obj.staticLabel and obj.label) then return end
+    if obj.id == 'fire' then return end
+    if game.currentMapType == 'overworld' or game.story.area == 'church'
+        or RothenforstInteriors.isInterior(game.story.area) then
         local fog = game:getSystem('FogOfWar')
         if fog and not fog:isVisible(obj.x, obj.y) then return end
     elseif game.story.area ~= 'village' and game.story.area ~= 'oak_hollow' then return end
@@ -151,6 +156,7 @@ local function nameplates(v)
     local game = v.game
     local inOverworld = game.currentMapType == 'overworld'
     if not inOverworld and v.story.area ~= 'village' and v.story.area ~= 'church'
+        and not RothenforstInteriors.isInterior(v.story.area)
         and v.story.area ~= 'oak_hollow' then return end
     if not game.lastCameraX or not game.storyScene then return end
     if v.story.area == 'church' then
@@ -166,13 +172,18 @@ local function nameplates(v)
         end
     end
     for _, obj in ipairs(game.storyScene.objects) do
-        local r = not obj.hidden and plate(game, obj) or nil
+        local r = plate(game, obj, true)
         if r then
-            local close = game.storyFocus and game.storyFocus.id == obj.id
-            local hover = Layout.contains(r, v.mx, v.my) or pointInObject(game, obj, v.mx, v.my)
-            Skin.drawSoftPlate(r.x, r.y, r.w, r.h, hover and 1 or 0.81)
+            local interactive = obj.interactive == true
+            local close = interactive and game.storyFocus and game.storyFocus.id == obj.id
+            local hover = interactive
+                and (Layout.contains(r, v.mx, v.my) or pointInObject(game, obj, v.mx, v.my))
+            Skin.drawSoftPlate(r.x, r.y, r.w, r.h,
+                hover and 1 or (interactive and 0.81 or 0.62))
             if hover or close then art('dart', r.x - 17, r.y + 6, 1) end
-            text(obj.label, r.x, r.y + 10, r.w, 21, (hover or close) and P.focus or P.text, 'center', true)
+            text(obj.label, r.x, r.y + 10, r.w, 21,
+                (hover or close) and P.focus or (interactive and P.text or P.brassHi),
+                'center', true)
         end
     end
 end
@@ -181,6 +192,7 @@ local function hud(v)
     local story, game = v.story, v.game
     local summary = story:summary()
     local inThorsby = game.currentMapType == "thorsby"
+    local interior = RothenforstInteriors.isInterior(story.area)
     if inThorsby then
         summary.location = "索尔比"
         summary.objective = "村庄暂时安宁。在篝火旁稍作休整。"
@@ -199,7 +211,7 @@ local function hud(v)
         else image('book', r.x + 12, r.y + 3, 2) end
         text(label, r.x + 68, r.y + 16, 94, 24, hover and P.focus or P.text, 'left', true)
     end
-    if not inThorsby then shortcut('map', 'M  地图') end
+    if not inThorsby and not interior then shortcut('map', 'M  地图') end
     shortcut('journal', 'J  札记')
     local search = v.controls.search
     if search then
@@ -227,9 +239,6 @@ local function hud(v)
 end
 
 local serviceArt = {
-    road_service_tailor = {image = 'rothenforst/tailor', scale = 4},
-    road_service_weapons = {image = 'rothenforst/weapons', scale = 4},
-    road_service_market = {image = 'rothenforst/market', scale = 4},
     road_service_tavern = {image = 'rothenforst/tavern', scale = 3},
     road_service_chapel = {image = 'rothenforst/chapel', scale = 3.5},
     road_service_guild = {image = 'rothenforst/guild', scale = 4},
@@ -415,6 +424,7 @@ local location = {
     church = '三圣一教堂',
 }
 for id, area in pairs(Content.get().areas) do location[id] = area.name end
+for id, area in pairs(RothenforstInteriors.areas) do location[id] = area.name end
 
 -- The authored six-region road is distinct from smaller side routes.
 local roadAreas = {'village', 'village_woods', 'wooded_road', 'convoy', 'old_bridge', 'rothenforst'}

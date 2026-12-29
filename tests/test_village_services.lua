@@ -3,10 +3,8 @@
 local Prologue = require("src.story.prologue")
 local Scenes = require("src.story.scenes")
 local StoryAreas = require("src.core.story_areas")
-local Layout = require("src.ui.story_layout")
-local Names = require("src.ui.names")
-local ItemDef = require("src.data.definitions.item")
-local WeaponDef = require("src.data.definitions.weapon")
+local MerchantStock = require("src.story.merchant_stock")
+local ShopUI = require("src.ui.shop_ui")
 local InputSystem = require("src.systems.input")
 local ECS = require("src.core.ecs")
 local EventBus = require("src.core.events")
@@ -126,7 +124,7 @@ local function makeGame()
     assert(game:initializeFreshRun())
     game.storyIntro.phase = "ready"
     game.storyIntro.elapsed = game.storyIntro.duration
-    return game
+    return game, env
 end
 
 local function beginRealStory(game, survivor)
@@ -294,97 +292,48 @@ return function(register)
         choose(story, "close")
     end)
 
-    register("smith shop stocks real weapons, disables unaffordable rows and returns a buy command", function()
+    register("smith shop uses the warehouse overlay with the salvaged weapon stock", function()
         local story = startStory("guard")
-        story.gold = 0
         story:interact("smith")
-        choose(story, "smith_buy")
-        assertEqual(story.panel.kind, "shop")
-        assertEqual(story.panel.context, "smith_shop")
-        assertEqual(story.panel.title, "铁匠的存货")
-        assertEqual(#story.panel.choices, 5)
-        for i = 1, 4 do
-            local option = story.panel.choices[i]
-            assertEqual(option.enabled, false, "zero gold disables every weapon")
-            assertTrue(option.detail:find("金币不足", 1, true))
-        end
-        assertEqual(story.panel.choices[5].id, "close")
-        assertEqual(story:choose("smith_buy_weapon_shortsword"), nil,
-            "disabled rows cannot be chosen")
-        assertEqual(story.panel.kind, "shop")
-        story:back()
-        assertEqual(story.panel.context, "smith_idle")
-        choose(story, "close")
+        local command = story:choose("smith_buy")
+        assertEqual(type(command), "table")
+        assertEqual(command.type, "open_shop")
+        assertEqual(command.shopId, "village_smith")
+        assertEqual(story.panel, nil, "the warehouse overlay replaces the old shop panel")
 
-        story.gold = 200
-        story:interact("smith")
-        choose(story, "smith_buy")
-        local expected = {
+        local warehouse = MerchantStock.ensure(story, "village_smith")
+        local byId = {}
+        for _, item in pairs(warehouse.items) do byId[item.itemId] = item end
+        for _, spec in ipairs({
             { itemId = "weapon_shortsword", price = 35 },
             { itemId = "weapon_spear", price = 40 },
             { itemId = "weapon_mace", price = 50 },
             { itemId = "weapon_iron_sword", price = 70 },
-        }
-        for i, spec in ipairs(expected) do
-            local option = story.panel.choices[i]
-            assertEqual(option.itemId, spec.itemId)
-            assertEqual(option.price, spec.price)
-            assertEqual(option.enabled, true)
-            assertTrue(option.label:find(Names.ITEM[spec.itemId], 1, true),
-                spec.itemId .. " should use its Chinese item name")
-            assertTrue(option.label:find(tostring(spec.price) .. " G", 1, true))
-            local itemDef = ItemDef.builtin[spec.itemId]
-            local weapon = WeaponDef.builtin[itemDef.weaponId]
-            assertTrue(option.detail:find("伤害 " .. weapon.baseDamage, 1, true))
-            assertTrue(option.detail:find("破甲 " .. weapon.armorPenetration, 1, true))
+        }) do
+            local item = byId[spec.itemId]
+            assertTrue(item ~= nil, spec.itemId .. " should be stocked")
+            assertEqual(item.price, spec.price)
         end
-        local command = story:choose("smith_buy_weapon_shortsword")
-        assertEqual(command.type, "buy_weapon")
-        assertEqual(command.itemId, "weapon_shortsword")
-        assertEqual(command.price, 35)
-        assertEqual(command.name, "短剑")
-        assertEqual(story.gold, 200, "the story command must not deduct gold by itself")
-        story:back()
-        assertEqual(story.panel.context, "smith_idle")
+        assertEqual(MerchantStock.remainingCount(story, "village_smith"), 4)
     end)
 
-    register("shop panel rows and back button stay separate on the 2K layout", function()
-        local choices = {}
-        for i = 1, 5 do choices[i] = {id = "choice_" .. i} end
-        local game = {
-            storyIntro = {phase = "ready"},
-            story = {panel = {kind = "shop", choices = choices}},
-        }
-        local controls = Layout.controls(game)
-        local rects = {}
-        for i = 1, 5 do
-            local r = controls[i]
-            assertTrue(r ~= nil, "missing shop row " .. i)
-            assertTrue(r.x >= 0 and r.x + r.w <= 2560 and r.y >= 0 and r.y + r.h <= 1440)
-            rects[#rects + 1] = {name = "row" .. i, rect = r}
-        end
-        assertTrue(controls.back ~= nil, "shop needs a back control")
-        rects[#rects + 1] = {name = "back", rect = controls.back}
-        for i = 1, #rects do
-            for j = i + 1, #rects do
-                local a, b = rects[i].rect, rects[j].rect
-                local overlap = a.x < b.x + b.w and b.x < a.x + a.w
-                    and a.y < b.y + b.h and b.y < a.y + a.h
-                assertTrue(not overlap, rects[i].name .. " overlaps " .. rects[j].name)
-            end
-        end
-        for i = 1, 5 do
-            local tx, ty = Layout.target(game, "choice", i)
-            local kind, index = Layout.hitTest(game, tx, ty)
-            assertEqual(kind, "choice")
-            assertEqual(index, i)
-        end
-        local bx, by = Layout.target(game, "back")
-        assertEqual(Layout.hitTest(game, bx, by), "back")
+    register("merchant warehouse overlay and leave control fit the 2K canvas", function()
+        local HudLayout = require("src.ui.layout_2k")
+        local shop = HudLayout.SHOP
+        assertTrue(shop.dock.x >= 0 and shop.dock.y >= 0
+            and shop.dock.x + shop.dock.w <= HudLayout.W
+            and shop.dock.y + shop.dock.h <= HudLayout.H)
+        assertTrue(shop.grid.x >= shop.dock.x
+            and shop.grid.x + shop.grid.w <= shop.dock.x + shop.dock.w)
+        assertTrue(shop.grid.x + shop.grid.w <= HudLayout.BAG.grid.x,
+            "warehouse and backpack grids must stay side by side")
+        local leave = shop.leave
+        assertTrue(leave.x >= 0 and leave.x + leave.w <= HudLayout.W
+            and leave.y >= 0 and leave.y + leave.h <= HudLayout.H)
     end)
 
-    register("real village game drinks at the well and buys weapons into the backpack", function()
-        local game = makeGame()
+    register("real village game drinks at the well and buys and sells at the smith warehouse", function()
+        local game, env = makeGame()
         local playerId = beginRealStory(game, "sword")
         local scene = game.storyScene
         local well
@@ -426,20 +375,49 @@ return function(register)
         assertTrue(game:interactStoryObject("smith"))
         assertEqual(game.story.panel.context, "smith_idle")
         game:chooseStory(1) -- 购买武器
-        assertEqual(game.story.panel.kind, "shop")
-        game:chooseStory(1) -- 短剑 35 G
-        assertEqual(game.story.gold, 165)
-        assertTrue(game.story.panel.text:find("买下", 1, true))
-        assertTrue(game.story.panel.text:find("短剑", 1, true))
-        assertTrue(game.story.panel.text:find("-35 G", 1, true))
-        assertTrue(game.story.panel.text:find("金币：165 G", 1, true))
+        assertEqual(game.story.panel, nil)
+        local session = assert(game.shopSession, "smith_buy should open the warehouse overlay")
+        assertEqual(session.shopId, "village_smith")
 
         local inv = game.world:getComponent(playerId, "Inventory")
-        local count = 0
-        for _, item in pairs(inv.items) do
-            if item.itemId == "weapon_shortsword" then count = count + 1 end
+        local freeRow, freeCol = MerchantStock.firstFreeSlot(inv, 1, 2)
+        assertTrue(freeRow ~= nil, "the shortsword needs two vertical cells")
+        local HudLayout = require("src.ui.layout_2k")
+        local function withShift(run)
+            local previous = env.love.keyboard.isDown
+            env.love.keyboard.isDown = function(key)
+                return key == "lshift" or key == "rshift"
+            end
+            local ok, err = pcall(run)
+            env.love.keyboard.isDown = previous
+            if not ok then error(err, 0) end
         end
-        assertEqual(count, 1, "the purchased shortsword lands in the backpack")
+
+        local shortswordCell = HudLayout.shopCell(1, 1)
+        withShift(function()
+            env.love.mousepressed(shortswordCell.x + 20, shortswordCell.y + 20, 1)
+        end)
+        assertEqual(game.story.gold, 165)
+        assertEqual(session.drag, nil, "Shift+left-click purchases without starting a drag")
+        assertTrue(session.message:find("购得", 1, true)
+            and session.message:find("短剑", 1, true)
+            and session.message:find("-35 G", 1, true))
+        local boughtKey = inv.slots[freeRow][freeCol]
+        assertTrue(boughtKey ~= nil
+            and inv.items[boughtKey].itemId == "weapon_shortsword",
+            "the purchased shortsword lands in the first free backpack slot")
+
+        local bagCell = HudLayout.bagCell(freeRow, freeCol)
+        assertEqual(MerchantStock.sellPrice("weapon_shortsword"), 17)
+        withShift(function()
+            env.love.mousepressed(bagCell.x + 20, bagCell.y + 20, 1)
+        end)
+        assertEqual(game.story.gold, 182)
+        assertEqual(inv.slots[freeRow][freeCol], nil)
+        assertTrue(session.message:find("售出", 1, true)
+            and session.message:find("+17 G", 1, true))
+        assertEqual(MerchantStock.remainingCount(game.story, "village_smith"), 4,
+            "the quick-sold shortsword returns to the shop warehouse")
 
         -- A full bag refuses the sale without charging gold.
         for row = 1, inv.gridRows do
@@ -449,18 +427,23 @@ return function(register)
             end
         end
         local goldBefore = game.story.gold
-        assertEqual(game:handleStoryCommand({
-            type = "buy_weapon", itemId = "weapon_spear", price = 40, name = "长矛",
-        }), false)
+        local spearCell = HudLayout.shopCell(1, 3)
+        withShift(function()
+            env.love.mousepressed(spearCell.x + 20, spearCell.y + 20, 1)
+        end)
         assertEqual(game.story.gold, goldBefore, "a failed bag check must not charge gold")
-        assertTrue(game.story.panel.text:find("背包", 1, true))
+        assertTrue(session.message:find("背包放不下", 1, true))
+        assertEqual(MerchantStock.remainingCount(game.story, "village_smith"), 4)
 
         game.story.gold = 0
-        assertEqual(game:handleStoryCommand({
-            type = "buy_weapon", itemId = "weapon_mace", price = 50, name = "钉锤",
-        }), false)
+        local maceCell = HudLayout.shopCell(1, 5)
+        withShift(function()
+            env.love.mousepressed(maceCell.x + 20, maceCell.y + 20, 1)
+        end)
         assertEqual(game.story.gold, 0)
-        assertTrue(game.story.panel.text:find("金币不够", 1, true))
+        assertTrue(session.message:find("金币不足", 1, true))
+        assertTrue(ShopUI.handleKey("escape", game))
+        assertEqual(game.shopSession, nil)
     end)
 
     register("movement feedback draws only graphic markers and never prints text", function()
