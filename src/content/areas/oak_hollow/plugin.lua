@@ -185,6 +185,7 @@ local function buildScene(story)
             fogOpacity = true,
             shadow = false,
             pick = {x = -80, y = -120, w = 160, h = 160},
+            hiddenGround = "oak_seal_wall",
             openAnimation = {image = "oak_door_open", frames = 9},
         },
         drawWidth = 32, drawHeight = 32,

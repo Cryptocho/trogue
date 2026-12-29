@@ -129,6 +129,16 @@ local function villageDetails(game, ox, oy)
     end
 end
 
+local function drawHiddenGround(game, ox, oy)
+    for _, obj in ipairs(game.storyScene and game.storyScene.objects or {}) do
+        local image = obj.visual and obj.visual.hiddenGround
+        if obj.hidden == true and type(image) == 'string' and obj.x and obj.y then
+            local x, y = feet(obj.x, obj.y, ox, oy)
+            stamp(image, x, y, SCALE)
+        end
+    end
+end
+
 function Art.drawGround(game, ox, oy, fog)
     local g, story = love.graphics, game.story
     local area = Content.get().areas[story.area]
@@ -149,6 +159,7 @@ function Art.drawGround(game, ox, oy, fog)
             groundDetail(detail.image, detail.x, detail.y, ox, oy,
                 detail.size or 3, detail.angle or 0, detail.alpha or 1)
         end
+        drawHiddenGround(game, ox, oy)
         maskFog(plate, ox, oy, fog)
     elseif story.area == 'convoy' then
         local plate = Images.get('road')
@@ -423,10 +434,10 @@ local function wildlifeProp(art, obj, x, y, t, mist)
     stamp(art, x, y, spec.scale, frame, 1, obj.facingRight == false, brightness)
 end
 
-local function prop(art, obj, x, y, t, protected, mist, overworld)
+local function prop(art, obj, x, y, t, protected, mist, overworld, drawName, drawFrame)
     local building = buildings[art]
     local visual = obj.visual
-    local name = building and 'rothenforst/' .. art or art
+    local name = drawName or (building and 'rothenforst/' .. art or art)
     local size = visual and visual.scale or building and SCALE or scale[art] or 3
     local brightness = faded[art] and 0.9 or 1
     local flip = obj.id == 'gable' or obj.id == 'shell' or obj.id == 'scraps'
@@ -437,9 +448,11 @@ local function prop(art, obj, x, y, t, protected, mist, overworld)
         flip = (obj.x + obj.y) % 2 == 0
         if obj.x % 3 == 0 then size = size - 1 end
     end
-    local frame
+    local frame = drawFrame
     local w, h = Images.get(name):getDimensions()
-    if art == 'wild_reeds' or art == 'wild_rock' then
+    if drawFrame ~= nil then
+        w = h
+    elseif art == 'wild_reeds' or art == 'wild_rock' then
         -- These strips hold variations, not animation. Each cel ends at its roots.
         frame = ForestEcology.stableIndex(obj.x, obj.y, w / h, 3187 + obj.x * obj.y) - 1
         w, brightness = h, 0.84
@@ -536,7 +549,7 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
             end
         end
         if frame ~= nil then
-            stamp(animation.image, x, y, obj.visual.scale or 5, frame, 1 - mist)
+            prop(art, obj, x, y, t, protected, mist, overworld, animation.image, frame)
         else
             prop(art, obj, x, y, t, protected, mist, overworld)
         end

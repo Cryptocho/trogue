@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 修复橡木洞暗门的伪装与遮挡
+
+- 影响的文件: `CHANGELOG.md`, `src/assets/story/oak_seal_wall.png` (新建), `src/content/areas/oak_hollow/plugin.lua`, `src/ui/story_art.lua`, `tests/test_overworld_art.lua`
+- 暗门在探查前与周围石墙连成一体；探查揭示石门时撤下伪装。石墙伪装与地面一同受迷雾遮蔽。
+- 保留九帧开门动画与最终敞开的门框；角色在门后时，门框和动画沿用前景遮挡淡化，避免挡住角色。
+
 ### 按模块合入橡木洞、探查与教堂更新
 
 - 影响的文件:
