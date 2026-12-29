@@ -16,6 +16,14 @@ local InventoryUI = {
     heldItemId = nil,
 }
 
+local function isUsableStoryItem(def)
+    if not def or def.type ~= ItemDef.ItemType.QUEST or type(def.tags) ~= "table" then return false end
+    for _, tag in ipairs(def.tags) do
+        if tag == "usable" then return true end
+    end
+    return false
+end
+
 local function getItemSprite(world, path)
     if type(path) ~= "string" or path == "" or not world
         or type(world.getSystem) ~= "function" then
@@ -429,7 +437,7 @@ function InventoryUI:_useOrEquip(world)
     local item = key and inv.items[key]
     local def = item and ItemDef.builtin[item.itemId]
     if not def then return end
-    if def.type == ItemDef.ItemType.CONSUMABLE then
+    if def.type == ItemDef.ItemType.CONSUMABLE or isUsableStoryItem(def) then
         world.eventBus:emit("InventoryUseItem", {entity = player.id, itemKey = key})
     elseif def.equipSlot then
         world.eventBus:emit("InventoryEquipItem", {entity = player.id, itemKey = key})

@@ -1,4 +1,8 @@
 local Areas = require("src.core.story_areas")
+local AreaState = require("src.runtime.area_state")
+local Clone = require("src.core.definition_copy")
+local ECS = require("src.core.ecs")
+local Occupancy = require("src.core.occupancy")
 
 return function(register)
     register("story area passability matches forest, church and ruin masks", function()
@@ -56,5 +60,48 @@ return function(register)
         assert(buffs[10].activeBuffs.remap.source == 20)
         assert(buffs[10].activeBuffs.stale.source == nil)
         assert(buffs[10].activeBuffs.live.source == 10)
+    end)
+
+    register("area restoration remaps footprint owners and removes orphan blockers", function()
+        local world = ECS.createWorld()
+        local oldOwner = world:spawn({
+            Position = {x = 5, y = 4},
+            Actor = {footprint = {width = 2, height = 2, anchorX = 1, anchorY = 1}},
+            Stats = {current = {hp = 100}},
+        })
+        local blockerIds = Occupancy.addFootprint(world, oldOwner)
+        assert(#blockerIds == 3)
+
+        local state = {entities = {}, entityIds = {}}
+        local ids = {oldOwner}
+        for _, id in ipairs(blockerIds) do ids[#ids + 1] = id end
+        for _, id in ipairs(ids) do
+            state.entities[#state.entities + 1] = Clone.clone(world:getEntities()[id])
+            state.entityIds[#state.entityIds + 1] = id
+            world:despawn(id, "save_area_state")
+        end
+        state.entities[#state.entities + 1] = {
+            Position = {x = 8, y = 8},
+            Solid = {},
+            FootprintBlocker = {owner = 99999},
+        }
+        state.entityIds[#state.entityIds + 1] = 99998
+        world:processDespawns()
+
+        AreaState.restoreEntities({world = world}, state)
+        local restored = world:query({"Actor", "Position"})
+        assert(#restored == 1)
+        local owner = restored[1].id
+        assert(owner ~= oldOwner)
+        local remappedCount = 0
+        for _, result in ipairs(world:query({"FootprintBlocker"})) do
+            local blocker = result.components.FootprintBlocker
+            if blocker.owner == owner then remappedCount = remappedCount + 1 end
+            if blocker.owner == 99999 then
+                assert(world:hasComponent(result.id, "ShouldDespawn"))
+                assert(world:getComponent(result.id, "Position") == nil)
+            end
+        end
+        assert(remappedCount == 3)
     end)
 end

@@ -119,7 +119,8 @@ function Pointer.install(game, love, RuntimeInput)
             local tileX, tileY = game.inputSystem:_screenToWorldTile(x, y)
             if tileX then
                 for _, object in ipairs(game.storyScene and game.storyScene.objects or {}) do
-                    if object.interactive and object.x == tileX and object.y == tileY then
+                    if object.interactive and not object.entrance
+                        and object.x == tileX and object.y == tileY then
                         if game:approachStoryObject(object.id) then return end
                     end
                 end

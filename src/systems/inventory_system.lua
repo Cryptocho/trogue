@@ -127,8 +127,7 @@ function InventorySystem:_setMainHandWeapon(entityId, weaponId)
     self.world:setComponent(entityId, "Weapon", {weaponId = weaponId or "fists"})
     local ability = self.world:getComponent(entityId, "Ability")
     if ability and type(ability.abilities) == "table" then
-        local hotbar = SkillTrees.hotbar(weaponId, ability.abilities)
-        ability.hotbar = hotbar or {"basic_attack"}
+        ability.hotbar = SkillTrees.hotbar(weaponId, ability.abilities)
     end
 
     if ruleEngine and type(ruleEngine.applyPassiveAbilities) == "function" then
@@ -199,10 +198,10 @@ function InventorySystem:initializePlayerLoadout(entityId, loadout)
     end
 
     local ability = self.world:getComponent(entityId, "Ability")
-    if ability and loadout.abilities then
+    if ability then
         local abilities = cloneDefinition(ability.abilities or {})
         if type(abilities) ~= "table" then return false end
-        for abilityId, unlocked in pairs(loadout.abilities) do
+        for abilityId, unlocked in pairs(loadout.abilities or {}) do
             if type(abilityId) ~= "string" then return false end
             if unlocked then abilities[abilityId] = true end
         end
@@ -469,6 +468,14 @@ function InventorySystem:_handleDrop(data)
 end
 
 -- Use consumable
+-- Use consumable or a story item explicitly marked usable.
+
+local function hasTag(tags, wanted)
+    for _, tag in ipairs(tags or {}) do
+        if tag == wanted then return true end
+    end
+    return false
+end
 
 function InventorySystem:_handleUse(data)
     if not data.entity or not data.itemKey or not self.events then return false end
@@ -482,7 +489,10 @@ function InventorySystem:_handleUse(data)
     end
 
     local itemDef = self.itemDefs[item.itemId]
-    if not itemDef or itemDef.type ~= ItemDef.ItemType.CONSUMABLE or not itemDef.effectId then
+    local storyUsable = itemDef and itemDef.type == ItemDef.ItemType.QUEST
+        and hasTag(itemDef.tags, "usable")
+    if not itemDef
+        or (not storyUsable and (itemDef.type ~= ItemDef.ItemType.CONSUMABLE or not itemDef.effectId)) then
         return false
     end
 
@@ -502,7 +512,7 @@ function InventorySystem:_handleUse(data)
     -- of applying the effect, consuming the item or ending the turn twice.
     local engine = self.ruleEngine
     local value = itemDef.effectValue or 0
-    if engine and engine.canUseConsumable then
+    if not storyUsable and engine and engine.canUseConsumable then
         local usable, reason = engine:canUseConsumable(data.entity, itemDef.effectId, value)
         if not usable then return fail(reason) end
     end
@@ -522,13 +532,20 @@ function InventorySystem:_handleUse(data)
 
     if turn then turn:startTurn() end
     local result = {}
-    self.events:emit("ConsumableEffectRequest", {
-        source = data.entity,
-        target = data.entity,
-        effectId = itemDef.effectId,
-        baseValue = value,
-        result = result,
-    })
+    if storyUsable then
+        self.events:emit("StoryItemUseRequest", {
+            entity = data.entity, itemId = item.itemId, itemKey = data.itemKey,
+            result = result,
+        })
+    else
+        self.events:emit("ConsumableEffectRequest", {
+            source = data.entity,
+            target = data.entity,
+            effectId = itemDef.effectId,
+            baseValue = value,
+            result = result,
+        })
+    end
 
     if result.success ~= true then
         if turn then turn:cancelPlayerAction() end

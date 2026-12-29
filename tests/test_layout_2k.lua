@@ -135,8 +135,10 @@ return function(register)
     end)
 
     register("hotbar cells and their label strip never share pixels", function()
-        assertEqual(Layout.HOTBAR.w, 8 * Layout.CELL + 7 * 8, "hotbar width")
-        for index = 1, 8 do
+        assertEqual(Layout.HOTBAR.w, 9 * Layout.CELL + 8 * 8, "hotbar width")
+        assertEqual(Layout.HOTBAR.x + Layout.HOTBAR.w / 2, Layout.W / 2,
+            "nine-slot hotbar stays centred on the player")
+        for index = 1, 9 do
             local slot = Layout.hotbarSlot(index)
             assertEqual(slot.w, Layout.CELL, "slot size")
             assertTrue(slot.x >= Layout.HOTBAR.x, "slot inside hotbar")
@@ -145,6 +147,13 @@ return function(register)
                 "label strip must end above the well")
             assertTrue(Layout.HOTBAR_LABEL.h >= 20, "label strip fits a 20 px number")
         end
+        assertTrue(Layout.HOTBAR.x > Layout.VITALS.x + Layout.VITALS.w,
+            "hotbar must not overlap vitals")
+        assertTrue(Layout.HOTBAR.x + Layout.HOTBAR.w < Layout.STATUS.x,
+            "hotbar must not overlap status slots")
+        assertTrue(Layout.HOTBAR.x >= Layout.CONSOLE.x
+            and Layout.HOTBAR.x + Layout.HOTBAR.w <= Layout.CONSOLE.x + Layout.CONSOLE.w,
+            "hotbar stays inside the console")
     end)
 
     register("status slots hold a 64 px icon with a full well", function()

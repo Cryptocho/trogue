@@ -21,6 +21,8 @@ local InputSystem = {
     _checkWaitControl = Actions.checkWaitControl,
     handleWait = Actions.handleWait,
     handleClick = Navigation.handleClick,
+    getEntityAt = Navigation.getEntityAt,
+    getHoveredEntityAt = Targeting.getHoveredEntityAt,
     getHoveredTarget = Targeting.getHoveredTarget,
     canMoveTo = Navigation.canMoveTo,
     findPath = Navigation.findPath,
@@ -93,10 +95,20 @@ function InputSystem:handleKey(key, scancode, isrepeat)
         return
     end
 
+    local abilitySlot = self.KEY_ABILITIES[key]
+    local requestedAbility = abilitySlot and self:getHotbarAbility(abilitySlot)
+    local requestedDefinition = requestedAbility and self.ruleEngine
+        and type(self.ruleEngine.getAbilityDef) == "function"
+        and self.ruleEngine:getAbilityDef(requestedAbility)
+    if requestedDefinition
+        and ((self.autoMoveActive and requestedDefinition.allowDuringAutoMove == false)
+            or (self.aimMode and requestedDefinition.allowDuringAim == false)) then
+        return
+    end
+
     if self.autoMoveActive then self:stopAutoMove() end
     if self.turnSystem and not self.turnSystem:isInputAllowed() then return end
 
-    local abilitySlot = self.KEY_ABILITIES[key]
     if self.aimMode then
         local abilityId = abilitySlot and self:getHotbarAbility(abilitySlot)
         if abilityId then

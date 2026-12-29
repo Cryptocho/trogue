@@ -49,9 +49,9 @@ Names.BUFF_DESC = {
     passive_strength_buff = "额外增加 3 点物理伤害。",
     heroic = "受到的伤害降低 25%。",
 }
-Names.SKILL = {basic_attack = "普通攻击"}
+Names.SKILL = {basic_attack = "普通攻击", search = "探查"}
 Names.LIMB = {head = "头部", leftArm = "左臂", rightArm = "右臂", leftLeg = "左腿", rightLeg = "右腿"}
-Names.SKILL_ICONS = {basic_attack = "skill_basic_attack.png"}
+Names.SKILL_ICONS = {basic_attack = "skill_basic_attack.png", search = "skill_search.png"}
 for id, name in pairs(Trees.names) do
     Names.SKILL[id] = name
     Names.SKILL_ICONS[id] = Names.SKILL_ICONS[id] or "skill_" .. id .. ".png"
@@ -59,6 +59,12 @@ end
 
 for id, name in pairs(Presentation.collect(catalog.plugins, "itemNames")) do
     Names.ITEM[id] = name
+end
+for id, definition in pairs(catalog.items or {}) do
+    if Names.ITEM[id] == nil and definition.name then Names.ITEM[id] = definition.name end
+    if Names.ITEM_DESC[id] == nil and definition.description then
+        Names.ITEM_DESC[id] = definition.description
+    end
 end
 local weaponBuffs = Presentation.collect(catalog.plugins, "buffs")
 for id, buff in pairs(weaponBuffs) do
@@ -89,14 +95,16 @@ end
 
 function Names.item(id) return Names.ITEM[id] or "物品" end
 function Names.actorLabel(actor)
-    if type(actor) == "string" then return Names.actor(actor) end
+    if type(actor) == "string" then
+        local prototype = prototypeActor(actor)
+        if prototype and prototype.displayName then return prototype.displayName end
+        return Names.ACTOR[actor] or "敌人"
+    end
     if type(actor) ~= "table" then return "敌人" end
     local id = actor.prototypeId or actor.id
     return Names.ACTOR[id] or actor.displayName or (prototypeActor(id) or {}).displayName or "敌人"
 end
-function Names.actor(id)
-    return Names.ACTOR[id] or Names.actorLabel(prototypeActor(id)) or "敌人"
-end
+function Names.actor(id) return Names.actorLabel(id) end
 function Names.buff(id) return Names.BUFF[id] or "状态" end
 
 -- Immediate threats precede stance companions and permanent passives. Preserve
@@ -127,6 +135,9 @@ end
 
 function Names.itemInfo(def)
     if not def then return "" end
+    if def.type == "quest" then
+        return def.description or ""
+    end
     local weapon = WeaponDef.builtin[def.weaponId]
     if weapon then
         return string.format("基础伤害 %d　物理加成 %+d　穿甲 %d", weapon.baseDamage or 0,

@@ -4,6 +4,7 @@ local Viewport = require("src.ui.viewport")
 local Config = require("src.config")
 local RothenforstInteriors = require("src.story.rothenforst_interiors")
 local Skin = require("src.ui.skin")
+local StoryChurch = require("src.ui.story_church")
 local Coordinates = require("src.core.coordinates")
 local Content = require("src.core.content")
 local RenderSystem = require("src.systems.render")
@@ -55,9 +56,7 @@ function RuntimeDraw.draw(game, love)
             elseif game.currentMapType == "church" then
                 -- Lift the camera toward the north wall in the sanctuary so
                 -- the Three Saints murals stay framed from the altar rail.
-                local t = math.max(0, math.min(1, (18 - cameraY) / 10))
-                t = t * t * (3 - 2 * t)
-                cameraY = math.max(2.75, cameraY - 3.5 * t)
+                cameraY = StoryChurch.adjustCameraY(cameraY)
             end
         else
             -- Player dead or not found, keep last rendered position.
@@ -344,6 +343,9 @@ function RuntimeDraw.draw(game, love)
         if RuntimeInput.isGameplayAllowed(game) then game.combatFeedback:drawScreen(project, visible) end
 
         -- Ground-movement feedback sits above the world but below every panel.
+        if game.story and StoryObjectView and StoryObjectView.drawDoorwayHighlight then
+            StoryObjectView.drawDoorwayHighlight(game, mouseX, mouseY, pointerBlocked)
+        end
         if game.story and StoryObjectView and StoryObjectView.drawMoveHints then
             StoryObjectView.drawMoveHints(game, mouseX, mouseY, pointerBlocked)
         end

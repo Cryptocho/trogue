@@ -9,6 +9,12 @@ local Church = {}
 local WIDTH, HEIGHT, TOP, BOTTOM = 49, 35, 96, 96
 local quads = {}
 
+function Church.adjustCameraY(cameraY)
+    local t = math.max(0, math.min(1, (18 - cameraY) / 10))
+    t = t * t * (3 - 2 * t)
+    return math.max(3.25, cameraY - 5.5 * t)
+end
+
 function Church.matches(map)
     local exit = map.exitPos
     return map.isChurchMap and exit and map.width == WIDTH and map.height == HEIGHT

@@ -62,7 +62,11 @@ return function(register)
         upgraded[1] = "changed"
         equal(Trees.hotbar("greatsword")[1], "basic_attack")
         equal(Trees.hotbar("greatsword", {gs_heavy_lunge = true})[6], "gs_heavy_lunge")
+        equal(Trees.hotbar("greatsword")[8], "search", "greatsword hotbar appends 探查")
         equal(Trees.hotbar("dagger")[2], "dg_ambush")
+        equal(Trees.hotbar("dagger")[9], "search", "dagger hotbar appends 探查 after its eight slots")
+        equal(Trees.hotbar("fists")[1], "basic_attack")
+        equal(Trees.hotbar("fists")[2], "search", "the universal hotbar also covers unarmed play")
     end)
 
     register("character details draw a runtime-only weapon ability definition", function()

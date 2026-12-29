@@ -854,7 +854,7 @@ return function(register)
         assert(game.currentMapType == "overworld" and game.story.area == "rothenforst")
     end)
 
-    register("Three Saints church keeps its whole interior visible with static core NPCs", function()
+    register("Three Saints church keeps its whole interior visible with interactive Amanda", function()
         local game = makeGame()
         startWorld(game, "sword")
         game.story.noteRead, game.story.omiAtChurch = true, true
@@ -873,8 +873,8 @@ return function(register)
         local objects = {}
         for _, object in ipairs(game.storyScene.objects) do objects[object.id] = object end
         assert(objects.amanda and objects.amanda.art == "church/amanda"
-            and objects.amanda.staticLabel and not objects.amanda.interactive,
-            "Amanda is staged without interaction")
+            and objects.amanda.interactive and not objects.amanda.staticLabel,
+            "Amanda can be spoken to about the sealed oak hollow door")
         assert(objects.isobel and objects.isobel.art == "church/isobel"
             and objects.isobel.staticLabel and not objects.isobel.interactive,
             "Isobel is staged without interaction")

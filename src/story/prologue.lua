@@ -6,6 +6,7 @@ local StoryCommon = require("src.story.common")
 local Invitation = require("src.story.prologue_invitation")
 local Village = require("src.story.prologue_village")
 local Travel = require("src.story.prologue_travel")
+local OakStory = require("src.story.oak_hollow")
 
 local catalog = Content.get()
 local navigation = Travel.create(catalog)
@@ -97,6 +98,7 @@ function Story.create()
         elderScriptureTold = false,
         wolfTrailKnown = false,
         wolfDefeated = false,
+        oak = OakStory.createState(),
         journalEntries = {},
 
         pendingTravelCostMinutes = nil,
@@ -149,6 +151,10 @@ end
 
 function Story:interact(id)
     if type(id) ~= "string" or self.panel ~= nil or self.phase == "departed" then return nil end
+    if id == "amanda" and self.area == "church" then
+        OakStory.interactAmanda(self)
+        return nil
+    end
     if openPluginInteraction(self, id) then return nil end
 
     local neutral = self.neutralUnits and self.neutralUnits[id]
@@ -331,8 +337,12 @@ function Story:summary()
         end
     else
         local area = contentAreas[self.area]
-        if area and area.objective then
-            objectiveParts[#objectiveParts + 1] = area.objective
+        local objective = area and area.objective
+        if area and type(area.objectiveFor) == "function" then
+            objective = area.objectiveFor(self) or objective
+        end
+        if objective then
+            objectiveParts[#objectiveParts + 1] = objective
         else
             local objective = Timber.objective(self)
             if objective then objectiveParts[#objectiveParts + 1] = objective end

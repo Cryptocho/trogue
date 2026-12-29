@@ -24,9 +24,10 @@ local function fixture()
     function g.rectangle(_, x, y, w) runs[#runs + 1] = {x = x, y = y, w = w} end
     function g.draw(image, ...)
         local args = {...}
-        if type(args[1]) == 'table' then table.remove(args, 1) end
+        local quad = type(args[1]) == 'table' and table.remove(args, 1) or nil
         draws[#draws + 1] = {path = image.path, x = args[1], y = args[2],
             scale = args[4], pivotX = args[6], pivotY = args[7], color = color,
+            frame = quad and quad.x / quad.w,
             mask = clipping and runs, holes = shader and shader.holes}
     end
     local function plate(path)
@@ -184,7 +185,8 @@ return function(register)
         assert(#draws == 1 and draws[1].path == 'assets/rothenforst/interior_blacksmith.png'
             and draws[1].x == -120 and draws[1].y == -64)
         local count = #draws
-        art.drawObject(game, {id = 'interior_exit', art = 'interior_exit', x = 8, y = 16}, 0, 0)
+        art.drawObject(game, {id = 'interior_exit', art = 'interior_exit', x = 8, y = 16,
+            visual = {baked = true}}, 0, 0)
         assert(#draws == count, 'the painted doorway needs no overlay sprite')
         art.drawObject(game, {id = 'shopkeeper', art = 'shop_blacksmith', x = 10, y = 8}, 0, 0)
         local keeper = draws[#draws]
@@ -222,10 +224,47 @@ return function(register)
             story = {area = 'test_area', storyClock = 0, timber = {}},
         }, {
             id = 'local_body', art = 'oak_body', x = 4, y = 5,
-            visual = {scale = 3, fogOpacity = true, shadow = false},
+            visual = {scale = 3, fogOpacity = true,
+                shadow = {width = 64, height = 20, offsetY = -4, alpha = 0.82}},
         }, 0, 0, {getFogAlpha = function() return 0.5 end})
         local sprite = draws[#draws]
         assert(sprite.color.alpha == 0.5 and sprite.color.light == 1,
             'fog modulates opacity, not brightness, as before the generic draw path')
+        assert(draws[#draws - 1].path == 'assets/story/bloom.png'
+            and draws[#draws - 1].color.alpha == 0.41,
+            'the Oak body contact shadow comes from its authored visual metadata')
+    end)
+
+    register('metadata-driven stone door animation follows its matching story action', function()
+        local art, draws = fixture()
+        local game = {
+            currentMapType = 'oak_hollow',
+            story = {area = 'oak_hollow', storyClock = 0, timber = {}},
+            storyAction = {action = 'oak_door_open', doorId = 'oak_hidden_door',
+                elapsed = 0, duration = 0.9},
+        }
+        local door = {
+            id = 'oak_hidden_door', art = 'oak_door', x = 8, y = 9,
+            visual = {scale = 5, openAnimation = {image = 'oak_door_open', frames = 9}},
+            opened = false,
+        }
+        art.drawObject(game, door, 0, 0)
+        assert(draws[#draws].path == 'assets/story/oak_door_open.png'
+            and draws[#draws].frame == 0, 'the matching action starts at its first cel')
+        game.storyAction.elapsed = 0.45
+        art.drawObject(game, door, 0, 0)
+        assert(draws[#draws].frame == 4, 'elapsed action progress selects the middle cel')
+        game.storyAction.doorId = 'another_door'
+        art.drawObject(game, door, 0, 0)
+        assert(draws[#draws].path == 'assets/story/oak_door.png'
+            and draws[#draws].frame == nil, 'a different door action cannot animate this object')
+        door.opened = true
+        art.drawObject(game, door, 0, 0)
+        assert(draws[#draws].path == 'assets/story/oak_door_open.png'
+            and draws[#draws].frame == 8, 'opened metadata pins the final animation cel')
+        door.visual.baked = true
+        local bakedCount = #draws
+        art.drawObject(game, door, 0, 0)
+        assert(#draws == bakedCount, 'baked visuals do not add a duplicate sprite')
     end)
 end

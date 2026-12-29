@@ -1,6 +1,7 @@
 local Coordinates = require("src.core.coordinates")
 local Terrain = require("src.core.terrain")
 local Hostility = require("src.core.hostility")
+local ownerOf = require("src.core.occupancy").ownerOf
 
 local Navigation = {}
 
@@ -48,11 +49,12 @@ local function getPathBlockingEntity(world, tileX, tileY, excludeEntity)
     local entities = world:getSpatialHash():getAt(tileX, tileY)
     if not entities then return nil end
     for _, entityId in ipairs(entities) do
-        if entityId ~= excludeEntity
-            and (world:hasComponent(entityId, "Actor")
-                or world:hasComponent(entityId, "Player")
+        local owner = ownerOf(world, entityId)
+        if owner ~= excludeEntity and not world:hasComponent(owner, "ShouldDespawn")
+            and (world:hasComponent(owner, "Actor")
+                or world:hasComponent(owner, "Player")
                 or world:hasComponent(entityId, "Solid")) then
-            return entityId
+            return owner
         end
     end
     return nil
@@ -89,11 +91,12 @@ function Navigation.findPathToAdjacent(input, startX, startY, targetX, targetY, 
 end
 
 function Navigation.getEntityAt(input, x, y, excludeEntity)
-    local entities = input.world:query({"Position", "Actor"})
-    for _, result in ipairs(entities) do
-        if result.id ~= excludeEntity then
-            local pos = result.components.Position
-            if pos and pos.x == x and pos.y == y then return result.id end
+    local entities = input.world:getSpatialHash():getAt(x, y) or {}
+    for _, entityId in ipairs(entities) do
+        local owner = ownerOf(input.world, entityId)
+        if owner ~= excludeEntity and not input.world:hasComponent(owner, "ShouldDespawn")
+            and input.world:hasComponent(owner, "Actor") then
+            return owner
         end
     end
     return nil

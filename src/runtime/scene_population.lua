@@ -1,6 +1,7 @@
 local StoryNeutralUnits = require("src.story.neutral_units")
 local Thorsby = require("src.data.thorsby")
 local Viewport = require("src.ui.viewport")
+local Occupancy = require("src.core.occupancy")
 
 local ScenePopulation = {}
 
@@ -34,6 +35,7 @@ function ScenePopulation.spawnStoryActors(prototypes, spawns)
         if typeId and spawn.x and spawn.y then
             local entityId = prototypes:spawn(typeId, {Position = {x = spawn.x, y = spawn.y}})
             if not entityId then error("Unable to spawn story actor: " .. tostring(typeId)) end
+            Occupancy.addFootprint(prototypes.world, entityId)
             if typeId == "soul" then
                 soulIndex = soulIndex + 1
                 local actor = prototypes.world:getComponent(entityId, "Actor")

@@ -6,6 +6,8 @@ local Coordinates = require("src.core.coordinates")
 local Terrain = require("src.core.terrain")
 
 local AIAbilities = require("src.core.ai_abilities")
+local Occupancy = require("src.core.occupancy")
+local ownerOf = Occupancy.ownerOf
 local VISION_RANGE = 5  -- chebyshev distance (11x11 grid)
 local ALERT_DELAY = 1   -- turns to wait after spotting player before chasing
 
@@ -87,6 +89,8 @@ function AISystem:update(world, dt)
         if not pos or not aiState then
             goto continue
         end
+        local actor = result.components.Actor
+        local immobile = actor and actor.immobile == true
         local stats = result.components.Stats
         if (stats and stats.current and (stats.current.hp or 0) <= 0)
             or self.world:hasComponent(entity, "ShouldDespawn") then
@@ -135,8 +139,8 @@ function AISystem:update(world, dt)
 
         -- Actions based on state
         if aiState.state == "idle" then
-            if not limitIdleWander
-                or Coordinates.chebyshevDistance(pos.x, pos.y, playerPos.x, playerPos.y) <= VISION_RANGE then
+            if not immobile and (not limitIdleWander
+                or Coordinates.chebyshevDistance(pos.x, pos.y, playerPos.x, playerPos.y) <= VISION_RANGE) then
                 self:_randomMove(entity)
             end
         elseif aiState.state == "alerted" then
@@ -145,7 +149,7 @@ function AISystem:update(world, dt)
             local targetX, targetY = aiState.targetX, aiState.targetY
             if targetX ~= nil and targetY ~= nil then
                 local target = {x = targetX, y = targetY}
-                local dist = Coordinates.chebyshevDistance(pos.x, pos.y, targetX, targetY)
+                local dist = Occupancy.distanceToEntity(self.world, entity, targetX, targetY)
                 self:_chaseAndAttack(entity, pos, target, dist, canSee)
             end
         end
@@ -162,10 +166,6 @@ function AISystem:_canSeePlayer(ex, ey, px, py, entityId)
     if type(visionRange) ~= "number" or visionRange < 0 then
         visionRange = VISION_RANGE
     end
-    local dist = Coordinates.chebyshevDistance(ex, ey, px, py)
-    if dist > visionRange then
-        return false
-    end
     local terrain = Terrain.get(self.world)
     if not terrain then
         return false
@@ -173,7 +173,15 @@ function AISystem:_canSeePlayer(ex, ey, px, py, entityId)
     local function isSolid(x, y)
         return terrain:isSolid(x, y)
     end
-    return Coordinates.hasLineOfSight(ex, ey, px, py, isSolid)
+    local cells = entityId and Occupancy.occupiedCells(self.world, entityId) or {}
+    if #cells == 0 then cells = {{x = ex, y = ey}} end
+    for _, cell in ipairs(cells) do
+        if Coordinates.chebyshevDistance(cell.x, cell.y, px, py) <= visionRange
+            and Coordinates.hasLineOfSight(cell.x, cell.y, px, py, isSolid) then
+            return true
+        end
+    end
+    return false
 end
 
 function AISystem:_randomMove(entity)
@@ -213,6 +221,8 @@ function AISystem:_chaseAndAttack(entity, pos, targetPos, dist, canSeePlayer)
     if canSeePlayer and dist <= 1 and self:_tryAttack(entity, targetPos) then
         return
     end
+    local actor = self.world:getComponent(entity, "Actor")
+    if actor and actor.immobile == true then return end
     -- Follow the current visible position or the last position seen, never the
     -- player's current coordinates when they are out of sight.
     local terrain = Terrain.get(self.world)
@@ -224,11 +234,13 @@ function AISystem:_chaseAndAttack(entity, pos, targetPos, dist, canSeePlayer)
             return false
         end
         if movementSystem and type(movementSystem.isBlocked) == "function" then
-            return not movementSystem:isBlocked(x, y)
+            return not movementSystem:isBlocked(x, y, entity)
         end
         if terrain:isSolid(x, y) then return false end
         for _, blockingId in ipairs(self.world:getSpatialHash():getAt(x, y) or {}) do
-            if blockingId ~= entity and self.world:hasComponent(blockingId, "Solid") then
+            local owner = ownerOf(self.world, blockingId)
+            if owner ~= entity and not self.world:hasComponent(owner, "ShouldDespawn")
+                and self.world:hasComponent(blockingId, "Solid") then
                 return false
             end
         end
@@ -239,9 +251,11 @@ function AISystem:_chaseAndAttack(entity, pos, targetPos, dist, canSeePlayer)
         local entities = self.world:getSpatialHash():getAt(x, y)
         if entities then
             for _, eid in ipairs(entities) do
-                if eid ~= entity and self.world:hasComponent(eid, "Position") then
+                local owner = ownerOf(self.world, eid)
+                if owner ~= entity and not self.world:hasComponent(owner, "ShouldDespawn")
+                    and self.world:hasComponent(eid, "Position") then
                     if self.world:hasComponent(eid, "Solid") or self.world:hasComponent(eid, "Actor") then
-                        return eid
+                        return owner
                     end
                 end
             end

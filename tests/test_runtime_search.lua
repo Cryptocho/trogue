@@ -80,6 +80,19 @@ local function findObject(scene, id)
     end
 end
 
+local function castSearch(game)
+    local result
+    local remove = game.events:on("SearchRequest", function(data)
+        result = data.result
+    end, -1)
+    local playerId = game:getPlayerId()
+    local position = game.world:getComponent(playerId, "Position")
+    local casted = game.ruleEngine:tryUseAbility(
+        playerId, "search", position.x, position.y)
+    remove()
+    return casted and result ~= nil and result.success == true, result
+end
+
 return function(register)
     register("generic search reveal survives overworld travel and side-area snapshot restore", function()
         withSearchFixtures(function()
@@ -99,22 +112,22 @@ return function(register)
             game:getSystem("FogOfWar"):update(game.world, 0)
             local cues = {}
             game.storyAudio = {play = function(_, cue) cues[#cues + 1] = cue; return true end}
-            local searched, result = game:searchNearby()
+            local searched, result = castSearch(game)
             assert(searched and result.discoveries == 2,
-                "one shared search reveals every nearby object")
+                "one shared search reveals every currently visible object")
             assert(not object.hidden and object.discovered and not seal.hidden and seal.discovered,
-                "each nearby scene object stores its own discovery state")
-            assert(farScrap.hidden, "a search does not reveal an out-of-range scene object")
+                "each visible scene object stores its own discovery state")
+            assert(farScrap.hidden, "a search does not reveal an object outside current vision")
             assert(#cues == 1 and cues[1] == "page", "a shared cue plays once for multiple reveals")
             local logs = game.combatFeedback:getLog()
             assert(logs[#logs].text:find("半张清单 1 张", 1, true)
                 and logs[#logs].text:find("封蜡 1 块", 1, true),
                 "each reveal metadata entry supplies a Chinese search report")
-            local unavailable = game:searchNearby()
+            local unavailable = castSearch(game)
             assert(not unavailable and farScrap.hidden,
                 "a search outside the player's turn cannot reveal an unavailable clue")
             assert(game.turnSystem:endEnemyTurn(), "the first search turn should complete")
-            local repeated, repeatResult = game:searchNearby()
+            local repeated, repeatResult = castSearch(game)
             assert(repeated and repeatResult.discoveries == 0,
                 "repeating a search does not rediscover already revealed objects")
 
@@ -154,7 +167,7 @@ return function(register)
             game.story.panel = nil
             local priorScene = game.storyScene
             local beforeLogs = #game.combatFeedback:getLog()
-            local searched, result = game:searchNearby()
+            local searched, result = castSearch(game)
             assert(searched and result.discoveries == 0,
                 "the search turn crossing the deadline revalidates the rebuilt scene")
             assert(game.story.invitationStatus == "missed" and not game.story.omiPresent,
@@ -189,7 +202,7 @@ return function(register)
             local cues = {}
             game.storyAudio = {play = function(_, cue) cues[#cues + 1] = cue; return true end}
 
-            local searched, result = game:searchNearby()
+            local searched, result = castSearch(game)
             local newObject = assert(findObject(game.storyScene, "test_search_manifest"))
             assert(game.story.invitationStatus == "missed" and game.storyScene ~= nil,
                 "the real turn expiry runs before discovery is applied")
@@ -200,7 +213,7 @@ return function(register)
             assert(#cues == 1 and cues[1] == "page")
 
             assert(game.turnSystem:endEnemyTurn())
-            local again, repeated = game:searchNearby()
+            local again, repeated = castSearch(game)
             assert(again and repeated.discoveries == 0 and not newObject.hidden,
                 "a repeated action cannot reveal the replacement object twice")
         end, function(story, object)

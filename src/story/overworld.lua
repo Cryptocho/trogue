@@ -655,10 +655,16 @@ local BUILDING_FOOTPRINTS = {
     tavern = {7, 4}, lord_hall = {7, 4},
 }
 
-local function addBuilding(scene, id, art, x, y, label)
+local function addBuilding(scene, id, art, x, y, label, entrance)
     local footprint = assert(BUILDING_FOOTPRINTS[art], "missing footprint for " .. art)
     blockFootprint(scene, x, y, footprint[1], footprint[2])
     addObject(scene, id, art, x, y, true, label)
+    if entrance then
+        local object = scene.objects[#scene.objects]
+        object.entrance = true
+        -- Doorway art occupies a screen-space region, not the building's tile footprint.
+        object.visual = {pick = {x = -65, y = -110, w = 145, h = 155}}
+    end
 end
 
 local function addTown(scene)
@@ -684,9 +690,9 @@ local function addTown(scene)
     -- Seven public facilities face the streets, with the lord's hall beyond
     -- the lower square. Object IDs are the interaction keys used by Story;
     -- labels are the nameplates shown above each frontage.
-    addBuilding(scene, "blacksmith", "blacksmith", 322, 23, "铁匠铺")
-    addBuilding(scene, "tailor", "tailor", 338, 23, "裁缝铺")
-    addBuilding(scene, "weapons", "weapons", 354, 23, "武器店")
+    addBuilding(scene, "blacksmith", "blacksmith", 322, 23, "铁匠铺", true)
+    addBuilding(scene, "tailor", "tailor", 338, 23, "裁缝铺", true)
+    addBuilding(scene, "weapons", "weapons", 354, 23, "武器店", true)
     addBuilding(scene, "tavern", "tavern", 322, 43, "酒馆")
     addBuilding(scene, "guild", "guild", 338, 43, "刺客公会")
     addBuilding(scene, "market", "market", 354, 43, nil)

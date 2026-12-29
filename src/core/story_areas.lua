@@ -81,4 +81,20 @@ function Areas.remapBuffSources(buffStorage, remapped, liveEntities)
     end
 end
 
+function Areas.remapFootprintOwners(world, remapped)
+    local liveEntities = world:getEntities()
+    for _, result in ipairs(world:query({"FootprintBlocker"})) do
+        local blocker = result.components.FootprintBlocker
+        local oldOwner = blocker and blocker.owner
+        local newOwner = oldOwner and remapped[oldOwner]
+        if newOwner then
+            blocker.owner = newOwner
+        elseif blocker and (oldOwner == nil or not liveEntities[oldOwner]
+            or world:hasComponent(oldOwner, "ShouldDespawn")) then
+            world:removeComponent(result.id, "Position")
+            world:despawn(result.id, "orphan_footprint_blocker")
+        end
+    end
+end
+
 return Areas

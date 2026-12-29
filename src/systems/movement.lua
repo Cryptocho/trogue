@@ -4,6 +4,8 @@
 local Coordinates = require("src.core.coordinates")
 local Terrain = require("src.core.terrain")
 local Hostility = require("src.core.hostility")
+local Occupancy = require("src.core.occupancy")
+local ownerOf = Occupancy.ownerOf
 
 local MovementSystem = {
     priority = 1,
@@ -61,6 +63,8 @@ function MovementSystem:onMoveAttempt(data)
     local dy = data.dy or 0
     local pos = self.world:getComponent(entity, "Position")
     if not pos then return end
+    local actor = self.world:getComponent(entity, "Actor")
+    if actor and actor.immobile == true then return end
 
     local newX = pos.x + dx
     local newY = pos.y + dy
@@ -89,7 +93,7 @@ function MovementSystem:onMoveAttempt(data)
             isPlayerTurn = data.isPlayer == true,
             actionToken = data.actionToken,
             canMoveTo = function(x, y)
-                if self:isBlocked(x, y) or self:checkCollision(entity, x, y) then
+                if self:isBlocked(x, y, entity) or self:checkCollision(entity, x, y) then
                     return false
                 end
                 local occupant = self:getEntityAt(x, y)
@@ -114,7 +118,7 @@ function MovementSystem:onMoveAttempt(data)
     -- Diagonal movement cannot cut through two blocked orthogonal tiles.
     if dx ~= 0 and dy ~= 0 then
         local canMove = Coordinates.canDiagonalMove(pos.x, pos.y, dx, dy, function(tx, ty)
-            return self:isBlocked(tx, ty)
+            return self:isBlocked(tx, ty, entity)
         end)
         if not canMove then
             if self.events then
@@ -207,41 +211,25 @@ function MovementSystem:checkCollision(entity, x, y)
         return -1  -- Use -1 to indicate map tile collision
     end
 
-    -- Also check for solid entities (if any exist)
-    local solids = self.world:query({"Solid", "Position"})
-
-    for _, result in ipairs(solids) do
-        if result.id ~= entity then
-            local solidPos = result.components.Position
-            if solidPos and solidPos.x == x and solidPos.y == y then
-                return result.id
-            end
-        end
-    end
-
-    return nil
+    return Occupancy.solidEntityAt(self.world, entity, x, y)
 end
 
 function MovementSystem:getEntityAt(x, y)
-    -- Find any entity with Position at coordinates (excluding tiles)
-    local entities = self.world:query({"Position"})
-
-    for _, result in ipairs(entities) do
-        local pos = result.components.Position
-        if pos and pos.x == x and pos.y == y then
-            -- Skip tile entities (no Player, Actor, etc.)
-            if not result.components.Player and not result.components.Actor then
-                -- This is a tile
-            elseif result.components.Player or result.components.Actor then
-                return result.id
+    -- Resolve a large actor's solid footprint cells back to the actor itself.
+    local entities = self.world:getSpatialHash():getAt(x, y)
+    if entities then
+        for _, entityId in ipairs(entities) do
+            local owner = ownerOf(self.world, entityId)
+            if not self.world:hasComponent(owner, "ShouldDespawn")
+                and (self.world:hasComponent(owner, "Player") or self.world:hasComponent(owner, "Actor")) then
+                return owner
             end
         end
     end
-
     return nil
 end
 
-function MovementSystem:isBlocked(x, y)
+function MovementSystem:isBlocked(x, y, moverId)
     local terrain = Terrain.get(self.world)
     if terrain and not Coordinates.isInBounds(x, y, terrain.width, terrain.height) then
         return true
@@ -249,19 +237,12 @@ function MovementSystem:isBlocked(x, y)
     if terrain and terrain:isSolid(x, y) then
         return true
     end
-    local entities = self.world:getSpatialHash():getAt(x, y)
-    if entities then
-        for _, eid in ipairs(entities) do
-            if self.world:hasComponent(eid, "Solid") then
-                return true
-            end
-        end
-    end
-    return false
+    return Occupancy.solidEntityAt(self.world, moverId, x, y) ~= nil
 end
 
 function MovementSystem:_getAdjacentActors(x, y, excludeEntity)
     local actors = {}
+    local seen = {}
     local directions = {{dx = -1, dy = 0}, {dx = 1, dy = 0}, {dx = 0, dy = -1}, {dx = 0, dy = 1}}
     local terrain = Terrain.get(self.world)
     for _, dir in ipairs(directions) do
@@ -270,8 +251,11 @@ function MovementSystem:_getAdjacentActors(x, y, excludeEntity)
             local entities = self.world:getSpatialHash():getAt(nx, ny)
             if entities then
                 for _, eid in ipairs(entities) do
-                    if eid ~= excludeEntity and Hostility.isHostileActor(self.world, eid) then
-                        table.insert(actors, eid)
+                    local owner = ownerOf(self.world, eid)
+                    if owner ~= excludeEntity and not seen[owner]
+                        and Hostility.isHostileActor(self.world, owner) then
+                        seen[owner] = true
+                        actors[#actors + 1] = owner
                     end
                 end
             end
@@ -283,10 +267,8 @@ end
 function MovementSystem:_checkOpportunityAttack(entity, oldX, oldY, newX, newY)
     local adjacentActors = self:_getAdjacentActors(oldX, oldY, entity)
     for _, actor in ipairs(adjacentActors) do
-        local oldDist = Coordinates.manhattanDistance(oldX, oldY,
-            self.world.components.Position[actor].x, self.world.components.Position[actor].y)
-        local newDist = Coordinates.manhattanDistance(newX, newY,
-            self.world.components.Position[actor].x, self.world.components.Position[actor].y)
+        local oldDist = Occupancy.distanceToEntity(self.world, actor, oldX, oldY, "manhattan")
+        local newDist = Occupancy.distanceToEntity(self.world, actor, newX, newY, "manhattan")
         if oldDist <= 1 and newDist > 1 then
             if self.events then
                 self.events:emit("OpportunityAttack", {

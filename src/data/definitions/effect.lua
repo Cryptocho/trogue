@@ -9,6 +9,7 @@ local EffectType = {
     BUFF = "buff",
     DEBUFF = "debuff",
     KNOCKBACK = "knockback",
+    SEARCH = "search",
 }
 
 -- Damage types
@@ -146,6 +147,13 @@ return {
             },
             damageType = DamageType.PHYSICAL,
             chance = 0.5,
+        }),
+
+        search_area = createEffectDefinition({
+            id = "search_area",
+            name = "探查",
+            description = "揭示当前视野内的陷阱与隐藏门。",
+            type = EffectType.SEARCH,
         }),
 
         -- Basic weapon attacks; damage scales with the equipped weapon.

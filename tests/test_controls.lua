@@ -671,7 +671,7 @@ return function(register)
         f.inputSystem:cancelAim()
     end)
 
-    register("number keys six through eight select learned hotbar skills", function()
+    register("number keys six through eight select learned hotbar skills and nine casts Search", function()
         local f = createFixture()
         local ability = f.world:getComponent(f.playerId, "Ability")
         ability.hotbar[6] = "gs_lunge"
@@ -693,6 +693,60 @@ return function(register)
                 "number key must select its matching hotbar slot")
             f.inputSystem:cancelAim()
         end
+
+        ability.hotbar[9] = "search"
+        ability.abilities.search = true
+        f.engine.definitions.search = {actionType = "ability", targetType = "self"}
+        assertEqual(f.inputSystem.KEY_ABILITIES["9"], 9)
+        assertEqual(f.inputSystem:getHotbarAbility(9), "search")
+        f.inputSystem:handleKey("9")
+        assertEqual(f.engine.abilityUses[#f.engine.abilityUses].abilityId, "search")
+        assertEqual(f.inputSystem:isInAimMode(), false)
+    end)
+
+    register("Search hotbar input does not cancel an aim or stop auto movement", function()
+        local f = createFixture()
+        local ability = f.world:getComponent(f.playerId, "Ability")
+        ability.hotbar[9] = "search"
+        ability.abilities.search = true
+        f.engine.definitions.search = {
+            actionType = "ability",
+            targetType = "self",
+            allowDuringAim = false,
+            allowDuringAutoMove = false,
+        }
+
+        local Pointer = require("src.runtime.input.pointer")
+        local Layout = require("src.ui.layout_2k")
+        local game = {world = f.world, inputSystem = f.inputSystem, inventoryVisible = false}
+        local love = {graphics = {getDimensions = function() return 2560, 1440 end}}
+        local RuntimeInput = {
+            activeTarget = function() return "world" end,
+            isGameplayAllowed = function() return true end,
+            storyOverlayBlocksWorld = function() return false end,
+            isWorldPointerBlocked = require("src.runtime.input").isWorldPointerBlocked,
+        }
+        Pointer.install(game, love, RuntimeInput)
+        local slot = Layout.hotbarSlot(9)
+
+        f.inputSystem:handleAbility("basic_attack")
+        assertTrue(f.inputSystem:isInAimMode())
+        f.inputSystem:handleKey("9")
+        assertTrue(f.inputSystem:isInAimMode(), "keyboard Search must not cancel active aim")
+        assertEqual(f.inputSystem:getPendingAbility(), "basic_attack")
+        love.mousepressed(slot.x + 10, slot.y + 10, 1)
+        assertTrue(f.inputSystem:isInAimMode(), "mouse Search must not cancel active aim")
+        assertEqual(#f.engine.abilityUses, 0)
+
+        f.inputSystem:cancelAim()
+        f.inputSystem.autoMoveActive = true
+        f.inputSystem.autoMovePath = {"pending"}
+        f.inputSystem:handleKey("9")
+        assertTrue(f.inputSystem.autoMoveActive, "keyboard Search must not stop auto movement")
+        assertEqual(f.inputSystem.autoMovePath[1], "pending")
+        love.mousepressed(slot.x + 10, slot.y + 10, 1)
+        assertTrue(f.inputSystem.autoMoveActive, "mouse Search must not stop auto movement")
+        assertEqual(#f.engine.abilityUses, 0)
     end)
 
     register("self-target hotbar ability casts immediately", function()

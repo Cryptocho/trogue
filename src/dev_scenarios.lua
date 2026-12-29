@@ -43,6 +43,12 @@ local function prepareWorld(game, options)
     timber.axeReferral = options.axeReferral == true
     timber.inspectedBodies = options.inspectedBodies or {}
     story.journalEntries = options.journalEntries or {}
+    if options.oak then
+        story.oak = story.oak or {}
+        for field, value in pairs(options.oak) do
+            story.oak[field] = value
+        end
+    end
     game.storyIntro.phase = "ready"
     game.storyIntro.elapsed = game.storyIntro.duration
     game.storyIntro.dialogueT = 5
@@ -113,11 +119,17 @@ local function addAndEquip(game, itemId)
     local inventory = game.world:getComponent(playerId, "Inventory")
     local item = inventorySystem:getItemDef(itemId)
     check(inventory and item, "无法加入装备：" .. itemId)
-    local row, col = inventorySystem:findFreeSlot(inventory, item.gridWidth, item.gridHeight)
-    check(row, "背包无法容纳装备：" .. itemId)
-    local itemKey = inventorySystem:placeItem(inventory, itemId, row, col,
-        item.gridWidth, item.gridHeight)
-    check(itemKey, "无法放入装备：" .. itemId)
+    local itemKey
+    for key, existing in pairs(inventory.items) do
+        if existing.itemId == itemId then itemKey = key; break end
+    end
+    if not itemKey then
+        local row, col = inventorySystem:findFreeSlot(inventory, item.gridWidth, item.gridHeight)
+        check(row, "背包无法容纳装备：" .. itemId)
+        itemKey = inventorySystem:placeItem(inventory, itemId, row, col,
+            item.gridWidth, item.gridHeight)
+        check(itemKey, "无法放入装备：" .. itemId)
+    end
     game.events:emit("InventoryEquipItem", {entity = playerId, itemKey = itemKey})
     check(game.world:getComponent(playerId, "Weapon").weaponId == item.weaponId,
         "装备没有交给战斗系统：" .. itemId)
@@ -148,21 +160,29 @@ local function unlockSkills(game, ids)
 end
 
 local function moveNearBoss(game)
-    local boss
+    local boss, bossPosition
     for _, result in ipairs(game.world:query({"Actor", "Position"})) do
         local actor = result.components.Actor
         if actor.isBoss or actor.prototypeId == "bandit_barha" or actor.prototypeId == "bandit_babo" then
-            boss = result.components.Position
+            boss, bossPosition = actor, result.components.Position
             break
         end
     end
-    check(boss ~= nil, "当前场景没有首领")
+    check(bossPosition ~= nil, "当前场景没有首领")
+    local footprint = boss.footprint or {}
+    local width, height = footprint.width or 1, footprint.height or 1
+    local left = bossPosition.x - (footprint.anchorX or 0)
+    local top = bossPosition.y - (footprint.anchorY or 0)
+    local right, bottom = left + width - 1, top + height - 1
     local playerId = game:getPlayerId()
     local terrain = assert(Terrain.get(game.world))
     for radius = 1, 4 do
-        for y = boss.y - radius, boss.y + radius do
-            for x = boss.x - radius, boss.x + radius do
-                if math.max(math.abs(x - boss.x), math.abs(y - boss.y)) == radius
+        for y = top - radius, bottom + radius do
+            for x = left - radius, right + radius do
+                local distance = math.max(
+                    x < left and left - x or x > right and x - right or 0,
+                    y < top and top - y or y > bottom and y - bottom or 0)
+                if distance == radius
                     and not terrain:isSolid(x, y)
                     and not tileHasBlocker(game.world, playerId, x, y) then
                     setPlayerPosition(game, x, y)
@@ -171,7 +191,7 @@ local function moveNearBoss(game)
             end
         end
     end
-    error("首领附近没有安全落脚格", 2)
+    error("首领占地附近没有安全落脚格", 2)
 end
 
 local function moveBesideSoul(game)
@@ -215,7 +235,7 @@ local function moveToLakeShore(game)
     return true
 end
 
-local entries = {
+local existingEntries = {
     {
         group = "序章",
         title = "废墟开场",
@@ -390,11 +410,11 @@ local entries = {
     {
         group = "探索与首领",
         title = "橡木洞地宫",
-        description = "按 R 探查陷阱与石门，再搜查遗物。",
+        description = "在热栏使用“探查”揭露陷阱与石门，再搜查遗物。",
         activate = function(game)
             prepareWorld(game)
             travel(game, "oak_hollow", 2 * 60)
-            setPlayerPosition(game, 33, 4)
+            setPlayerPosition(game, 33, 15)
             return true
         end,
     },
@@ -465,7 +485,25 @@ local entries = {
 
 function Scenarios.create()
     local result = {}
-    for index, entry in ipairs(entries) do result[index] = entry end
+    local helpers = {
+        addAndEquip = addAndEquip,
+        check = check,
+        moveBeside = moveBeside,
+        moveNearBoss = moveNearBoss,
+        prepareWorld = prepareWorld,
+        setPlayerPosition = setPlayerPosition,
+        travel = travel,
+    }
+    for _, moduleName in ipairs({
+        "src.dev_scenarios.interiors",
+        "src.dev_scenarios.search",
+        "src.dev_scenarios.oak_hollow",
+    }) do
+        for _, entry in ipairs(require(moduleName).create(helpers)) do
+            result[#result + 1] = entry
+        end
+    end
+    for _, entry in ipairs(existingEntries) do result[#result + 1] = entry end
     return result
 end
 

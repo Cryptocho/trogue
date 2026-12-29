@@ -235,6 +235,22 @@ return function(register)
         end)
     end)
 
+    register("Amanda dialogue uses the matching church portrait art", function()
+        withPanelView(function(draw)
+            local game = {
+                story = {panel = {
+                    kind = "dialogue", context = "amanda_oak_scroll",
+                    title = "破坏封印的卷轴", speaker = "阿曼达", text = "带上这张卷轴。",
+                    inspectArt = {image = "church/amanda", scale = 5},
+                    choices = {{id = "close", label = "告辞"}}, selected = 1,
+                }},
+            }
+            local _, imageCalls = draw(game)
+            assert(imageCalls[1].name == "church/amanda",
+                "Amanda's dialogue portrait comes from inspectArt metadata")
+        end)
+    end)
+
     register("travel panels delegate their atlas and route drawing to the map view", function()
         withPanelView(function(draw)
             local game = {
@@ -262,4 +278,148 @@ return function(register)
         end)
     end)
 
+    register("entry and exit doorways outline their gate texture on hover and stay clickable", function()
+        local modules = {
+            "src.ui.skin", "src.ui.story_images", "src.ui.story_layout", "src.ui.world_map",
+            "src.ui.story_draw", "src.ui.story_atlas_view", "src.ui.story_object_view",
+            "src.story.rothenforst_interiors", "src.story.merchant_stock",
+            "src.ui.viewport", "src.ui.names", "src.ui.story_cutscene", "src.core.content",
+            "src.config", "src.ui.layout_2k",
+        }
+        local previous = {}
+        local previousLove = rawget(_G, "love")
+        for _, name in ipairs(modules) do previous[name] = package.loaded[name] end
+        local rects, lineWidths, colors = {}, {}, {}
+        local skin = {
+            PAL = {focus = {0.2, 0.9, 0.3}},
+            drawArt = function() end,
+            drawSoftPlate = function() end,
+            text = function() end,
+            wrap = function(value) return {value} end,
+            getFont = function(size)
+                return {getWidth = function(_, value) return #value * size end}
+            end,
+            fit = function(_, value) return value end,
+        }
+        local layout = {
+            aiming = function() return false end,
+            controls = function() return {} end,
+            hitTest = function() return nil end,
+            contains = function(rect, x, y)
+                return rect and x >= rect.x and x < rect.x + rect.w
+                    and y >= rect.y and y < rect.y + rect.h
+            end,
+        }
+        local stubs = {
+            ["src.ui.skin"] = skin,
+            ["src.ui.story_images"] = {get = function() return {getDimensions = function() return 32, 32 end} end},
+            ["src.ui.story_layout"] = layout,
+            ["src.ui.world_map"] = {sites = {}},
+            ["src.ui.viewport"] = {mouseToLogical = function() return 0, 0 end},
+            ["src.ui.names"] = {},
+            ["src.ui.story_cutscene"] = {},
+            ["src.core.content"] = {get = function() return {areas = {}} end},
+            ["src.config"] = {},
+            ["src.ui.layout_2k"] = {},
+        }
+        for name, module in pairs(stubs) do package.loaded[name] = module end
+        package.loaded["src.ui.story_object_view"] = nil
+        _G.love = {
+            graphics = {
+                push = function() end,
+                pop = function() end,
+                setColor = function(r, g, b, a)
+                    colors[#colors + 1] = {r, g, b, a}
+                end,
+                setLineWidth = function(width)
+                    lineWidths[#lineWidths + 1] = width
+                end,
+                rectangle = function(mode, x, y, w, h)
+                    rects[#rects + 1] = {mode = mode, x = x, y = y, w = w, h = h}
+                end,
+            },
+        }
+
+        local ok, err = pcall(function()
+            local view = require("src.ui.story_object_view")
+            local fog = {isVisible = function() return true end}
+            local entrance = {id = "oak_entrance", art = "oak_entrance", x = 4, y = 28,
+                visual = {baked = true, pick = {x = -300, y = -240, w = 260, h = 280}},
+                interactive = true, entrance = true, label = "树洞入口"}
+            local door = {id = "oak_hidden_door", art = "oak_door", x = 33, y = 14,
+                interactive = true, hidden = false, label = "石门"}
+            local game = {
+                currentMapType = "oak_hollow",
+                story = {area = "oak_hollow"},
+                lastCameraX = 4, lastCameraY = 28,
+                storyScene = {objects = {entrance, door}},
+                getSystem = function() return fog end,
+            }
+            local r = assert(view.doorwayRect(game, entrance))
+            assert(r.x == 980 and r.y == 480 and r.w == 260 and r.h == 280,
+                "oak entrance doorway rect must frame the authored tree arch")
+            assert(view.pickObject(game, 1000, 500) == "oak_entrance",
+                "clicking the painted tree doorway selects the entrance")
+            assert(view.pickObject(game, 1300, 500) == nil,
+                "clicks outside the tree doorway do not select the entrance")
+            assert(view.drawDoorwayHighlight(game, 1000, 500, false) == true,
+                "hovering the tree doorway draws a highlight")
+            assert(#rects == 2 and rects[1].mode == "line" and rects[2].mode == "line",
+                "hover highlight draws a dark outer border and a colored focus border")
+            assert(lineWidths[1] > lineWidths[2], "colored outline sits inside a darker backing stroke")
+            assert(colors[1][4] > 0 and colors[2][2] > colors[2][1],
+                "focus color is visibly colored, not the dark backing stroke")
+            local drawn = #rects
+            assert(view.drawDoorwayHighlight(game, 1000, 500, true) == false,
+                "pointer over UI must suppress doorway feedback")
+            assert(#rects == drawn, "blocked pointer draws no doorway border")
+            assert(view.drawDoorwayHighlight(game, 1300, 500, false) == false,
+                "hovering outside an entrance draws no doorway border")
+            entrance.hidden = true
+            assert(view.pickObject(game, 1000, 500) == nil
+                and view.drawDoorwayHighlight(game, 1000, 500, false) == false,
+                "hidden entrances cannot be picked or highlighted")
+            entrance.hidden = false
+
+            game.currentMapType = "rothenforst_blacksmith"
+            game.story.area = "rothenforst_blacksmith"
+            game.lastCameraX, game.lastCameraY = 8, 16
+            local exit = {id = "interior_exit", art = "interior_exit", x = 8, y = 16,
+                visual = {baked = true, pick = {x = -48, y = -48, w = 196, h = 104}},
+                interactive = true, entrance = true, label = "离开"}
+            game.storyScene = {objects = {exit}}
+            assert(view.pickObject(game, 1280, 720) == "interior_exit",
+                "the painted interior doorway is clickable")
+            assert(view.drawDoorwayHighlight(game, 1280, 720, false) == true,
+                "interior exit doorway highlights on hover")
+
+            game.currentMapType = "overworld"
+            game.story.area = "rothenforst"
+            game.lastCameraX, game.lastCameraY = 322, 23
+            local shop = {id = "blacksmith", art = "blacksmith", x = 322, y = 23,
+                visual = {pick = {x = -65, y = -110, w = 145, h = 155}},
+                interactive = true, entrance = true, label = "铁匠铺"}
+            game.storyScene = {objects = {shop}}
+            local shopDoor = assert(view.doorwayRect(game, shop))
+            assert(shopDoor.x == 1215 and shopDoor.y == 610
+                and shopDoor.w == 145 and shopDoor.h == 155,
+                "the shopfront uses its authored metadata rectangle")
+            assert(view.pickObject(game, 1280, 720) == "blacksmith",
+                "the enterable Rothenforst shop door is clickable")
+            assert(view.drawDoorwayHighlight(game, 1280, 720, false) == true,
+                "enterable shop doors outline their texture on hover")
+
+            game.currentMapType = "oak_hollow"
+            game.story.area = "oak_hollow"
+            game.lastCameraX, game.lastCameraY = 33, 14
+            door.opened, door.interactive = true, false
+            game.storyScene = {objects = {door}}
+            assert(view.pickObject(game, 1280, 720) == nil,
+                "the opened stone door is no longer clickable")
+        end)
+
+        _G.love = previousLove
+        for _, name in ipairs(modules) do package.loaded[name] = previous[name] end
+        if not ok then error(err, 0) end
+    end)
 end

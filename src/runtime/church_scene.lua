@@ -24,7 +24,7 @@ end
 function ChurchScene.objects()
     return {
         {id = "amanda", art = "church/amanda", x = 20, y = 7,
-            solid = true, interactive = false, staticLabel = true, label = "阿曼达"},
+            solid = true, interactive = true, label = "阿曼达"},
         {id = "isobel", art = "church/isobel", x = 30, y = 7,
             solid = true, interactive = false, staticLabel = true, label = "伊索贝尔"},
     }

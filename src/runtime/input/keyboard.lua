@@ -130,7 +130,6 @@ function Keyboard.install(game, love, RuntimeInput)
                 return
             end
             if key == "j" then game:openStoryJournal(); return end
-            if key == "r" then game:searchNearby(); return end
             if key == "f" then
                 game:updateStoryFocus()
                 if game.storyFocus then game:interactStoryObject(game.storyFocus.id) end

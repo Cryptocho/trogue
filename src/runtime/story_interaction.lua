@@ -6,6 +6,7 @@ local OverworldArea = require("src.runtime.overworld_area")
 local StoryCommands = require("src.runtime.story_commands")
 local IntroCutscene = require("src.story.intro_cutscene")
 local Overworld = require("src.story.overworld")
+local StoryObjectActions = require("src.runtime.story_object_actions")
 
 local function visibleObject(game, object, fog, villageBypass)
     if villageBypass and game.currentMapType == "village" then return true end
@@ -19,16 +20,6 @@ end
 
 local function availableInteraction(game, object, fog)
     return validInteraction(game, object) and visibleObject(game, object, fog, true)
-end
-
-local function nearby(fog, position, x, y)
-    return math.max(math.abs(position.x - x), math.abs(position.y - y)) <= 5
-        and (not fog or fog:isVisible(x, y))
-end
-
-local function saveScene(game)
-    local state = game.storyAreaStates and game.storyAreaStates[game.currentMapType]
-    if state then state.scene = Clone.clone(game.storyScene) end
 end
 
 function StoryInteraction.updateStoryFocus(game)
@@ -53,33 +44,31 @@ function StoryInteraction.updateStoryFocus(game)
     return best
 end
 
-function StoryInteraction.searchNearby(game)
-    local input = game.inputSystem
-    if input and (input:isInAimMode() or input.autoMoveActive) then return false end
-    local playerId = game:getPlayerId()
-    local turn = game.turnSystem
-    local position = playerId and game.world:getComponent(playerId, "Position")
-    if not game.story or not position or not turn or not turn:isInputAllowed() then return false end
-    if input and input._checkWaitControl
-        and not input:_checkWaitControl(playerId, "wait") then return false end
-
-    local world, story = game.world, game.story
-    local area, storyArea = game.currentMapType, story.area
-    if not turn:consumePlayerAction({entity = playerId, action = "search"}) then return false end
-    if game.world ~= world or game.story ~= story or game.currentMapType ~= area
-        or story.area ~= storyArea then
-        return true, {traps = 0, discoveries = 0}
+function StoryInteraction.handleSearchRequest(game, data)
+    data = data or {}
+    local response = data.result or {}
+    data.result = response
+    local playerId = data.source or data.target or game:getPlayerId()
+    local position = playerId and game.world and game.world:getComponent(playerId, "Position")
+    if not position then
+        response.success = false
+        response.reason = "探查目标不可用。"
+        return response
+    end
+    local fog = game:getSystem("FogOfWar")
+    local stats = game.world:getComponent(playerId, "Stats")
+    local fallbackRange = stats and stats.computed and stats.computed.fieldOfView or 8
+    local function visible(x, y)
+        if fog and type(fog.isVisible) == "function" then return fog:isVisible(x, y) end
+        return math.max(math.abs(position.x - x), math.abs(position.y - y)) <= fallbackRange
     end
 
-    local currentPosition = game.world:getComponent(playerId, "Position")
-    if not currentPosition then return true, {traps = 0, discoveries = 0} end
-    local fog = game:getSystem("FogOfWar")
     local traps = {}
     for _, result in ipairs(game.world:query({"Position", "Trap"})) do
         local trap, trapPosition = result.components.Trap, result.components.Position
         if trap and trap.hidden == true and trap.detected ~= true
             and not result.components.ShouldDespawn
-            and nearby(fog, currentPosition, trapPosition.x, trapPosition.y) then
+            and visible(trapPosition.x, trapPosition.y) then
             trap.detected = true
             traps[#traps + 1] = result.id
         end
@@ -89,7 +78,7 @@ function StoryInteraction.searchNearby(game)
         if object.hidden == true and type(object.searchReveal) == "table"
             and type(object.id) == "string"
             and type(object.x) == "number" and type(object.y) == "number"
-            and nearby(fog, currentPosition, object.x, object.y) then
+            and visible(object.x, object.y) then
             discoveries[#discoveries + 1] = object
         end
     end
@@ -99,6 +88,9 @@ function StoryInteraction.searchNearby(game)
         local reveal = object.searchReveal
         object.hidden = false
         object.discovered = true
+        if type(object.onReveal) == "function" then
+            object.onReveal(game.story, object, StoryObjectActions.context(game))
+        end
         if reveal.cue and not cues[reveal.cue] then
             cues[reveal.cue] = true
             game:playStoryCue(reveal.cue)
@@ -114,7 +106,7 @@ function StoryInteraction.searchNearby(game)
             details[#details + 1] = detail
         end
     end
-    if #discoveries > 0 then saveScene(game) end
+    if #discoveries > 0 then StoryObjectActions.saveScene(game) end
     local messages = {}
     if #traps > 0 then messages[#messages + 1] = "铁刺陷阱 " .. #traps .. " 处" end
     for _, detail in ipairs(details) do
@@ -128,8 +120,14 @@ function StoryInteraction.searchNearby(game)
             feedback:addLog("你仔细探查四周，没有发现新的踪迹。")
         end
     end
-    game:updateStoryFocus()
-    return true, {traps = #traps, discoveries = #discoveries}
+    if game.updateStoryFocus then game:updateStoryFocus() end
+    response.success = true
+    response.traps = #traps
+    response.doors = #discoveries
+    response.discoveries = #discoveries
+    response.door = #discoveries > 0
+    response.found = #traps + #discoveries
+    return response
 end
 
 function StoryInteraction.startStorySurvivor(game, id)
@@ -200,7 +198,12 @@ function StoryInteraction.interactStoryObject(game, id)
         return false
     end
     game.pendingStoryInteraction = nil
-    local command = game.story:interact(id)
+    local command
+    if type(object.onInteract) == "function" then
+        command = object.onInteract(game.story, object, StoryObjectActions.context(game))
+    else
+        command = game.story:interact(id)
+    end
     if game.story.area == "village" and id == "note" then game:playStoryCue("page")
     elseif game.story.area == "village" and id == "fire" then game:playStoryCue("fire") end
     StoryCommands.handle(game, command)
@@ -225,7 +228,12 @@ function StoryInteraction.approachStoryObject(game, id)
     if not position then return false end
     game.inputSystem.moveMarker = nil
     local distance = math.max(math.abs(position.x - object.x), math.abs(position.y - object.y))
-    if distance <= 1 then return game:interactStoryObject(id) end
+    if distance <= 1 then
+        if type(object.onAttack) == "function" then
+            return StoryObjectActions.attack(game, id)
+        end
+        return game:interactStoryObject(id)
+    end
     local path = game.inputSystem:findPathToAdjacent(
         position.x, position.y, object.x, object.y, playerId)
     if not path or #path < 2 then return false end
@@ -260,7 +268,12 @@ function StoryInteraction.updatePending(game)
     end
     if math.max(math.abs(position.x - object.x), math.abs(position.y - object.y)) <= 1
         and (not game.turnSystem or game.turnSystem:isInputAllowed()) then
-        local interacted = game:interactStoryObject(pendingId)
+        local interacted
+        if type(object.onAttack) == "function" then
+            interacted = StoryObjectActions.attack(game, pendingId)
+        else
+            interacted = game:interactStoryObject(pendingId)
+        end
         if not interacted then game.pendingStoryInteraction = nil end
         return interacted
     end
@@ -306,7 +319,7 @@ function StoryInteraction.chooseStory(game, index)
         game:playStoryCue("reward")
     end
     if panelContext == "fire_rest" and choiceId == "rest_confirm" then game:playStoryCue("fire") end
-    if pluginChoice then saveScene(game) end
+    if pluginChoice then StoryObjectActions.saveScene(game) end
     game:refreshStoryScene()
     game:updateStoryFocus()
     return true
@@ -319,7 +332,6 @@ end
 
 function StoryInteraction.install(game)
     game.updateStoryFocus = StoryInteraction.updateStoryFocus
-    game.searchNearby = StoryInteraction.searchNearby
     game.startStorySurvivor = StoryInteraction.startStorySurvivor
     game.interactStoryObject = StoryInteraction.interactStoryObject
     game.approachStoryObject = StoryInteraction.approachStoryObject

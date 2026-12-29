@@ -7,6 +7,7 @@ local Content = require("src.core.content")
 local Presentation = require("src.ui.content_presentation")
 local Viewport = require("src.ui.viewport")
 local ItemDef = require("src.data.definitions.item")
+local ownerOf = require("src.core.occupancy").ownerOf
 
 local PREVIEW_TARGETS = Presentation.collect(Content.get().plugins, "previewTargets")
 local MISSING_SPRITE = {}
@@ -363,6 +364,8 @@ function RenderSystem:getEntityPositions(world)
             else
                 renderX, renderY = pos.x, pos.y
             end
+            renderX = renderX + (renderable.renderOffsetX or 0)
+            renderY = renderY + (renderable.renderOffsetY or 0)
             local faceRight
             if facing and type(facing.right) == "boolean" then
                 faceRight = facing.right
@@ -541,7 +544,8 @@ function RenderSystem:drawAimPreview(
         local hasActor = false
         local spatialHash = self.world.getSpatialHash and self.world:getSpatialHash()
         for _, id in ipairs(spatialHash and spatialHash:getAt(tileX, tileY) or {}) do
-            if self.world:getComponent(id, "Actor") then hasActor = true; break end
+            local owner = ownerOf(self.world, id)
+            if self.world:getComponent(owner, "Actor") then hasActor = true; break end
         end
         local nextSx, nextSy, nextTx, nextTy = adjust(sx, sy, tileX, tileY, hasActor)
         if nextSx ~= nil then

@@ -7,6 +7,7 @@ local Terrain = require("src.core.terrain")
 local Content = require("src.core.content")
 local AbilityDef = require("src.data.definitions.ability")
 local EffectDef = require("src.data.definitions.effect")
+local Occupancy = require("src.core.occupancy")
 
 local function assertEqual(actual, expected, message)
     if actual ~= expected then
@@ -815,5 +816,279 @@ return function(register)
         local buff = engine:applyEffect("no_bus_buff", source, target)
         assertTrue(buff.success)
         assertTrue(engine:getBuffsComponent(target).activeBuffs.shield)
+    end)
+
+    register("Search resolves through the common ability effect and consumes exactly one turn", function()
+        local world, events, _, addActor, installEngine = makeFixture()
+        local ability = {
+            abilities = {search = true},
+            cooldowns = {},
+            charges = {},
+            hotbar = {"basic_attack", "search"},
+        }
+        local player = addActor({x = 2, y = 2, player = true, ability = ability})
+        local turn = addTurnSystem(world)
+        local engine = installEngine()
+        local energy = world:getComponent(player, "Stats").current.energy
+        local requests, used, turnStarts, turnEnds = {}, track(events, "AbilityUsed"), 0, 0
+        events:on("SearchRequest", function(data)
+            requests[#requests + 1] = data
+            data.result.traps = 2
+            data.result.doors = 1
+            data.result.door = true
+            data.result.found = 3
+            data.result.success = true
+        end, 1000)
+        events:on("PlayerTurnStart", function() turnStarts = turnStarts + 1 end)
+        events:on("PlayerTurnEnd", function() turnEnds = turnEnds + 1 end)
+
+        events:emit("AbilityUse", {entity = player, abilityId = "search"})
+        assertEqual(#requests, 1)
+        assertEqual(requests[1].source, player)
+        assertEqual(requests[1].target, player)
+        assertEqual(requests[1].effectId, "search_area")
+        assertEqual(requests[1].result.found, 3)
+        assertEqual(#used, 1)
+        assertEqual(turnStarts, 1)
+        assertEqual(turnEnds, 1)
+        assertEqual(turn:getPhase(), "enemy")
+        assertEqual(world:getComponent(player, "Stats").current.energy, energy)
+        assertEqual(ability.cooldowns.search, nil)
+    end)
+
+    register("greatsword and dagger melee resolve every footprint square to one owner", function()
+        local world, events, _, addActor, installEngine = makeFixture()
+        local ability = {
+            abilities = {basic_attack = true, gs_step_slash = true, dg_ambush = true},
+            cooldowns = {},
+            charges = {},
+        }
+        local player = addActor({
+            x = 3, y = 3, player = true, weaponId = "greatsword", ability = ability,
+        })
+        local boss = addActor({x = 5, y = 4, strength = 0, hp = 1000000, maxHp = 1000000})
+        world:addComponent(boss, "Actor", {
+            immobile = true,
+            footprint = {width = 2, height = 2, anchorX = 1, anchorY = 1},
+        })
+        local blockers = Occupancy.addFootprint(world, boss)
+        assertEqual(#blockers, 3)
+        local engine = installEngine()
+        Content.get().install(engine)
+        local turn = addTurnSystem(world)
+        local fog = {}
+        for key, value in pairs(require("src.systems.fog_of_war")) do fog[key] = value end
+        world:addSystem(fog)
+        fog:loadMap(10, 10)
+        fog.viewRange = 7
+        local input = {}
+        for key, value in pairs(require("src.systems.input")) do input[key] = value end
+        world:addSystem(input)
+        input:setTurnSystem(turn)
+        input:setRuleEngine(engine)
+        function input:_screenToWorldTile(x, y) return x, y end
+        local movement = {}
+        for key, value in pairs(require("src.systems.movement")) do movement[key] = value end
+        world:addSystem(movement)
+        movement:setRuleEngine(engine)
+        local requests = track(events, "DamageRequest")
+        local cells = {
+            {x = 4, y = 3, px = 3, py = 3},
+            {x = 5, y = 3, px = 5, py = 2},
+            {x = 4, y = 4, px = 3, py = 4},
+            {x = 5, y = 4, px = 5, py = 5},
+        }
+
+        for _, weaponId in ipairs({"greatsword", "dagger"}) do
+            world:setComponent(player, "Weapon", {weaponId = weaponId})
+            local abilityId = weaponId == "greatsword" and "basic_attack" or "dg_ambush"
+            for _, cell in ipairs(cells) do
+                world:setComponent(player, "Position", {x = cell.px, y = cell.py})
+                fog:update(world, 0)
+                ability.cooldowns[abilityId] = nil
+                local hoverTile, hovered = input:getHoveredTarget(cell.x, cell.y)
+                assertEqual(hoverTile.x, cell.x)
+                assertEqual(hoverTile.y, cell.y)
+                assertEqual(hovered, boss, "hovering any footprint square resolves to its owner")
+                local before = #requests
+                withRandom({0, 0.99, 0.99, 0.99}, function()
+                    input:handleAbility(abilityId)
+                    assertTrue(input:isInAimMode(), abilityId .. " should enter aim mode")
+                    input:handleAimClick(cell.x, cell.y)
+                end)
+                assertEqual(#requests, before + 1,
+                    string.format("%s at %d,%d hits exactly once", abilityId, cell.x, cell.y))
+                assertEqual(requests[#requests].target, boss)
+                assertEqual(turn:getPhase(), "enemy", "a valid aim consumes one action")
+                assertTrue(turn:endEnemyTurn())
+            end
+        end
+
+        world:setComponent(player, "Weapon", {weaponId = "greatsword"})
+        world:setComponent(player, "Position", {x = 3, y = 3})
+        fog:update(world, 0)
+        local beforeHidden = #requests
+        fog.visible[3][4] = false
+        input:handleAbility("basic_attack")
+        input:handleAimClick(4, 3)
+        assertEqual(#requests, beforeHidden, "unseen footprint cells cannot be targeted")
+        assertTrue(input:isInAimMode(), "clicking an unseen tile leaves aim available")
+        fog.visible[3][4] = true
+        withRandom({0, 0.99, 0.99, 0.99}, function() input:handleAimClick(4, 3) end)
+        assertEqual(#requests, beforeHidden + 1, "the same tile is targetable once visible")
+        assertTrue(turn:endEnemyTurn())
+
+        world:setComponent(player, "Position", {x = 2, y = 2})
+        fog:update(world, 0)
+        local beforeRange = #requests
+        input:handleAbility("basic_attack")
+        input:handleAimClick(5, 4)
+        assertEqual(#requests, beforeRange, "an out-of-range footprint square cannot be targeted")
+        assertFalse(input:isInAimMode(), "an out-of-range selection cancels aim")
+
+        world:setComponent(player, "Weapon", {weaponId = "greatsword"})
+        world:setComponent(player, "Position", {x = 3, y = 3})
+        local beforeBump = #requests
+        withRandom({0, 0.99, 0.99, 0.99}, function()
+            events:emit("MoveAttempt", {entity = player, dx = 1, dy = 0, isPlayer = true})
+        end)
+        assertEqual(#requests, beforeBump + 1, "bumping a non-anchor footprint tile should attack")
+        assertEqual(requests[#requests].target, boss)
+        assertEqual(world:getComponent(player, "Position").x, 3,
+            "a bump attack leaves the player in place")
+        assertEqual(world:getComponent(player, "Position").y, 3)
+        assertTrue(turn:endEnemyTurn())
+
+        world:setComponent(player, "Weapon", {weaponId = "greatsword"})
+        world:setComponent(player, "Position", {x = 3, y = 4})
+        local beforeArea = #requests
+        withRandom({0, 0.99, 0.99, 0.99}, function()
+            local ok, reason = engine:tryUseAbility(player, "gs_step_slash", 4, 4)
+            assertTrue(ok, reason)
+        end)
+        assertEqual(#requests, beforeArea + 1,
+            "one cleave covering two footprint cells must apply one attack")
+        assertEqual(requests[#requests].target, boss)
+
+        local bossPos = world:getComponent(boss, "Position")
+        local x, y = bossPos.x, bossPos.y
+        events:emit("MoveAttempt", {entity = boss, dx = 1, dy = 0, isPlayer = false})
+        assertEqual(world:getComponent(boss, "Position").x, x, "an immobile actor ignores MoveAttempt")
+        assertEqual(world:getComponent(boss, "Position").y, y)
+        world:addComponent(boss, "AIState", {
+            state = "chasing", alertedTurn = 0, targetX = 3, targetY = 4,
+        })
+        local ai = {}
+        for key, value in pairs(require("src.systems.ai")) do ai[key] = value end
+        world:addSystem(ai)
+        ai:setRuleEngine(engine)
+        ai:update(world, 0)
+        assertEqual(world:getComponent(boss, "Position").x, x, "immobile AI cannot chase")
+        assertEqual(world:getComponent(boss, "Position").y, y)
+        local knockback = engine:applyEffect("knockback_1", player, boss)
+        assertFalse(knockback.success)
+        assertEqual(knockback.reason, "immobile")
+        local relocated, relocationReason = engine:relocateEntity(boss, 6, 4)
+        assertFalse(relocated)
+        assertEqual(relocationReason, "Target is immobile")
+        assertEqual(world:getComponent(boss, "Position").x, x)
+        assertEqual(world:getComponent(boss, "Position").y, y)
+
+        assertEqual(Occupancy.removeFootprint(world, boss), 3)
+        for _, result in ipairs(world:query({"FootprintBlocker"})) do
+            if result.components.FootprintBlocker.owner == boss then
+                assert(world:hasComponent(result.id, "ShouldDespawn"))
+                assertEqual(world:getComponent(result.id, "Position"), nil,
+                    "death cleanup immediately removes each blocker from occupied space")
+            end
+        end
+    end)
+
+    register("ordinary movement can step onto a trap and trigger it", function()
+        local world, events, _, addActor = makeFixture()
+        local player = addActor({x = 2, y = 2, player = true})
+        local trap = world:spawn({
+            Position = {x = 3, y = 2},
+            Trap = {damage = 8, detected = true},
+        })
+        local movement = {}
+        for key, value in pairs(require("src.systems.movement")) do movement[key] = value end
+        world:addSystem(movement)
+        local triggered = 0
+        events:on("TrapTriggered", function(data)
+            assertEqual(data.entity, player)
+            assertEqual(data.trap, trap)
+            triggered = triggered + 1
+        end)
+
+        events:emit("MoveAttempt", {entity = player, dx = 1, dy = 0, isPlayer = true})
+        assertEqual(world:getComponent(player, "Position").x, 3)
+        assertEqual(world:getComponent(player, "Position").y, 2)
+        assertEqual(triggered, 1)
+        assertTrue(world:hasComponent(trap, "ShouldDespawn"))
+    end)
+
+    register("immobile footprint AI can punch a player beside a non-anchor cell", function()
+        local world, events, _, addActor, installEngine = makeFixture()
+        local player = addActor({x = 4, y = 4, player = true})
+        local boss = addActor({
+            x = 6, y = 5,
+            ability = {abilities = {punch = true}, cooldowns = {}},
+        })
+        world:addComponent(boss, "Actor", {
+            prototypeId = "footprint_puncher",
+            immobile = true,
+            footprint = {width = 2, height = 2, anchorX = 1, anchorY = 1},
+        })
+        world:addComponent(boss, "AIState", {
+            state = "chasing", alertedTurn = 0, targetX = 4, targetY = 4,
+        })
+        Occupancy.addFootprint(world, boss)
+        local engine = installEngine()
+        world:getComponent(boss, "Stats").computed.fieldOfView = 6
+        local turn = addTurnSystem(world)
+        local ai = {}
+        for key, value in pairs(require("src.systems.ai")) do ai[key] = value end
+        world:addSystem(ai)
+        ai:setRuleEngine(engine)
+        local used, dealt = track(events, "AbilityUsed"), track(events, "DamageDealt")
+        local bossPos = world:getComponent(boss, "Position")
+        turn:consumePlayerAction({entity = player, action = "wait"})
+        withRandom({0, 0, 0.99, 0.99, 0.99}, function() ai:update(world, 0) end)
+
+        assertEqual(#used, 1)
+        assertEqual(used[1].abilityId, "punch")
+        assertEqual(used[1].targetX, 4)
+        assertEqual(used[1].targetY, 4)
+        assertEqual(#dealt, 1, "the existing punch should resolve through the non-anchor cell")
+        assertEqual(dealt[1].target, player)
+        assert(world:getComponent(player, "Stats").current.hp < 100)
+        assertEqual(world:getComponent(boss, "Position").x, bossPos.x)
+        assertEqual(world:getComponent(boss, "Position").y, bossPos.y)
+        assertEqual(turn:getPhase(), "player")
+    end)
+
+    register("leaving threat range from a non-anchor footprint cell triggers one opportunity attack", function()
+        local world, events, _, addActor, installEngine = makeFixture()
+        local player = addActor({x = 3, y = 3, player = true})
+        local boss = addActor({x = 5, y = 4, strength = 0})
+        world:addComponent(boss, "Actor", {
+            immobile = true,
+            footprint = {width = 2, height = 2, anchorX = 1, anchorY = 1},
+        })
+        Occupancy.addFootprint(world, boss)
+        local engine = installEngine()
+        local movement = {}
+        for key, value in pairs(require("src.systems.movement")) do movement[key] = value end
+        world:addSystem(movement)
+        movement:setRuleEngine(engine)
+        local attacks = track(events, "OpportunityAttack")
+
+        events:emit("MoveAttempt", {entity = player, dx = 0, dy = 1, isPlayer = true})
+        assertEqual(#attacks, 0, "moving between adjacent footprint cells stays in threat range")
+        events:emit("MoveAttempt", {entity = player, dx = 0, dy = 1, isPlayer = true})
+        assertEqual(#attacks, 1)
+        assertEqual(attacks[1].attacker, boss)
+        assertEqual(attacks[1].target, player)
     end)
 end

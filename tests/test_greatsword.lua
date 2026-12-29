@@ -263,8 +263,9 @@ return function(register)
         local player = {skillPoints = 0}
         assertEqual(first.skillPoints, nil, "skill points are owned by Player, not duplicated on Ability")
         assertEqual(table.concat(first.hotbar, ","),
-            "basic_attack,gs_step_slash,gs_heavy_cleave,gs_stance,gs_wolf_leap,gs_lunge,gs_grip")
+            "basic_attack,gs_step_slash,gs_heavy_cleave,gs_stance,gs_wolf_leap,gs_lunge,gs_grip,search")
         assertTrue(first.abilities.basic_attack)
+        assertTrue(first.abilities.search)
         assertTrue(first.abilities.gs_step_slash)
         assertFalse(first.abilities.gs_heavy_cleave)
         assertEqual(first.hotbar[3], "gs_heavy_cleave")

@@ -18,6 +18,21 @@ local function arrayLength(value)
     return maxIndex
 end
 
+-- Universal active skill appended after each weapon's fixed slots. The sword
+-- tree leaves the eighth slot open; the dagger tree uses the ninth slot.
+local COMMON_HOTBAR = {"search"}
+
+local function appendCommonHotbar(hotbar)
+    for _, abilityId in ipairs(COMMON_HOTBAR) do
+        local present = false
+        for _, existing in ipairs(hotbar) do
+            if existing == abilityId then present = true break end
+        end
+        if not present then hotbar[#hotbar + 1] = abilityId end
+    end
+    return hotbar
+end
+
 local function build(plugins, pluginOrigins)
     local trees = {
         order = {}, treeBySkill = {}, requires = {}, names = {}, hints = {}, costs = {},
@@ -196,23 +211,27 @@ local function build(plugins, pluginOrigins)
     function trees.hotbar(weaponId, learnedSet)
         local treeId = trees.weaponTrees[weaponId]
         local template = treeId and trees.hotbars[treeId]
-        if not template then return nil end
-        local hotbar = {}
-        for index, abilityId in ipairs(template) do hotbar[index] = abilityId end
+        local hotbar = {"basic_attack"}
+        if template then
+            hotbar = {}
+            for index, abilityId in ipairs(template) do hotbar[index] = abilityId end
+        end
         learnedSet = learnedSet or {}
-        local replacements = trees.hotbarReplacements[treeId]
-        for _, skillId in ipairs(trees[treeId]) do
-            local baseId = replacements[skillId]
-            if baseId and learnedSet[skillId] then
-                for index, abilityId in ipairs(hotbar) do
-                    if abilityId == baseId then
-                        hotbar[index] = skillId
-                        break
+        if template then
+            local replacements = trees.hotbarReplacements[treeId]
+            for _, skillId in ipairs(trees[treeId]) do
+                local baseId = replacements[skillId]
+                if baseId and learnedSet[skillId] then
+                    for index, abilityId in ipairs(hotbar) do
+                        if abilityId == baseId then
+                            hotbar[index] = skillId
+                            break
+                        end
                     end
                 end
             end
         end
-        return hotbar
+        return appendCommonHotbar(hotbar)
     end
 
     return trees

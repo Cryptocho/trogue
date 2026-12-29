@@ -126,7 +126,8 @@ local function makeWorld(playerId, bossActor)
     local components = {
         Player = {level = 2, attributePoints = 1, skillPoints = 1, turnCount = 7},
         Stats = {current = {hp = 61, energy = 32}, max = {hp = 100, energy = 50}},
-        Ability = {abilities = {basic_attack = true, gs_step_slash = true, dg_ambush = true},
+        Ability = {abilities = {basic_attack = true, gs_step_slash = true, dg_ambush = true,
+            search = true},
             hotbar = Trees.hotbar("greatsword"), cooldowns = {}, skillPoints = 1},
         Weapon = {weaponId = "greatsword"},
         Buffs = {activeBuffs = {bleeding = {duration = 3}, stunned = {duration = 1}}},
@@ -771,7 +772,7 @@ return function(register)
         end)
     end)
 
-    register("dagger HUD shows eight slots, dynamic energy and usable partial charges", function()
+    register("dagger HUD shows nine slots, dynamic energy and usable partial charges", function()
         withLove(function(_, calls)
             local world = makeWorld(1)
             local ability = world:getComponent(1, "Ability")
@@ -796,7 +797,7 @@ return function(register)
                 return printed, count
             end
             local partial, shaded = draw()
-            assertTrue(partial["8"] and partial["精力 3　冷却 10 回合"])
+            assertTrue(partial["8"] and partial["9"] and partial["精力 3　冷却 10 回合"])
             assertTrue(partial["充能 1/2 · 7 回合后恢复"] and not shaded)
             ability.charges.dg_step = 0
             local empty, cooling = draw()
@@ -885,7 +886,7 @@ return function(register)
                     panelFound = true
                 end
                 if draw.path == "assets/ui/cell.png" then
-                    for index = 1, 7 do
+                    for index = 1, 8 do
                         local slot = Layout.hotbarSlot(index)
                         if draw.x == slot.x and draw.y == slot.y then
                             hotbarCells = hotbarCells + 1
@@ -894,7 +895,7 @@ return function(register)
                 end
             end
             assertTrue(panelFound, "console panel must be drawn at Layout.CONSOLE")
-            assertTrue(hotbarCells == 7, "all seven sword wells must be drawn at the layout slots")
+            assertTrue(hotbarCells == 8, "all eight sword wells must be drawn at the layout slots")
         end)
     end)
 

@@ -57,6 +57,7 @@ function AreaState.restoreEntities(game, state)
         local spawned = game.world:spawn(Clone.clone(components))
         remapped[state.entityIds[index]] = spawned
     end
+    StoryAreas.remapFootprintOwners(game.world, remapped)
     AreaState.remapBuffSources(game, remapped)
     game.bossSpawn = Clone.clone(state.bossSpawn)
     if game.bossSpawn then

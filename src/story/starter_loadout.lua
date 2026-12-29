@@ -5,6 +5,7 @@ return {
         basic_attack = true,
         gs_step_slash = true,
         dg_ambush = true,
+        search = true,
     },
     items = {
         {itemId = "weapon_greatsword", row = 0, col = 0, mainHand = true},

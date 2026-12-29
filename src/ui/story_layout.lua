@@ -9,7 +9,6 @@ end
 local hud = {
     map = rect(46, 254, 164, 58),
     journal = rect(218, 254, 164, 58),
-    search = rect(390, 254, 172, 58),
     interact = rect(42, 334, 490, 72),
 }
 
@@ -153,7 +152,6 @@ function Layout.controls(game)
     local panel = game.story.panel
     if not panel then
         controls.map, controls.journal = hud.map, hud.journal
-        controls.search = hud.search
         if game.storyFocus and not Layout.aiming(game) then controls.interact = hud.interact end
         return controls
     end
