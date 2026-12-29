@@ -88,10 +88,10 @@ return function(register)
         equal(map.exitPos.y, exitY)
         check(map:isExitTile(exitX, exitY), "exit tile was not recognized")
         check(not map:isSolid(exitX, exitY), "exit tile must be walkable")
-        equal(#map.villageGlows, 1, "Thorsby should have exactly one campfire glow")
+        equal(#map.village.glows, 1, "Thorsby should have exactly one campfire glow")
 
         -- The campfire and prop footprints are solid; the path around them is not.
-        local fire = map.villageGlows[1]
+        local fire = map.village.glows[1]
         check(map:isSolid(fire.x, fire.y), "campfire tile is walkable")
         check(map:isSolid(fire.x - 1, fire.y), "campfire ring is walkable")
         check(not map:isSolid(fire.x, fire.y - 2), "ground north of the fire was blocked")

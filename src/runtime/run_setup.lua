@@ -11,75 +11,12 @@ local Recovery = require("src.systems.recovery")
 local CombatFeedback = require("src.systems.combat_feedback")
 local RuntimeEvents = require("src.runtime.events")
 local StarterLoadout = require("src.story.starter_loadout")
+local Clone = require("src.core.definition_copy")
+local AreaMap = require("src.runtime.area_map")
+local ScenePopulation = require("src.runtime.scene_population")
+local TransitionCleanup = require("src.runtime.transition_cleanup")
 
 local RunSetup = {}
-
-local function copyTable(value, seen)
-    if type(value) ~= "table" then return value end
-    seen = seen or {}
-    if seen[value] then return seen[value] end
-    local result = {}
-    seen[value] = result
-    for key, child in pairs(value) do
-        result[copyTable(key, seen)] = copyTable(child, seen)
-    end
-    return result
-end
-
-function RunSetup.spawnStoryObjects(world, objects)
-    local StoryNeutralUnits = require("src.story.neutral_units")
-    local turnSystem = world.getSystem and world:getSystem("TurnSystem")
-    local turnCount = turnSystem and turnSystem.getTurnCount and turnSystem:getTurnCount() or 1
-    for _, object in ipairs(objects or {}) do
-        if object.x and object.y and object.solid then
-            local components = {
-                Position = {x = object.x, y = object.y},
-                StoryObject = {id = object.id},
-                Solid = {},
-            }
-            if object.neutral then
-                local extra = StoryNeutralUnits.combatComponents(object, turnCount)
-                for name, data in pairs(extra or {}) do components[name] = data end
-            end
-            local entityId = world:spawn(components)
-            if object.neutral and entityId and world.ruleEngine and world.ruleEngine.recalculateStats then
-                world.ruleEngine:recalculateStats(entityId)
-            end
-        end
-    end
-end
-
-function RunSetup.spawnStoryActors(prototypes, spawns)
-    local spawned = {}
-    local soulIndex = 0
-    for _, spawn in ipairs(spawns or {}) do
-        local typeId = spawn.type or spawn.id
-        if typeId and spawn.x and spawn.y then
-            local entityId = prototypes:spawn(typeId, {Position = {x = spawn.x, y = spawn.y}})
-            if not entityId then error("Unable to spawn story actor: " .. tostring(typeId)) end
-            if typeId == "soul" then
-                soulIndex = soulIndex + 1
-                local actor = prototypes.world:getComponent(entityId, "Actor")
-                if actor then actor.soulVariant = (soulIndex - 1) % 3 + 1 end
-            end
-            spawned[#spawned + 1] = entityId
-        end
-    end
-    return spawned
-end
-
-function RunSetup.spawnStoryTraps(world, traps)
-    for _, trap in ipairs(traps or {}) do
-        world:spawn({
-            Position = {x = trap.x, y = trap.y},
-            Trap = {damage = trap.damage or 12, hidden = true, detected = false, art = "oak_trap"},
-        })
-    end
-end
-
-function RunSetup.spawnForestSnare(world, position)
-    if position then world:spawn({Position = copyTable(position), Trap = {damage = 8}}) end
-end
 
 function RunSetup.setPlayerEnergy(world, entityId, value)
     local stats = entityId and world:getComponent(entityId, "Stats")
@@ -105,9 +42,9 @@ function RunSetup.buildWorld(game, candidate, mapRenderer, renderSystem)
         game.bossSpawn = nil
         game.churchEntrancePos = candidate.entrance
         game.villageEntrancePos = candidate.villageEntrance
-        game.lastEnemySpawns = copyTable(enemySpawns or {})
-        RunSetup.spawnStoryObjects(game.world, candidate.scene.objects)
-        RunSetup.spawnStoryActors(game.prototypes, enemySpawns)
+        game.lastEnemySpawns = Clone.clone(enemySpawns or {})
+        ScenePopulation.spawnStoryObjects(game.world, candidate.scene.objects)
+        ScenePopulation.spawnStoryActors(game.prototypes, enemySpawns)
         if candidate.bossSpawn then
             local bossType = candidate.bossSpawn.type or candidate.bossSpawn.prototypeId
             if type(bossType) ~= "string" or bossType == "" then
@@ -120,7 +57,7 @@ function RunSetup.buildWorld(game, candidate, mapRenderer, renderSystem)
             if not actor or actor.isBoss ~= true then
                 error("Missing or invalid story boss prototype: " .. tostring(bossType))
             end
-            game.bossSpawn = copyTable(candidate.bossSpawn)
+            game.bossSpawn = Clone.clone(candidate.bossSpawn)
             game.bossSpawn.entity, game.bossSpawn.entityId = bossId, bossId
         end
         if game.story and game.story.survivor then
@@ -129,10 +66,10 @@ function RunSetup.buildWorld(game, candidate, mapRenderer, renderSystem)
         else
             game.playerId = nil
         end
-        game.initialItemSpawnCount = game:spawnGroundItems(itemSpawns)
+        game.initialItemSpawnCount = ScenePopulation.spawnGroundItems(game.world, itemSpawns)
     else
         game.churchEntrancePos = candidate.entrance
-        RunSetup.spawnForestSnare(game.world, candidate.snare)
+        ScenePopulation.spawnForestSnare(game.world, candidate.snare)
         game.villageEntrancePos = candidate.villageEntrance
         game.bossSpawn = {
             type = bossSpawn.type,
@@ -143,7 +80,7 @@ function RunSetup.buildWorld(game, candidate, mapRenderer, renderSystem)
             hasClearing = bossSpawn.hasClearing,
             usedDistanceFallback = bossSpawn.usedDistanceFallback,
         }
-        game.lastEnemySpawns = copyTable(enemySpawns or {})
+        game.lastEnemySpawns = Clone.clone(enemySpawns or {})
 
         game.prototypes:spawn("player", {Position = {x = playerX, y = playerY}})
         playerId = game:getPlayerId()
@@ -164,7 +101,7 @@ function RunSetup.buildWorld(game, candidate, mapRenderer, renderSystem)
             error("Missing or invalid boss prototype: " .. tostring(bossType))
         end
         game.bossSpawn.entity, game.bossSpawn.entityId = bossId, bossId
-        game.initialItemSpawnCount = game:spawnGroundItems(itemSpawns)
+        game.initialItemSpawnCount = ScenePopulation.spawnGroundItems(game.world, itemSpawns)
     end
 
     for entityId in pairs(game.world.components.Stats or {}) do
@@ -172,8 +109,8 @@ function RunSetup.buildWorld(game, candidate, mapRenderer, renderSystem)
     end
     local systems = RunSystems.installSystems(
         game.world, game.ruleEngine, Content.get(),
-        {MapRenderer = mapRenderer, RenderSystem = renderSystem}, copyTable)
-    local terrain = game:_loadAreaMap(systems.MapRenderer, candidate.storyArea or "forest", mapData)
+        {MapRenderer = mapRenderer, RenderSystem = renderSystem}, Clone.clone)
+    local terrain = AreaMap.load(game, systems.MapRenderer, candidate.storyArea or "forest", mapData)
     systems.FogOfWar:loadMap(terrain.width, terrain.height)
     game.turnSystem = systems.TurnSystem
     game.inputSystem = systems.InputSystem
@@ -249,7 +186,7 @@ function RunSetup.initialize(game, mapRenderer, renderSystem)
         return false, reason
     end
 
-    game:_clearTransitionTransients()
+    TransitionCleanup.clear(game)
     if game.storyAudio and game.storyAudio.stop then game.storyAudio:stop() end
     if game.storyAudio and game.storyAudio.attach then game.storyAudio:attach(game) end
     return runtime

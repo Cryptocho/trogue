@@ -3,6 +3,7 @@ local RuntimeUpdate = {}
 local RuntimeInput = require("src.runtime.input")
 local StoryRuntime = require("src.runtime.story_runtime")
 local AreaTransitions = require("src.runtime.area_transitions")
+local StoryInteraction = require("src.runtime.story_interaction")
 
 function RuntimeUpdate.update(game, love, dt)
     if game.devOverlay and game.devOverlay:isOpen() then return end
@@ -21,7 +22,7 @@ function RuntimeUpdate.update(game, love, dt)
         if RuntimeInput.isGameplayAllowed(game) then game:updateVisibleBoss()
         else game.visibleBoss = nil end
         game:updateStoryFocus()
-        game:updatePendingStoryInteraction()
+        StoryInteraction.updatePending(game)
     end
 
     if not RuntimeInput.isGameplayAllowed(game) then

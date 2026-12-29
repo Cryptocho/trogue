@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 让区域互动独立于公共入口
+
+- 影响的文件:
+  - 文档：`CHANGELOG.md`, `CONTRIBUTING.md`
+  - 入口与区域运行时：`src/main.lua`, `src/runtime/area_map.lua` (新建), `src/runtime/area_state.lua` (新建), `src/runtime/area_transitions.lua`, `src/runtime/church_scene.lua` (新建), `src/runtime/interior_transitions.lua` (新建), `src/runtime/overworld_area.lua` (新建), `src/runtime/overworld_walking.lua` (新建), `src/runtime/run_setup.lua`, `src/runtime/scene_discovery.lua` (新建), `src/runtime/scene_population.lua` (新建), `src/runtime/story_commands.lua`, `src/runtime/story_interaction.lua`, `src/runtime/transition_cleanup.lua` (新建), `src/runtime/update.lua`
+  - 剧情与区域内容：`src/content/areas/oak_hollow/plugin.lua`, `src/core/story_areas.lua`, `src/story/areas.lua`, `src/story/forest.lua`, `src/story/prologue.lua`, `src/story/prologue_invitation.lua` (新建), `src/story/prologue_travel.lua` (新建), `src/story/prologue_village.lua` (新建), `src/story/road_services.lua`, `src/story/scenes.lua`, `src/story/timber.lua`
+  - 输入：`src/runtime/input.lua`, `src/runtime/input/keyboard.lua` (新建), `src/runtime/input/pointer.lua` (新建), `src/systems/input.lua`, `src/systems/input/actions.lua` (新建), `src/systems/input/key_buffer.lua` (新建), `src/systems/input/navigation.lua` (新建), `src/systems/input/targeting.lua` (新建)
+  - 地图与界面：`src/runtime/draw.lua`, `src/systems/map_renderer.lua`, `src/systems/map_renderer/church.lua` (新建), `src/systems/map_renderer/common.lua` (新建), `src/systems/map_renderer/drawing.lua` (新建), `src/systems/map_renderer/forest.lua` (新建), `src/systems/map_renderer/village.lua` (新建), `src/ui/story_art.lua`, `src/ui/story_atlas_view.lua` (新建), `src/ui/story_church.lua`, `src/ui/story_draw.lua` (新建), `src/ui/story_object_view.lua` (新建), `src/ui/story_view.lua`
+  - 测试：`tests/test_area_plugins.lua`, `tests/test_auto_navigation.lua`, `tests/test_boss_spawn.lua`, `tests/test_church_scene.lua`, `tests/test_controls.lua`, `tests/test_forest_generation.lua`, `tests/test_forest_visuals.lua`, `tests/test_overworld_art.lua`, `tests/test_overworld_land.lua`, `tests/test_overworld_runtime.lua`, `tests/test_player_facing.lua`, `tests/test_preflight.lua`, `tests/test_run_lifecycle.lua`, `tests/test_runtime_search.lua` (新建), `tests/test_story_object_view.lua` (新建), `tests/test_story_view.lua`, `tests/test_thorsby.lua`, `tests/test_village_services.lua`
+- 橡木洞的物件贴图、点击范围、探查线索、检视配图和互动结算由区域插件提供。探查按物件定义揭示隐藏线索，名称牌和点击会考虑可见性；不同区域可各自使用同名物件和选项。
+- 分开区域切换、场景填充与快照、徒步、剧情流程、键鼠输入和地图绘制，减少入口中的共享状态和地点特判，沿用现有往返恢复与面板交互。
+- 贡献指南用两个区域并行开发的例子说明如何各自放素材、剧情、规则和测试，及如何合并变更记录。
+
 ### 拆分运行时、剧情与战斗内容
 
 - 影响的文件:

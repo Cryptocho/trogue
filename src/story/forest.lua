@@ -3,6 +3,7 @@ local MapGenerator = require("src.utils.map_generator")
 local BossPlacement = require("src.core.boss_placement")
 local ForestPassage = require("src.core.forest_passage")
 local Coordinates = require("src.core.coordinates")
+local Clone = require("src.core.definition_copy")
 
 local Forest = {}
 local BOSS_PROTOTYPE = "mad_blue_wolf"
@@ -120,6 +121,21 @@ function Forest.generateCandidate(smokeMode, mapGenerator)
     end
     return nil, string.format(
         "Unable to generate a valid forest after %d attempts: %s", GENERATION_ATTEMPTS, lastReason)
+end
+
+function Forest.buildScene(smokeMode, mapGenerator)
+    local candidate, reason = Forest.generateCandidate(smokeMode, mapGenerator)
+    if not candidate then return nil, reason end
+    return {
+        mapData = candidate.mapData,
+        spawn = {x = candidate.playerX, y = candidate.playerY},
+        objects = {},
+        enemies = candidate.enemySpawns or {},
+        items = candidate.itemSpawns or {},
+        entrance = candidate.entrance,
+        villageEntrance = candidate.villageEntrance,
+        bossSpawn = Clone.clone(candidate.bossSpawn),
+    }, candidate
 end
 
 function Forest.isWolfActor(actor)

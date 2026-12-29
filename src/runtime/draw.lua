@@ -11,7 +11,7 @@ local InventoryUI = require("src.systems.inventory_ui")
 local RuntimeInput = require("src.runtime.input")
 
 function RuntimeDraw.draw(game, love)
-    local StoryView = require("src.ui.story_view")
+    local StoryObjectView = require("src.ui.story_object_view")
     local StoryArt = require("src.ui.story_art")
     local StoryCutscene = require("src.ui.story_cutscene")
     local IntroCutscene = require("src.story.intro_cutscene")
@@ -218,7 +218,7 @@ function RuntimeDraw.draw(game, love)
                     local actor = game.world:getComponent(entity.entityId, "Actor")
                     if actor and actor.prototypeId == "soul" then
                         actorId, soulVariant = "soul", actor.soulVariant
-                    elseif actor and actor.storyArt == "wolf" then actorId = "wolf" end
+                    elseif actor and actor.storyArt then actorId = actor.storyArt end
                 end
                 if not actorId or not StoryArt or not StoryArt.drawActor then
                     renderSystem:drawSingleEntity(entity, offsetX, offsetY, fogOfWar)
@@ -344,8 +344,8 @@ function RuntimeDraw.draw(game, love)
         if RuntimeInput.isGameplayAllowed(game) then game.combatFeedback:drawScreen(project, visible) end
 
         -- Ground-movement feedback sits above the world but below every panel.
-        if game.story and StoryView and StoryView.drawMoveHints then
-            StoryView.drawMoveHints(game, mouseX, mouseY, pointerBlocked)
+        if game.story and StoryObjectView and StoryObjectView.drawMoveHints then
+            StoryObjectView.drawMoveHints(game, mouseX, mouseY, pointerBlocked)
         end
 
         -- Draw UI

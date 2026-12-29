@@ -2,7 +2,8 @@ local ECS = require("src.core.ecs")
 local EventBus = require("src.core.events")
 local MovementSystem = require("src.systems.movement")
 local RenderSystem = require("src.systems.render")
-local StoryAreas = require("src.core.story_areas")
+local AreaState = require("src.runtime.area_state")
+local Clone = require("src.core.definition_copy")
 local Config = require("src.config")
 local BanditPlugin = require("src.content.enemies.bandits.plugin")
 
@@ -372,33 +373,26 @@ return function(register)
             Facing = {right = true},
             Renderable = {sprite = "assets/sprites/bandit_blade_a.png"},
         })
-        local function copyTable(value)
-            if type(value) ~= "table" then return value end
-            local copy = {}
-            for key, item in pairs(value) do copy[copyTable(key)] = copyTable(item) end
-            return copy
-        end
         local terrain = {mapData = {"..."}}
         local game = {
             world = world,
             story = false,
             currentMapType = "test_area",
             storyAreaStates = {},
+            getPlayerId = function() return playerId end,
             storyScene = {objects = {{
                 id = "elder", art = "elder", x = 3, y = 2, facingRight = true,
             }}},
-            getPlayerId = function() return playerId end,
             getSystem = function() return nil end,
-            _getAreaTerrain = function() return terrain end,
         }
-        StoryAreas.attach(game, copyTable, copyTable)
-        local state = game:_captureArea({x = 1, y = 1})
+        world.terrain = terrain
+        local state = AreaState.capture(game, {x = 1, y = 1})
         assertEqual(state.entities[1].Facing.right, true,
             "area capture includes actor facing")
         assertEqual(state.scene.objects[1].facingRight, true,
             "area capture includes scripted resident facing")
-        game:_restoreAreaEntities(state)
-        game.storyScene = copyTable(state.scene)
+        AreaState.restoreEntities(game, state)
+        game.storyScene = Clone.clone(state.scene)
         local restored
         for _, result in ipairs(world:query({"Actor", "Facing"})) do
             restored = result.components.Facing

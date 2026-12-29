@@ -81,6 +81,22 @@ local function validateInteraction(origin, areaId, interactionId, interaction)
     if interaction.context ~= nil and type(interaction.context) ~= "string" then
         invalidPluginField(origin, areaId, field .. ".context", "must be a string")
     end
+    if interaction.inspectArt ~= nil then
+        if interaction.kind == "note" then
+            invalidPluginField(origin, areaId, field .. ".inspectArt",
+                "is only supported for inspect or dialogue panels")
+        end
+        local art = interaction.inspectArt
+        if type(art) ~= "table" or type(art.image) ~= "string" or not art.image:match("%S") then
+            invalidPluginField(origin, areaId, field .. ".inspectArt",
+                "needs a non-empty image")
+        end
+        if type(art.scale) ~= "number" or art.scale ~= art.scale or art.scale <= 0
+            or art.scale >= math.huge then
+            invalidPluginField(origin, areaId, field .. ".inspectArt.scale",
+                "must be a positive finite number")
+        end
+    end
     if interaction.journal ~= nil then
         local journal = interaction.journal
         if type(journal) ~= "table" or type(journal.id) ~= "string" or journal.id == ""
@@ -160,13 +176,15 @@ function Areas.create(catalog, builtInAreaIds, interiorAreas, overworldAreaIndex
     local knownAreaIds = {}
     for id in pairs(builtInAreaIds) do knownAreaIds[id] = true end
     for id in pairs(interiorAreas or {}) do knownAreaIds[id] = true end
+    -- Keep the unavailable built-in explicit so plugin routes get its clearer error.
+    knownAreaIds.thorsby = true
 
     local pluginAreaIds = {}
     for id in pairs(contentAreas) do pluginAreaIds[#pluginAreaIds + 1] = id end
     table.sort(pluginAreaIds)
     for _, id in ipairs(pluginAreaIds) do
         local origin = catalog.origins and catalog.origins.areas and catalog.origins.areas[id]
-        if builtInAreaIds[id] then
+        if builtInAreaIds[id] or id == "thorsby" then
             error("content area ID conflicts with built-in story area: " .. id
                 .. (origin and " (from " .. origin .. ")" or ""))
         end

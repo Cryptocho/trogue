@@ -5,6 +5,8 @@ local function assertEqual(actual, expected, message)
     end
 end
 
+local StoryForest = require("src.story.forest")
+
 local function forestRows(tile)
     local rows = {}
     for y = 1, 60 do rows[y] = string.rep(tile, 60) end
@@ -38,7 +40,7 @@ end
 local function startVillageRun(game)
     assert(game:initializeFreshRun())
     assertEqual(game.currentMapType, "village", "the first story scene remains the village")
-    assertEqual(game:getSystem("MapRenderer").forestArtActive, false,
+    assertEqual(game:getSystem("MapRenderer").forest.artActive, false,
         "forest atlases are not applied to the initial village")
     chooseStoryId(game, "continue")
     chooseStoryId(game, "sword")
@@ -69,7 +71,8 @@ return function(register)
         local ok, err = pcall(function()
             local game = freshGame()
             game.smokeMode = true
-            local candidate, reason = game:generateForestCandidate()
+            local generator = require("src.utils.map_generator")
+            local candidate, reason = StoryForest.generateCandidate(game.smokeMode, generator)
             assertEqual(reason, nil)
             assertEqual(calls, 2)
             assertEqual(seeds[1], 1337)
@@ -100,7 +103,9 @@ return function(register)
         end
 
         local ok, err = pcall(function()
-            local candidate, reason = freshGame():generateForestCandidate()
+            local game = freshGame()
+            local candidate, reason = StoryForest.generateCandidate(
+                game.smokeMode, require("src.utils.map_generator"))
             assertEqual(reason, nil)
             assertEqual(candidate.bossSpawn.x, 45)
             assertEqual(#selections, 2)
@@ -189,7 +194,9 @@ return function(register)
         local originalGenerate = generator.generateMap
         generator.generateMap = function() error("forest generator bug") end
         local ok, err = pcall(function()
-            local candidate, reason = freshGame():generateForestCandidate()
+            local game = freshGame()
+            local candidate, reason = StoryForest.generateCandidate(
+                game.smokeMode, require("src.utils.map_generator"))
             assertEqual(candidate, nil)
             assertEqual(reason, nil)
         end)

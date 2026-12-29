@@ -68,6 +68,12 @@ local function bodyObject(id, index, x, y, loot)
     local details = loot[index]
     return {
         id = id, art = "oak_body", x = x, y = y,
+        visual = {
+            scale = 3,
+            fogOpacity = true,
+            shadow = {width = 64, height = 20, offsetY = -4, alpha = 0.82},
+            pick = {x = -48, y = -32, w = 96, h = 72},
+        },
         drawWidth = 19.2, drawHeight = 14.4,
         solid = false, interactive = true, label = "村民尸体",
         loot = {
@@ -87,6 +93,7 @@ local function bodyLootResult(story, text)
         choices = {{id = "close", label = "离开"}},
         selected = 1,
         context = "oak_body_loot_result",
+        inspectArt = {image = "oak_body", scale = 5},
     }
 end
 
@@ -140,6 +147,7 @@ local function bodyInteraction(id)
     return {
         title = "村民尸体",
         context = "oak_body",
+        inspectArt = {image = "oak_body", scale = 5},
         text = "尸体已经冰冷，衣物上沾着石灰和泥。随身的物品也许还在。",
         choices = {
             {
@@ -158,26 +166,36 @@ local function buildScene()
     return {
         mapData = buildMap(),
         spawn = {x = 8, y = 17},
+        objectLabels = true,
         objects = {
             {id = "hatchet", art = "oak_hatchet", x = 5, y = 19,
+                visual = {scale = 2},
                 solid = false, interactive = true, label = "伐木斧"},
             {id = "bundle", art = "oak_bundle", x = 35, y = 19,
+                visual = {scale = 2},
                 solid = false, interactive = true, label = "木柴捆"},
             bodyObject("oak_body_1", 1, 8, 7, loot),
             bodyObject("oak_body_2", 2, 18, 11, loot),
             bodyObject("oak_body_3", 3, 32, 6, loot),
             {
                 id = "oak_hidden_door", art = "oak_door", x = 33, y = 3,
+                visual = {
+                    scale = 5,
+                    fogOpacity = true,
+                    shadow = false,
+                    pick = {x = -80, y = -120, w = 160, h = 160},
+                },
                 drawWidth = 32, drawHeight = 32,
                 solid = false, interactive = true, hidden = true,
                 label = "石门",
+                searchReveal = {label = "石门", unit = "道", cue = "door"},
             },
         },
         traps = {
-            {x = 11, y = 19, damage = 12},
-            {x = 15, y = 17, damage = 12},
-            {x = 21, y = 11, damage = 12},
-            {x = 36, y = 8, damage = 12},
+            {x = 11, y = 19, damage = 12, art = "oak_trap"},
+            {x = 15, y = 17, damage = 12, art = "oak_trap"},
+            {x = 21, y = 11, damage = 12, art = "oak_trap"},
+            {x = 36, y = 8, damage = 12, art = "oak_trap"},
         },
         enemies = {
             {x = 10, y = 20, type = "soul"}, {x = 5, y = 8, type = "soul"},
@@ -207,6 +225,7 @@ return {
             interactions = {
                 hatchet = {
                     title = "伐木斧", context = "oak_hatchet",
+                    inspectArt = {image = "oak_hatchet", scale = 10},
                     journal = {
                         id = "oak-hatchet",
                         text = "橡木洞口见到的伐木斧，柄上缠着红麻绳。",
@@ -215,6 +234,7 @@ return {
                 },
                 bundle = {
                     title = "木柴捆", context = "oak_bundle",
+                    inspectArt = {image = "oak_bundle", scale = 10},
                     journal = {
                         id = "oak-bundle",
                         text = "橡木洞深处的木柴用红麻绳捆着，结只打了一半。",
@@ -227,6 +247,7 @@ return {
                 oak_hidden_door = {
                     title = "石门",
                     context = "oak_sealed_door",
+                    inspectArt = {image = "oak_door", scale = 5},
                     text = "探查后露出一道严丝合缝的石门。门缝里没有把手，也找不到能推动它的机关；现在还打不开。",
                 },
             },

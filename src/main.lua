@@ -1,12 +1,10 @@
 -- Trogue ECS Demo - Main Entry Point
-local MapGenerator = require("src.utils.map_generator")
 local MapRenderer = require("src.systems.map_renderer")
 local RenderSystem = require("src.systems.render")
 local InventoryUI = require("src.systems.inventory_ui")
 local RunLifecycle = require("src.core.run_lifecycle")
 local RuntimeInput = require("src.runtime.input")
 local RuntimeDraw = require("src.runtime.draw")
-local RuntimeStoryCommands = require("src.runtime.story_commands")
 local RuntimeRunSetup = require("src.runtime.run_setup")
 local RuntimeStoryInteraction = require("src.runtime.story_interaction")
 local RuntimeState = require("src.runtime.game_state")
@@ -21,7 +19,6 @@ local DevScenarios = require("src.dev_scenarios")
 -- Load configuration
 local Viewport = require("src.ui.viewport")
 local RuntimeSmoke
-local StoryAreas = require("src.core.story_areas")
 local StoryControls = require("src.core.story_controls")
 local StoryForest = require("src.story.forest")
 local ShopUI = require("src.ui.shop_ui")
@@ -70,10 +67,10 @@ end
 local game = RuntimeState.create()
 
 StoryControls.attach(game)
-StoryAreas.attach(game)
-AreaTransitions.install(game)
-RuntimeStoryCommands.attach(game, love)
+game.arriveStoryArea = AreaTransitions.arriveStoryArea
+game.refreshStoryScene = AreaTransitions.refreshStoryScene
 RuntimeStoryInteraction.install(game)
+game.quitApplication = function(code) love.event.quit(code or 0) end
 game.devOverlay = DevOverlay.create(DevScenarios.create())
 
 function game:launchDevScenario(entry)
@@ -109,34 +106,6 @@ function game:attachRunLifecycle(runtime)
     return self.runLifecycle
 end
 
-function game:spawnGroundItems(itemSpawns)
-    local count = 0
-    for _, spawn in ipairs(itemSpawns or {}) do
-        if spawn.itemId and spawn.x and spawn.y then
-            self.world:spawn({
-                Position = {x = spawn.x, y = spawn.y},
-                InventoryItem = {itemId = spawn.itemId, quantity = spawn.quantity or 1},
-                Renderable = {tileIndex = 9},
-            })
-            count = count + 1
-        end
-    end
-    return count
-end
-
-function game:_resetPositionTween(entityId, position)
-    local tween = self.world:getComponent(entityId, "PositionTween")
-    if not tween then return end
-    tween.active = false
-    tween.startX = position.x
-    tween.startY = position.y
-    tween.targetX = position.x
-    tween.targetY = position.y
-    tween.visualX = position.x
-    tween.visualY = position.y
-    tween.clock = 0
-end
-
 function game:cancelWorldInput()
     if self.inputSystem then
         self.inputSystem:cancelAim()
@@ -149,32 +118,14 @@ function game:cancelWorldInput()
     self.hoveredEntity = nil
 end
 
-function game:_clearTransitionTransients()
-    self:cancelWorldInput()
-    if self.combatFeedback and self.combatFeedback.clearLabels then
-        self.combatFeedback:clearLabels()
-    end
-    self.inventoryVisible = false
-    self.shopSession = nil
-    self._blockedChurchEntry = false
-    self._blockedVillageEntry = false
-    self._blockedInteriorExit = false
-    self._down_p = false
-    self._down_tab = false
-    self._down_i = false
-    self.lastCameraX = nil
-    self.lastCameraY = nil
-    self.lastWorldScale = nil
-    self.lastWorldWidth = nil
-    self.lastWorldHeight = nil
-    if self.inputSystem then
-        local input = self.inputSystem
-        input.pendingClickTarget = nil
-        input.showInventoryUI = false
-        input:clearRenderedCamera()
-    end
-    if self.characterModal then self.characterModal:reset() end
-    InventoryUI:resetCursor()
+function game:_resetPositionTween(entityId, position)
+    local tween = self.world:getComponent(entityId, "PositionTween")
+    if not tween then return end
+    tween.active = false
+    tween.startX, tween.startY = position.x, position.y
+    tween.targetX, tween.targetY = position.x, position.y
+    tween.visualX, tween.visualY = position.x, position.y
+    tween.clock = 0
 end
 
 function game:failRuntimeSmoke(message)
@@ -182,10 +133,6 @@ function game:failRuntimeSmoke(message)
     self.runtimeSmokeFailed = true
     print("Runtime smoke failed: " .. tostring(message))
     love.event.quit(1)
-end
-
-function game:generateForestCandidate()
-    return StoryForest.generateCandidate(self.smokeMode, MapGenerator)
 end
 
 function game:initializeFreshRun()

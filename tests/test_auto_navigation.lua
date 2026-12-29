@@ -15,7 +15,21 @@ local function copyMethods(source)
     return copy
 end
 
+local function loadGame(env)
+    local baseRequire = require
+    env.require = function(name)
+        if name == "src.systems.map_renderer" or name == "src.systems.render" then
+            local module = assert(loadfile(name:gsub("%.", "/") .. ".lua", "t", env))()
+            module.init = nil
+            return module
+        end
+        return baseRequire(name)
+    end
+    return assert(loadfile("src/main.lua", "t", env))()
+end
+
 local Terrain = require("src.core.terrain")
+local StoryInteraction = require("src.runtime.story_interaction")
 
 local function makeTerrain(width, height)
     local rows = {}
@@ -199,7 +213,7 @@ return function(register)
     register("pending story interaction fires only after normal auto-walk arrival", function()
         local env = copyMethods(_G)
         env.love = {}
-        local game = assert(loadfile("src/main.lua", "t", env))()
+        local game = loadGame(env)
         local world = require("src.core.ecs").createWorld()
         local playerId = world:spawn({Player = {}, Position = {x = 4, y = 2}})
         game.world = world
@@ -219,21 +233,66 @@ return function(register)
             return false
         end
 
-        game:updatePendingStoryInteraction()
+        StoryInteraction.updatePending(game)
         assertEqual(#interactions, 0,
             "an interrupted route must not trigger a nearby pending interaction")
         assertEqual(game.pendingStoryInteraction, nil, "aborted interaction request is cleared")
 
         game.inputSystem.autoMoveStopReason = "arrived"
         game.pendingStoryInteraction = "cache"
-        game:updatePendingStoryInteraction()
+        StoryInteraction.updatePending(game)
         assertEqual(#interactions, 1, "successful arrival still opens the intended object")
         assertEqual(interactions[1], "cache")
 
         interactionSucceeds = false
         game.pendingStoryInteraction = "cache"
-        game:updatePendingStoryInteraction()
+        StoryInteraction.updatePending(game)
         assertEqual(game.pendingStoryInteraction, nil,
             "a rejected arrival must not leave a request that retries indefinitely")
+    end)
+
+    register("pending interaction survives a sightless detour and checks visibility on arrival", function()
+        local env = copyMethods(_G)
+        env.love = {}
+        local game = loadGame(env)
+        local world = require("src.core.ecs").createWorld()
+        local playerId = world:spawn({Player = {}, Position = {x = 2, y = 3}})
+        game.world = world
+        game.playerId = playerId
+        game.currentMapType = "overworld"
+        game.storyScene = {objects = {{id = "cache", interactive = true, x = 9, y = 3}}}
+        game.turnSystem = {isInputAllowed = function() return true end}
+        game.inputSystem = {autoMoveActive = true}
+        game.pendingStoryInteraction = "cache"
+        game.getSystem = function(_, name)
+            if name == "FogOfWar" then
+                return {
+                    isVisible = function(_, x, y)
+                        local position = world:getComponent(playerId, "Position")
+                        return math.max(math.abs(position.x - x), math.abs(position.y - y)) <= 7
+                    end,
+                }
+            end
+        end
+        local interacted = 0
+        function game:interactStoryObject(id)
+            assertEqual(id, "cache")
+            interacted = interacted + 1
+            self.pendingStoryInteraction = nil
+            return true
+        end
+
+        world:setComponent(playerId, "Position", {x = 1, y = 3})
+        StoryInteraction.updatePending(game)
+        assertEqual(game.pendingStoryInteraction, "cache",
+            "a legal detour can briefly move outside the seven-tile sight radius")
+        assertEqual(interacted, 0, "the target waits until normal auto-walk arrival")
+
+        world:setComponent(playerId, "Position", {x = 8, y = 3})
+        game.inputSystem.autoMoveActive = false
+        game.inputSystem.autoMoveStopReason = "arrived"
+        StoryInteraction.updatePending(game)
+        assertEqual(interacted, 1, "visibility is checked again when the route arrives")
+        assertEqual(game.pendingStoryInteraction, nil)
     end)
 end

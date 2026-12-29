@@ -3,25 +3,6 @@ local Terrain = require("src.core.terrain")
 
 local Areas = {}
 
-local function copyTable(value, seen)
-    if type(value) ~= "table" then return value end
-    seen = seen or {}
-    if seen[value] then return seen[value] end
-    local result = {}
-    seen[value] = result
-    for key, child in pairs(value) do
-        result[copyTable(key, seen)] = copyTable(child, seen)
-    end
-    return result
-end
-
-local function copyMapData(mapData)
-    if not mapData then return nil end
-    local result = {}
-    for y, row in ipairs(mapData) do result[y] = row end
-    return result
-end
-
 function Areas.mapIsSolid(area, mapData, x, y)
     return Terrain.isSolidAt(mapData, area, x, y)
 end
@@ -97,80 +78,6 @@ function Areas.remapBuffSources(buffStorage, remapped, liveEntities)
                 buff.source = nil
             end
         end
-    end
-end
-
-function Areas.attach(game, copyTableFn, copyMapDataFn)
-    local cloneTable = copyTableFn or copyTable
-    local cloneMapData = copyMapDataFn or copyMapData
-
-    function game:_removeAreaEntities(player, state)
-        local storage = self.world:getEntities()
-        for _, result in ipairs(self.world:query({"Position"})) do
-            if result.id ~= player then
-                local components = storage[result.id]
-                if components and not components.ShouldDespawn then
-                    if state and not (self.story and components.StoryObject) then
-                        local snapshot = cloneTable(components)
-                        snapshot.PositionTween = nil
-                        state.entities[#state.entities + 1] = snapshot
-                        state.entityIds[#state.entities] = result.id
-                    end
-                    self.world:despawn(result.id, "story_area_leave")
-                end
-            end
-        end
-        self.world:processDespawns()
-    end
-
-    function game:_captureArea(entryPosition)
-        local terrain = self:_getAreaTerrain()
-        local player = self:getPlayerId()
-        if not terrain or not player then return nil end
-        local renderer = self:getSystem("MapRenderer")
-        local fog = self:getSystem("FogOfWar")
-        local position = entryPosition or self.world:getComponent(player, "Position")
-        local entryPos
-        local onExit = position and terrain.isExitTile
-            and terrain:isExitTile(position.x, position.y)
-        if position and not onExit then
-            entryPos = cloneTable(position)
-        end
-        local state = {
-            mapData = cloneMapData(terrain.mapData),
-            treeVariantMap = cloneTable(renderer and renderer.treeVariantMap),
-            grassVariantMap = cloneTable(renderer and renderer.grassVariantMap),
-            bushVariantMap = cloneTable(renderer and renderer.bushVariantMap),
-            explored = fog and cloneTable(fog.explored),
-            fogViewRange = fog and fog.viewRange,
-            entities = {},
-            entityIds = {},
-            entryPos = entryPos,
-            scene = cloneTable(self.storyScene),
-            bossSpawn = cloneTable(self.bossSpawn),
-        }
-        self:_removeAreaEntities(player, state)
-        self.storyAreaStates[self.currentMapType] = state
-        return state
-    end
-
-    function game:_restoreAreaEntities(state)
-        local remapped = {}
-        for index, components in ipairs(state.entities or {}) do
-            local spawned = self.world:spawn(cloneTable(components))
-            remapped[state.entityIds[index]] = spawned
-        end
-        self:_remapAreaBuffSources(remapped)
-        self.bossSpawn = cloneTable(state.bossSpawn)
-        if self.bossSpawn then
-            local bossId = remapped[self.bossSpawn.entity or self.bossSpawn.entityId]
-            self.bossSpawn.entity, self.bossSpawn.entityId = bossId, bossId
-        end
-    end
-
-    function game:_remapAreaBuffSources(remapped)
-        Areas.remapBuffSources(
-            self.world:getComponentStorage("Buffs"), remapped, self.world:getEntities())
     end
 end
 

@@ -409,17 +409,12 @@ return function(register)
         end
     end)
 
-    register("no legal forest return leaves live IDs intact and retries only on re-entry", function()
+    register("blocked forest church entry retries only after leaving the entrance", function()
         local game, callbacks, map = makeForest({"^^^", "^E.", "^^^"})
         local world = game.world
         local rat = world:spawn({Position = {x = 3, y = 2}, Actor = {prototypeId = "rat"}})
-        local nextId, attempts, enter = world.nextEntityId, 0, game.loadChurchMap
-        function game:loadChurchMap()
-            attempts = attempts + 1
-            return enter(self)
-        end
+        local nextId = world.nextEntityId
         for _ = 1, 3 do callbacks.update(0) end
-        equal(attempts, 1)
         equal(game.currentMapType, "forest")
         equal(game.storyAreaStates.forest, nil, "failed entry must not snapshot or reserve a return cell")
         equal(Terrain.get(world), map.terrain, "failed entry must leave forest terrain active")
@@ -427,11 +422,19 @@ return function(register)
         equal(world:getComponent(rat, "Actor").prototypeId, "rat")
         equal(world:getSpatialHash():getAt(3, 2)[1], rat)
         world:despawn(rat, "test")
+        callbacks.update(0)
+        equal(game.currentMapType, "forest",
+            "making the landing valid while standing on the gate does not retry")
+        equal(game.storyAreaStates.forest, nil, "suppressed retries still have no transition side effects")
+        equal(Terrain.get(world), map.terrain)
+        equal(world.nextEntityId, nextId, "suppressed retries must not spawn transition entities")
+        equal(world:getComponent(rat, "Actor"), nil, "the return tile is now available")
         world:setComponent(game.playerId, "Position", {x = 3, y = 2})
         callbacks.update(0)
+        equal(game.currentMapType, "forest")
         world:setComponent(game.playerId, "Position", {x = 2, y = 2})
         callbacks.update(0)
-        equal(attempts, 2)
+        equal(game.currentMapType, "church", "re-entering the gate should retry and succeed")
         local pos = leaveChurch(game, callbacks, map)
         equal(pos.x, 3)
         equal(pos.y, 2)

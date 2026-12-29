@@ -257,7 +257,7 @@ local scale = {
     pot = 2, cinders = 3, trough = 3, cellar = 3, well = 3,
     btent_big = 5, btent_a = 5, btent_b = 5, bshelter = 4, bspikes = 4,
     bpalisade = 4, bracket = 4, bloot = 4, bbanner = 4, bpot = 4,
-    oak_hatchet = 2, oak_bundle = 2, wild_reeds = 3, wild_rock = 4,
+    wild_reeds = 3, wild_rock = 4,
 }
 local faded = {oak = true, stump = true, stump2 = true, ruin3 = true, ruin = true,
     courtyard = true, hearth = true,
@@ -425,8 +425,9 @@ end
 
 local function prop(art, obj, x, y, t, protected, mist, overworld)
     local building = buildings[art]
+    local visual = obj.visual
     local name = building and 'rothenforst/' .. art or art
-    local size = building and SCALE or scale[art] or 3
+    local size = visual and visual.scale or building and SCALE or scale[art] or 3
     local brightness = faded[art] and 0.9 or 1
     local flip = obj.id == 'gable' or obj.id == 'shell' or obj.id == 'scraps'
     if art == 'hall' then y = y + 26
@@ -446,13 +447,21 @@ local function prop(art, obj, x, y, t, protected, mist, overworld)
     w, h = w * size / SCALE, h * size / SCALE
     local alpha, holes = clearForeground(protected, obj, x, y, w, h, flip,
         overworld and (w >= 48 or h >= 48))
-    if building then
+    if visual and visual.shadow == false then
+        -- The authored object intentionally has no contact shadow.
+    elseif visual and visual.shadow then
+        local shadow = visual.shadow
+        shade(x, y + (shadow.offsetY or 0), shadow.width or 2 * w,
+            shadow.height or 0.95 * h, alpha * (shadow.alpha or 0.9) * (1 - mist))
+    elseif building then
         if art ~= 'wall' then shade(x, y - 7, w * 1.85, 60, alpha * 0.96) end
     elseif art ~= 'home' and art ~= 'hall' then
         shade(x, y - 0.16 * h, 2 * w, 0.95 * h, alpha * 0.9)
     end
     if holes then cutouts(holes, w, h) end
-    stamp(name, x, y, size, frame, alpha, flip, brightness * (1 - mist))
+    local opacity = alpha * (visual and visual.fogOpacity and 1 - mist or 1)
+    local lightLevel = visual and visual.fogOpacity and brightness or brightness * (1 - mist)
+    stamp(name, x, y, size, frame, opacity, flip, lightLevel)
     if holes then love.graphics.setShader() end
     if art == 'hall' then
         local f = flicker(t)
@@ -513,11 +522,6 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
     elseif body[art] then
         shade(x, y - 6, 52, 21, 0.8)
         stamp(art, x, y + 2, 3, nil, 1, false, 1 - mist)
-    elseif art == 'oak_body' then
-        shade(x, y - 4, 64, 20, 0.82 * (1 - mist))
-        stamp(art, x, y, 3, nil, 1 - mist)
-    elseif art == 'oak_door' then
-        stamp(art, x, y, 5, nil, 1 - mist)
     elseif wildlife[art] then
         wildlifeProp(art, obj, x, y, t, mist)
     else

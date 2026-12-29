@@ -1,9 +1,10 @@
 return function(register)
     local function withPanelView(check)
         local names = {
-            "src.ui.skin", "src.ui.story_images", "src.ui.story_layout", "src.ui.world_map",
+            "src.ui.skin", "src.ui.story_images", "src.ui.story_layout", "src.ui.story_draw",
+            "src.ui.story_atlas_view", "src.ui.world_map",
             "src.ui.viewport", "src.ui.names", "src.ui.story_cutscene", "src.core.content",
-            "src.config", "src.ui.layout_2k",
+            "src.config", "src.ui.layout_2k", "src.ui.story_object_view",
         }
         local previous = {}
         for _, name in ipairs(names) do previous[name] = package.loaded[name] end
@@ -13,7 +14,7 @@ return function(register)
 
         local palette = {
             void = {0, 0, 0}, text = {1, 1, 1}, textDim = {0.5, 0.5, 0.5},
-            brassHi = {1, 0.8, 0.5}, focus = {1, 1, 0.5},
+            voidHi = {0.1, 0.1, 0.1}, brassHi = {1, 0.8, 0.5}, focus = {1, 1, 0.5},
         }
         local skin = {
             PAL = palette,
@@ -60,8 +61,11 @@ return function(register)
             ["src.core.content"] = {get = function() return {areas = {}} end},
             ["src.config"] = {},
             ["src.ui.layout_2k"] = {},
+            ["src.ui.story_object_view"] = {drawNameplates = function() end},
         }
         for name, module in pairs(stubs) do package.loaded[name] = module end
+        package.loaded["src.ui.story_draw"] = nil
+        package.loaded["src.ui.story_atlas_view"] = nil
         package.loaded["src.ui.story_view"] = nil
         _G.love = {
             mouse = {getPosition = function() return 0, 0 end},
@@ -212,74 +216,50 @@ return function(register)
         end)
     end)
 
-    register("oak body and discovered-door click bounds include their rendered lower half", function()
-        local modules = {
-            "src.ui.skin", "src.ui.story_images", "src.ui.story_layout", "src.ui.world_map",
-            "src.ui.viewport", "src.ui.names", "src.ui.story_cutscene", "src.core.content",
-            "src.config", "src.ui.layout_2k",
-        }
-        local previous, previousView = {}, package.loaded["src.ui.story_view"]
-        local previousLove = rawget(_G, "love")
-        for _, name in ipairs(modules) do previous[name] = package.loaded[name] end
-        local skin = {
-            PAL = {},
-            getFont = function(size)
-                return {getWidth = function(_, value) return #value * size end}
-            end,
-        }
-        local layout = {
-            aiming = function() return false end,
-            contains = function(rect, x, y)
-                return rect and x >= rect.x and x < rect.x + rect.w
-                    and y >= rect.y and y < rect.y + rect.h
-            end,
-        }
-        local stubs = {
-            ["src.ui.skin"] = skin,
-            ["src.ui.story_images"] = {},
-            ["src.ui.story_layout"] = layout,
-            ["src.ui.world_map"] = {sites = {}},
-            ["src.ui.viewport"] = {},
-            ["src.ui.names"] = {},
-            ["src.ui.story_cutscene"] = {},
-            ["src.core.content"] = {get = function() return {areas = {}} end},
-            ["src.config"] = {},
-            ["src.ui.layout_2k"] = {},
-        }
-        for name, module in pairs(stubs) do package.loaded[name] = module end
-        package.loaded["src.ui.story_view"] = nil
-        _G.love = {}
-
-        local ok, err = pcall(function()
-            local view = require("src.ui.story_view")
+    register("inspect panels render their authored local prop art", function()
+        withPanelView(function(draw)
             local game = {
-                currentMapType = "oak_hollow",
-                story = {area = "oak_hollow"},
-                lastCameraX = 5,
-                lastCameraY = 5,
-                storyScene = {objects = {
-                    {id = "body", art = "oak_body", x = 5, y = 5,
-                        interactive = true, label = "村民尸体"},
-                    {id = "door", art = "oak_door", x = 10, y = 10,
-                        interactive = true, hidden = false, label = "石门"},
+                story = {panel = {
+                    kind = "inspect",
+                    title = "旧箱",
+                    text = "木板已经发黑。",
+                    inspectArt = {image = "local_crate", scale = 4},
+                    choices = {{id = "close", label = "离开"}},
+                    selected = 1,
                 }},
-                getSystem = function()
-                    return {isVisible = function() return true end}
-                end,
             }
-            assert(view.pickObject(game, 1280, 740) == "body",
-                "body art remains clickable below its cell center")
-            assert(view.pickObject(game, 1680, 1140) == "door",
-                "door art remains clickable to the wall's bottom edge")
-            assert(view.pickObject(game, 1280, 761) == nil,
-                "body clicks stop at the actual sprite edge")
-            assert(view.pickObject(game, 1680, 1161) == nil,
-                "door clicks stop below the wall's bottom edge")
+            local _, imageCalls = draw(game)
+            assert(imageCalls[1].name == "local_crate")
+            assert(imageCalls[1].sx == 4 and imageCalls[1].sy == 4,
+                "panel art and scale come from its authored metadata")
         end)
-
-        package.loaded["src.ui.story_view"] = previousView
-        for _, name in ipairs(modules) do package.loaded[name] = previous[name] end
-        _G.love = previousLove
-        if not ok then error(err, 0) end
     end)
+
+    register("travel panels delegate their atlas and route drawing to the map view", function()
+        withPanelView(function(draw)
+            local game = {
+                story = {
+                    area = "village",
+                    discovered = {},
+                    timber = {jobStatus = "not_started"},
+                    summary = function()
+                        return {location = "索尔比", time = "白昼", deadline = "三日之约"}
+                    end,
+                    panel = {
+                        kind = "map", title = "林地", text = "前往林地。",
+                        choices = {{id = "travel", label = "林地", destination = "village_woods"}},
+                        selected = 1,
+                    },
+                },
+            }
+            local _, imageCalls, textCalls = draw(game)
+            assert(imageCalls[1].name == "atlas", "local roads are drawn by the atlas module")
+            local title
+            for _, call in ipairs(textCalls) do
+                if call.value == "林地" then title = true end
+            end
+            assert(title, "the extracted map panel still draws route choices and title")
+        end)
+    end)
+
 end

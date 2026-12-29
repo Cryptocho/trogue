@@ -94,13 +94,13 @@ return function(register)
         local terrain = assert(Terrain.create(rows, "church"))
         local map = {
             isChurchMap = true, width = 49, height = 35,
-            exitPos = terrain.exitPos, churchObjectMap = {},
+            exitPos = terrain.exitPos, church = {objectMap = {}},
         }
         for y, row in ipairs(rows) do
-            map.churchObjectMap[y] = {}
+            map.church.objectMap[y] = {}
             for x = 1, #row do
                 local char = row:sub(x, x)
-                if char:match("[OATLP]") then map.churchObjectMap[y][x] = char end
+                if char:match("[OATLP]") then map.church.objectMap[y][x] = char end
             end
         end
         assert(Church.matches(map))

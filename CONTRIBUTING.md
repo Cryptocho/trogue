@@ -2,13 +2,22 @@
 
 新增一段内容，先找最相近的现有实例。通常只需改这段内容自己的文件、素材和测试；如果还得在几个公共文件里登记同一个 ID，先找已有的内容插件或回调入口。`src/content/<类别>/<名字>/plugin.lua` 会被自动发现，不用另维护一张注册表。
 
-Git 能自动合并，不代表注册不会冲突：插件 ID 和各类内容 ID 必须在各自的注册表中唯一。依赖其他插件时显式写 `requires`（见[匕首插件](src/content/weapons/dagger/plugin.lua)），不要覆盖或修改其他插件的定义；游戏运行时从当前规则引擎查定义，不沿用注册时缓存的引用。
+Git 能自动合并，不代表注册不会冲突：插件 ID 和各类已注册的内容 ID 必须在各自的注册表中唯一。依赖其他插件时显式写 `requires`（见[匕首插件](src/content/weapons/dagger/plugin.lua)），不要覆盖或修改其他插件的定义；游戏运行时从当前规则引擎查定义，不沿用注册时缓存的引用。
 
 ## 给一个地点加互动
 
-参考[橡木洞插件](src/content/areas/oak_hollow/plugin.lua)。物件、线索和选择留在区域插件，用 `interactions` 绑定物件；需要结算的选项用 `onChoose(story, option, ctx)`，不往公共命令分派加地点专属分支。回调执行时原面板已经关闭，需要反馈就打开结果面板。
+参考[橡木洞插件](src/content/areas/oak_hollow/plugin.lua)。在自己的 `buildScene` 里放物件；用 `scene.objectLabels = true` 开启名称牌，给可互动的物件设 `interactive = true` 和 `label`，再按物件 ID 写同一区域的 `interactions`。物件 ID 只需在当前场景唯一，另一处区域可以用同名 ID。
 
-搜查尸体时，从 `ctx.scene` 读预先生成的遗物。`ctx.giveItems(ids)` 成功返回 `true, 物品定义列表`；背包空间不足、物品未知或背包不可用时，返回 `false` 和原因（`no_space`、`unknown_item`、`unavailable`），背包不变。失败只提示，不发金币、不标记已领取；成功才结算金币、标记尸体，并用 `ctx.playCue(id)` 播放已有音效。覆盖包满、腾空重试、离开再回来不能重复领奖。
+- **素材和热区**：`object.art` 填 `src/assets/story/` 下不带 `.png` 的路径，可用区域子目录。`object.visual` 可设 `scale`、`fogOpacity = true`（迷雾中以透明度淡出）和 `shadow = false` 或 `{width, height, offsetY, alpha}`。`visual.pick = {x, y, w, h}` 是相对物件屏幕锚点的 2K 画布像素矩形，不是地图碰撞范围。
+- **搜查和面板**：需要先探查的物件用 `hidden = true` 和 `object.searchReveal = {label, unit, cue}`，让通用探查揭示物件并反馈。`interactions[物件ID]` 写 `text`；`inspect`（默认）和 `dialogue` 面板可用 `inspectArt = {image, scale}` 配图，`note` 不接受该字段。面板有角色肖像时优先显示肖像；`image` 与 `art` 用同样的素材路径。
+- **选项和结算**：在 `onChoose(story, option, ctx)` 里通过 `ctx.scene` 读写本次场景，需反馈时打开结果面板（原面板已关闭），用 `ctx.playCue(id)` 播放已有音效。`ctx.giveItems(ids)` 一次发齐，返回 `true, 物品定义列表`；失败时背包不变，返回 `false` 和 `no_space`（空间不足）、`unknown_item`（未知物品）或 `unavailable`（背包不可用）。失败时只提示，成功后再结算金币、标记领取。
+
+例如，两人都用物件 ID `marker` 和 `interactions.marker`，各自在自己的区域完成画面、文案和操作：
+
+- **橡木洞**：在 `src/content/areas/oak_hollow/` 加一块探查后显露的路牌，配 `src/assets/story/oak_hollow/trail_marker.png` 和覆盖牌面的热区。检视文案写「刻痕指向北边的岔路」，「拓印刻痕」在回调中标记这块路牌已拓印。在 `tests/test_oak_trail_marker.lua` 验证揭示、互动和往返后保留记录。
+- **强盗营地**：在 `src/content/areas/bandit_camp/` 加一只补给箱，配 `src/assets/story/bandit_camp/supply_crate.png` 和覆盖箱身的热区。检视文案写「箱里还有几份干粮」，「收起补给」成功入包后才标记领过。在 `tests/test_bandit_supply_crate.lua` 验证包满、腾空重试和往返后不能重复领取。
+
+两个 `test_*.lua` 文件会自动发现，用例名保持唯一即可；不必改共同测试清单、`main.lua` 或公共 UI。
 
 ## 加一把武器或一种敌人
 
@@ -18,15 +27,13 @@ Git 能自动合并，不代表注册不会冲突：插件 ID 和各类内容 ID
 
 ## 哪一层该知道什么
 
-每项事实只留一个可写来源。[木料任务](src/story/timber.lua) 的进度在 `story.timber`，不要再在 `story` 顶层或 `game` 镜像一份。敌人的剩余生命和地上掉落属于本局实体，尸体是否已搜属于区域状态，往返时用已有快照恢复。光标、对话选中项和音效只是即时反馈，不决定剧情进度；插件定义是模板，不保存本局结果。
+每项事实只留一个可写来源。路牌是否拓印、箱子是否领过记在场景物件上，由已有区域快照恢复，不写回插件模板。跨区域任务的进度放在自己的剧情模块指定的状态下（如[木料任务](src/story/timber.lua) 的 `story.timber`），不在 `story` 顶层或 `game` 镜像。敌人的生命和地上掉落由本局实体保存，光标和音效不决定进度。
 
 `main.lua` 接线，剧情入口分派，[`src/core/rules/`](src/core/rules/) 放通用战斗规则。共用机制确实要变（如命中结算、背包容量校验、面板热区）才改相应公共实现，并覆盖受影响的调用。只对一个地宫、武器或敌人生效的规则放在自己的模块；共享代码读配置或调用回调，不按具体内容 ID 分支。
 
 ## 一次小改怎么合
 
-例如，一人在橡木洞加一块可检查的路牌，在区域插件加物件和 `interactions`，并验证不挡路；另一人给匕首「碎步」加一回合命中加成，在匕首插件里完成状态和表现，验证加成与到期。两边不必改 `main.lua` 或 HUD，只各自在 `[Unreleased]` 下新增一节，如「橡木洞路牌」「碎步后的命中加成」，写明影响文件和玩家可见变化。
-
-改到同一路径不等于会冲突，不同行的改动通常能自动合并。若两节插在 `CHANGELOG.md` 的同一处，保留两节和原有历史，不用任一分支的整份文件覆盖；若两边都改了公共接口，合并后一起核对调用方和测试。
+各自把 `CHANGELOG.md` 的新条目加在 `## [Unreleased]` 最前，用 `### 功能描述` 小标题和 `- 影响的文件:` 列出相关路径（用反引号包裹），写清玩家可见的变化。两条插在同一处而冲突时，保留两条及原有历史，商定新条目在顶部的顺序，不用任一分支的整份文件覆盖。确实同改了一个公共接口，再一起核对调用方和测试。
 
 在仓库根目录运行：
 
@@ -37,4 +44,4 @@ git diff --stat origin/main...HEAD  # PR 以 main 为目标时，检查分支带
 tests/run_isolated_smoke.sh --smoke --artifacts-dir="$PWD/.smoke"
 ```
 
-`tests/test_*.lua` 会被自动发现；新用例沿用相邻文件的注册方式。`--smoke` 在私有显示上检查启动，不替代画面验收；`--play` 也使用私有显示，不会在日常桌面出现。在正常游戏内可按 **F1** 跳到相关预设，检查画面和交互。产物不进提交。
+`--smoke` 在私有显示上检查启动，不替代画面验收；`--play` 也使用私有显示，不会在日常桌面出现。在正常游戏内可按 **F1** 跳到相关预设，检查画面和交互。产物不进提交。

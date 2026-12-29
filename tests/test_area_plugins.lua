@@ -166,6 +166,7 @@ return function(register)
                     kind = "dialogue",
                     context = "elder_request",
                     text = "现场还有可供搜查的痕迹。",
+                    inspectArt = {image = "search_scene", scale = 4},
                     journal = {id = "search-site", text = "你记录了搜查地点的线索。"},
                     choices = {
                         {
@@ -235,6 +236,9 @@ return function(register)
         story.area = "search_site"
         story:interact("search")
         assertEqual(story.panel.text, "现场还有可供搜查的痕迹。")
+        assertEqual(story.panel.inspectArt.image, "search_scene",
+            "plugin inspect art should be carried to the panel")
+        assertEqual(story.panel.inspectArt.scale, 4)
         assertEqual(story.panel.choices[2].enabled, false,
             "option.extra fields must be copied to the displayed choice")
         assertEqual(story.panel.choices[1].detail, "仔细查看痕迹",
@@ -320,6 +324,121 @@ return function(register)
         assertEqual(story.panel, nil, "callbacks still run after their panel closes")
     end)
 
+    register("plugin inspect art reaches rendered inspect panels and rejects note panels", function()
+        local story = fakePrologue(areaCatalog("inspect_art_site", {
+            name = "调查地点",
+            buildScene = function() return {mapData = {"."}, objects = {}, enemies = {}} end,
+            interactions = {
+                doorway = {
+                    text = "一道门。",
+                    inspectArt = {image = "oak_door", scale = 5},
+                },
+            },
+        })).create()
+        story:choose("continue")
+        story:choose("sword")
+        story:choose("confirm_survivor")
+        story:choose("camp_leave")
+        story.area = "inspect_art_site"
+        story:interact("doorway")
+        assertEqual(story.panel.kind, "inspect")
+        assertEqual(story.panel.inspectArt.image, "oak_door")
+        assertEqual(story.panel.inspectArt.scale, 5)
+
+        local ok, err = pcall(fakePrologue, areaCatalog("note_art_site", {
+            name = "便笺地点",
+            buildScene = function() return {mapData = {"."}, objects = {}, enemies = {}} end,
+            interactions = {
+                note = {
+                    kind = "note",
+                    text = "纸上有字。",
+                    inspectArt = {image = "oak_door", scale = 5},
+                },
+            },
+        }))
+        assertTrue(not ok, "note panels must not accept art that StoryView does not render")
+        assertTrue(tostring(err):find("test/areas/note_art_site/plugin.lua", 1, true),
+            "unsupported inspect art should report its content origin")
+        assertTrue(tostring(err):find("interactions.note.inspectArt", 1, true),
+            "unsupported inspect art should identify its plugin field")
+        assertTrue(tostring(err):find("only supported for inspect or dialogue panels", 1, true),
+            "unsupported inspect art should explain the allowed panel kinds")
+    end)
+
+    register("plugin interactions resolve shared identifiers by active area and keep callback context local", function()
+        local function area(id, marker)
+            return {
+                name = marker,
+                buildScene = function()
+                    return {mapData = {"."}, objects = {{id = "target"}}, enemies = {}}
+                end,
+                interactions = {
+                    omi = {
+                        kind = "dialogue",
+                        context = "plugin_omi",
+                        text = marker,
+                        choices = {{
+                            id = "omi_leave",
+                            label = "继续",
+                            onChoose = function(story, _, ctx)
+                                assertEqual(ctx.scene.objects[1].id, "target")
+                                ctx.scene.objects[1].handledIn = marker
+                                story.panel = {
+                                    kind = "inspect",
+                                    title = "callback result",
+                                    text = marker,
+                                    choices = {{id = "close", label = "离开"}},
+                                    selected = 1,
+                                    context = "plugin_result",
+                                }
+                                return {type = "plugin_omi", area = id}
+                            end,
+                        }},
+                    },
+                },
+            }
+        end
+        local story = fakePrologue({
+            areas = {
+                plugin_first = area("plugin_first", "第一处"),
+                plugin_second = area("plugin_second", "第二处"),
+            },
+            origins = {areas = {
+                plugin_first = "test/areas/plugin_first/plugin.lua",
+                plugin_second = "test/areas/plugin_second/plugin.lua",
+            }},
+        }).create()
+        story:choose("continue")
+        story:choose("sword")
+        story:choose("confirm_survivor")
+        story:choose("camp_leave")
+
+        story.area = "plugin_first"
+        story.neutralUnits = {omi = {dead = true}}
+        story:interact("omi")
+        assertEqual(story.panel.text, "第一处",
+            "the active plugin's object takes precedence over built-in IDs and stale neutral state")
+        story.neutralUnits = nil
+        local firstScene = {objects = {{id = "target"}}}
+        local firstCommand = story:choose("omi_leave", {scene = firstScene})
+        assertEqual(firstCommand.area, "plugin_first")
+        assertEqual(firstScene.objects[1].handledIn, "第一处",
+            "callbacks can update active scene state directly")
+        assertEqual(story.panel.context, "plugin_result",
+            "callbacks can replace the closed panel without another routing API")
+
+        story.panel = nil
+        story.area = "plugin_second"
+        story:interact("omi")
+        assertEqual(story.panel.text, "第二处",
+            "the same object ID resolves against the other active area")
+        local secondScene = {objects = {{id = "target"}}}
+        local secondCommand = story:choose("omi_leave", {scene = secondScene})
+        assertEqual(secondCommand.area, "plugin_second",
+            "the same choice ID keeps its active area's callback")
+        assertEqual(secondScene.objects[1].handledIn, "第二处")
+    end)
+
     register("invalid plugin interactions and choices fail with their content origin", function()
         local function buildScene()
             return {mapData = {"."}, objects = {}, enemies = {}}
@@ -332,6 +451,12 @@ return function(register)
             {name = "malformed text", interaction = {text = false}, field = "interactions.inspect.text"},
             {name = "unsupported kind", interaction = {text = "有效", kind = "intro"},
                 field = "interactions.inspect.kind"},
+            {name = "missing inspect art image", interaction = {
+                text = "有效", inspectArt = {scale = 5},
+            }, field = "interactions.inspect.inspectArt"},
+            {name = "invalid inspect art scale", interaction = {
+                text = "有效", inspectArt = {image = "door", scale = 0},
+            }, field = "interactions.inspect.inspectArt.scale"},
             {name = "malformed choices", interaction = {text = "有效", choices = "search"},
                 field = "interactions.inspect.choices"},
             {name = "missing handler", interaction = {text = "有效", choices = {
@@ -462,7 +587,11 @@ return function(register)
         renderer:loadMap({"###", "#.#", "###"}, "default_plugin_area")
         assertEqual(renderer.tiles[1][1], 1, "walls must decode to the visible TILE_WALL")
         assertEqual(renderer.tiles[2][2], 0, "open cells must remain floor")
-        renderer:draw(2, 2, 0, 0, nil)
+        local oldLove = rawget(_G, "love")
+        _G.love = env.love
+        local ok, err = pcall(function() renderer:draw(2, 2, 0, 0, nil) end)
+        _G.love = oldLove
+        assertTrue(ok, tostring(err))
         assertTrue(drewWall, "the standard tile pass must draw plugin-map walls")
     end)
 

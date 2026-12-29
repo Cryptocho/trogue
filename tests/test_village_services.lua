@@ -447,7 +447,7 @@ return function(register)
     end)
 
     register("movement feedback draws only graphic markers and never prints text", function()
-        local StoryView = require("src.ui.story_view")
+        local StoryObjectView = require("src.ui.story_object_view")
         local oldLove = rawget(_G, "love")
         local function drawHints(marker, hovered, canMove)
             local prints, rects, circles = {}, 0, 0
@@ -481,7 +481,7 @@ return function(register)
                 getPlayerId = function() return 1 end,
             }
             local ok, err = pcall(function()
-                StoryView.drawMoveHints(game, 1700, 980, false)
+                StoryObjectView.drawMoveHints(game, 1700, 980, false)
             end)
             _G.love = oldLove
             assertTrue(ok, tostring(err))

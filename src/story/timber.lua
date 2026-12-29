@@ -147,6 +147,33 @@ local function openCart(story)
     end
 end
 
+local function openBody(story, id)
+    local text
+    if id == "driver" then
+        text = "车夫的衣着与护送士兵不同。他已死在车旁，身上没有可辨认的遗物。"
+    else
+        local soldierDetails = {
+            soldier1 = "士兵胸甲被几道深爪痕划开，血迹拖向东边。",
+            soldier2 = "士兵肩甲凹陷，护臂上留着撕裂的爪痕。",
+            soldier3 = "士兵腰侧甲片碎裂，皮革上有深深的抓痕。",
+        }
+        text = soldierDetails[id] or "士兵已死，护甲上留着深深的爪痕。"
+        if not story.wolfDefeated then
+            text = text .. "东侧林地传来一声低嚎。"
+        end
+        if not story.wolfTrailKnown then
+            story.wolfTrailKnown = true
+            local clue = story.wolfDefeated
+                and "士兵护甲上的爪痕很深，伤痕指向东侧林地。"
+                or "士兵护甲上的爪痕很深；东侧林地传来一声低嚎。"
+            appendJournal(story, "east-claw-trail", clue)
+        end
+    end
+    story.timber.inspectedBodies[id] = true
+    setPanel(story, "inspect", id == "driver" and "车夫遗体" or "士兵遗体", nil, nil, text,
+        {choice("close", "离开")}, nil, "body_" .. id)
+end
+
 function Timber.interact(story, id)
     local timber = story.timber
     if story.area == "village" and id == "elder" then
@@ -189,11 +216,24 @@ function Timber.interact(story, id)
         openCart(story)
         return true
     end
+    if story.area == "convoy"
+        and (id == "soldier1" or id == "soldier2" or id == "soldier3" or id == "driver") then
+        openBody(story, id)
+        return true
+    end
     return false
 end
 
 function Timber.choose(story, panel, id)
     local timber = story.timber
+    if panel.kind == "dialogue" and panel.context == "elder_scripture" and id == "elder_scripture" then
+        if not story.elderScriptureTold then
+            story.elderScriptureTold = true
+            appendJournal(story, "scripture-belief", "村长说，人们睡前诵读圣典抵挡诸神低语；野兽却不会祷告。")
+        end
+        story.panel = nil
+        return true
+    end
     if panel.kind == "dialogue" and panel.context == "elder_request" and id == "elder_wood" then
         request(story)
         story.panel = nil

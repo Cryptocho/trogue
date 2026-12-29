@@ -14,6 +14,21 @@ local function copyMethods(source)
     return copy
 end
 
+local function loadMapRenderer(env)
+    local modules = {}
+    local baseRequire = env.require
+    env.require = function(name)
+        if modules[name] then return modules[name] end
+        if name:match("^src%.systems%.map_renderer") then
+            local path = name:gsub("%.", "/") .. ".lua"
+            modules[name] = assert(loadfile(path, "t", env))()
+            return modules[name]
+        end
+        return baseRequire(name)
+    end
+    return env.require("src.systems.map_renderer")
+end
+
 local function countRandomDraws(run)
     local original, draws = math.random, 0
     math.random = function()
@@ -265,7 +280,7 @@ local function createChurchGame()
     inventory:setRuleEngine(rules)
     assert(inventory:initializePlayerLoadout(player, StarterLoadout))
     world:getComponent(player, "Ability").abilities.gs_wolf_leap = true
-    local map = assert(loadfile("src/systems/map_renderer.lua", "t", env))()
+    local map = loadMapRenderer(env)
     map.init = nil -- Skip GPU resources; load the real collision grid.
     map:loadMap(require("src.utils.map_generator").generateMap("church", 30, 32))
     world:addSystem(map)
@@ -1074,7 +1089,7 @@ return function(register)
                 table.insert(drawn[x], quad)
             end,
         }}
-        local map = assert(loadfile("src/systems/map_renderer.lua", "t", env))()
+        local map = loadMapRenderer(env)
         map.floorQuads[15] = grass
         map.floorQuads[0] = edge
         map:loadMap({".^+."})
@@ -1101,7 +1116,7 @@ return function(register)
                 drawn[#drawn + 1] = {x = x, y = y, alpha = color[4]}
             end,
         }}
-        local map = assert(loadfile("src/systems/map_renderer.lua", "t", env))()
+        local map = loadMapRenderer(env)
         local markers = {}
         local renderer = {drawPassageMarker = function(_, x, y, isChurch)
             markers[#markers + 1] = {x = x, y = y, isChurch = isChurch}
