@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 修复橡木洞隐藏石门初始显示为墙壁缺口
+
+- 影响的文件: `CHANGELOG.md`, `src/assets/story/oak_ground.png`
+- 将 `oak_ground.png` 中石门贴图覆盖区域（第 33 列、第 13–14 行）的蓝灰色通道缺口用相邻石墙砖块补齐，未探查时石门位置与普通墙壁一致；探查后仍由 `oak_door` 显现真身并由 `oak_door_open` 播放开启。
+
 ### 合并 cryptocho 开发目录与 main 支线改动
 
 - 影响的文件: `CHANGELOG.md`, `AGENTS.md`, `.gitignore`, `CONTRIBUTING.md`, `src/main.lua`, `src/components/ability.lua`, `src/content/areas/oak_hollow/plugin.lua`, `src/core/rules/ability.lua`, `src/core/story_areas.lua`, `src/data/definitions/ability.lua`, `src/data/definitions/effect.lua`, `src/data/prototypes/entities.lua`, `src/data/skill_trees.lua`, `src/story/starter_loadout.lua`, `src/story/prologue.lua`, `src/runtime/area_map.lua`, `src/runtime/area_state.lua`, `src/runtime/church_scene.lua`, `src/runtime/draw.lua`, `src/runtime/events.lua`, `src/runtime/input/keyboard.lua`, `src/runtime/scene_population.lua`, `src/runtime/story_commands.lua`, `src/runtime/story_interaction.lua`, `src/runtime/story_runtime.lua`, `src/systems/input.lua`, `src/systems/input/key_buffer.lua`, `src/systems/input/navigation.lua`, `src/systems/input/targeting.lua`, `src/systems/render.lua`, `src/ui/names.lua`, `src/ui/story_art.lua`, `src/ui/story_object_view.lua`, `src/ui/story_view.lua`, `tests/test_equipment.lua`, `tests/test_story_view.lua`
