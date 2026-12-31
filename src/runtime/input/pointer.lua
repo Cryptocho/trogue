@@ -111,7 +111,7 @@ function Pointer.install(game, love, RuntimeInput)
             end
             return
         end
-        RuntimeInput.cancelMovement(game)
+        if button == 1 then RuntimeInput.cancelMovement(game) end
         if characterOpen then
             game.characterModal:handleMouse(x, y, button, game, game.progression)
             return

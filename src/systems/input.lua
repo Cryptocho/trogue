@@ -99,7 +99,10 @@ function InputSystem:handleKey(key, scancode, isrepeat)
 
     local movement = self.KEY_MOVEMENTS[key]
     if movement and not self.aimMode then
-        if self.autoMoveActive then self:stopAutoMove() end
+        if self.autoMoveActive then
+            self:stopAutoMove()
+            self.canQueueAfterMove = true
+        end
         KeyBuffer.press(self, key, movement)
         return
     end

@@ -6,10 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ### 响应式键鼠移动
 
-- 影响的文件: `CHANGELOG.md`, `src/components/position_tween.lua`, `src/config.lua`, `src/core/coordinates.lua`, `src/main.lua`, `src/runtime/input.lua`, `src/runtime/input/keyboard.lua`, `src/runtime/input/pointer.lua`, `src/systems/input.lua`, `src/systems/input/key_buffer.lua`, `src/systems/input/navigation.lua`, `src/systems/movement.lua`, `src/systems/tween_system.lua`, `tests/test_auto_navigation.lua`, `tests/test_controls.lua`, `tests/test_movement_input.lua`
+- 影响的文件: `CHANGELOG.md`, `src/components/position_tween.lua`, `src/config.lua`, `src/core/coordinates.lua`, `src/main.lua`, `src/runtime/input.lua`, `src/runtime/input/keyboard.lua`, `src/runtime/input/pointer.lua`, `src/systems/input.lua`, `src/systems/input/key_buffer.lua`, `src/systems/input/navigation.lua`, `src/systems/movement.lua`, `src/systems/tween_system.lua`, `tests/test_auto_navigation.lua`, `tests/test_controls.lua`, `tests/test_movement_input.lua`, `tests/test_overworld_runtime.lua`
 - 将方向键的重叠斜向组合窗口缩至 60 ms；短按立即保留，忽略 OS 重复。按住时在回合与动画允许后以约 150 ms 间隔续步；探索中的回合锁最多暂存一个新短按。
-- 可见敌人、释放、碰撞、陷阱、击退、界面切换、失焦及鼠标接管都会阻止过期续步或额外攻击。
-- 玩家最短路径优先减少转向，再减少多余斜步；玩家普通步行改为线性移动并与按住节奏对齐，强制位移继续使用原缓动。
+- 可见敌人或角色占格、释放、碰撞、陷阱、击退、界面切换、失焦及鼠标接管都会阻止过期续步或额外攻击。
+- 玩家最短路径优先减少转向，再减少多余斜步；普通步行使用独立的 `WALK_DURATION`（150 ms）线性动画与续步节奏，其他位移保留原 `MOVE_DURATION`（120 ms）和缓动。
 
 ### 修复入口名牌的悬停与点击反馈
 

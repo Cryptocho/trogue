@@ -131,14 +131,23 @@ function Keyboard.install(game, love, RuntimeInput)
                 end
                 return
             end
-            if key == "j" then game:openStoryJournal(); return end
+            if key == "j" then
+                game:openStoryJournal()
+                return
+            end
             if key == "f" then
+                RuntimeInput.cancelMovement(game)
                 game:updateStoryFocus()
                 if game.storyFocus then game:interactStoryObject(game.storyFocus.id) end
                 return
             end
         end
-        if game.story and not canWorldInput() then return end
+        if game.story and not canWorldInput() then
+            local movementKey = game.inputSystem and game.inputSystem.KEY_MOVEMENTS[key]
+            local turnLockOnly = movementKey and RuntimeInput.isGameplayAllowed(game)
+                and not RuntimeInput.storyOverlayBlocksWorld(game)
+            if not turnLockOnly then return end
+        end
         if key == "k" then
             game:openCharacterModal()
             return
@@ -147,7 +156,9 @@ function Keyboard.install(game, love, RuntimeInput)
     end
 
     local function keyreleased(key)
-        if game.inputSystem and game.inputSystem.handleKeyReleased then
+        if RuntimeInput.activeTarget(game) ~= "world" then
+            RuntimeInput.cancelMovement(game)
+        elseif game.inputSystem and game.inputSystem.handleKeyReleased then
             game.inputSystem:handleKeyReleased(key)
         end
         if key == "tab" or key == "i" then

@@ -32,7 +32,7 @@ function TweenSystem:update(world, dt)
         local pt = posTweens[entityId]
         if not pt then goto continue end
 
-        local duration = Config.MOVE_DURATION
+        local duration = pt.motionType == "walk" and Config.WALK_DURATION or Config.MOVE_DURATION
         local elapsed = (pt.clock or 0) + dt
         local finished = false
 

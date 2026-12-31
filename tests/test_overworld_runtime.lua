@@ -137,7 +137,7 @@ local function walkIntoFrancis(game)
     assert(game.story.timeMinutes == before + 3,
         "the single movement step costs exactly three minutes")
 
-    game.world:update(Config.MOVE_DURATION)
+    game.world:update(Config.WALK_DURATION)
     OverworldWalking.update(game)
     assert(not tween.active and tween.visualX == 271 and tween.visualY == 30,
         "the player reaches the actual final tile before dialogue opens")

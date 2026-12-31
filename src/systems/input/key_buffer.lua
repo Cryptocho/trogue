@@ -1,5 +1,5 @@
 local KeyBuffer = {}
-local MOVE_DURATION = require("src.config").MOVE_DURATION
+local WALK_DURATION = require("src.config").WALK_DURATION
 
 KeyBuffer.KEY_MOVEMENTS = {
     left = {dx = -1, dy = 0},
@@ -37,10 +37,17 @@ local function inputAllowed(input)
 end
 
 local function directionFromKeys(input)
+    for _, key in ipairs({"q", "e", "z", "c"}) do
+        local diagonal = input.pressedMovementKeys[key]
+        if diagonal then return diagonal end
+    end
+
     local dx, dy = 0, 0
     for _, movement in pairs(input.pressedMovementKeys) do
-        dx = dx + movement.dx
-        dy = dy + movement.dy
+        if movement.dx == 0 or movement.dy == 0 then
+            dx = dx + movement.dx
+            dy = dy + movement.dy
+        end
     end
     dx = math.max(-1, math.min(1, dx))
     dy = math.max(-1, math.min(1, dy))
@@ -88,7 +95,7 @@ local function dispatch(input, movement)
     local entity, before = playerPosition(input)
     local heldDirection = directionFromKeys(input)
     if visibleEnemy(input) and heldDirection then input.repeatBlocked = true end
-    input.repeatTimer = heldDirection and not input.repeatBlocked and MOVE_DURATION or 0
+    input.repeatTimer = heldDirection and not input.repeatBlocked and WALK_DURATION or 0
     input.canQueueAfterMove = false
     input.actionPending = true
     input.actionSucceeded = false
@@ -114,7 +121,7 @@ local function dispatch(input, movement)
     return true
 end
 
-local function queueTap(input, movement)
+local function queueTap(input, movement, explicitDiagonal)
     if not input.canQueueAfterMove or input.queuedMovement or input.repeatBlocked then
         return false
     end
@@ -122,7 +129,8 @@ local function queueTap(input, movement)
         if directionFromKeys(input) then input.repeatBlocked = true end
         return false
     end
-    input.queuedMovement = directionFromKeys(input) or movement
+    input.queuedMovement = explicitDiagonal and movement
+        or (directionFromKeys(input) or movement)
     return true
 end
 
@@ -138,6 +146,19 @@ local function hasActiveTween(input)
         if player.components.PositionTween.active then return true end
     end
     return false
+end
+
+local function actorAhead(input, movement)
+    local playerId, position = playerPosition(input)
+    return playerId and position and input.getEntityAt
+        and input:getEntityAt(position.x + movement.dx, position.y + movement.dy, playerId)
+end
+
+local function stopAtActor(input, movement)
+    if not actorAhead(input, movement) then return false end
+    input.queuedMovement = nil
+    input.repeatBlocked = next(input.pressedMovementKeys) ~= nil
+    return true
 end
 
 function KeyBuffer.initialize(input)
@@ -189,7 +210,7 @@ function KeyBuffer.press(input, key, movement)
 
     if input.turnSystem and not input.turnSystem:isInputAllowed() then
         input.pressedMovementKeys[key] = movement
-        local queued = queueTap(input, movement)
+        local queued = queueTap(input, movement, movement.dx ~= 0 and movement.dy ~= 0)
         if not queued then input.pressedMovementKeys[key] = nil end
         return queued
     end
@@ -205,25 +226,35 @@ function KeyBuffer.press(input, key, movement)
         if firstIsCardinal and secondIsCardinal and orthogonal
             and input.keyBufferTimer > 0 then
             clearPending(input)
-            return dispatch(input, directionFromKeys(input))
+            local direction = directionFromKeys(input)
+            if input.canQueueAfterMove and hasActiveTween(input) then
+                return queueTap(input, direction, false)
+            end
+            return dispatch(input, direction)
         end
 
         resolvePending(input)
         if not inputAllowed(input) then
-            local queued = queueTap(input, movement)
+            local queued = queueTap(input, movement, movement.dx ~= 0 and movement.dy ~= 0)
             if not queued then input.pressedMovementKeys[key] = nil end
             return queued
         end
+    end
+
+    if movement.dx ~= 0 and movement.dy ~= 0 then
+        if input.canQueueAfterMove and hasActiveTween(input) then
+            return queueTap(input, movement, true)
+        end
+        return dispatch(input, movement)
     end
 
     local hasOtherKey = false
     for heldKey in pairs(input.pressedMovementKeys) do
         if heldKey ~= key then hasOtherKey = true; break end
     end
-    if hasOtherKey then return true end
-
-    if movement.dx ~= 0 and movement.dy ~= 0 then
-        return dispatch(input, movement)
+    if hasOtherKey then
+        queueTap(input, movement, false)
+        return true
     end
     input.pendingKey = key
     input.keyBuffer[1] = movement
@@ -267,6 +298,7 @@ function KeyBuffer.update(input, dt)
             return
         end
         local movement = input.queuedMovement
+        if stopAtActor(input, movement) then return end
         input.queuedMovement = nil
         dispatch(input, movement)
         return
@@ -289,6 +321,7 @@ function KeyBuffer.update(input, dt)
         clearState(input)
         return
     end
+    if stopAtActor(input, movement) then return end
     dispatch(input, movement)
 end
 

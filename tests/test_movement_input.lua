@@ -37,7 +37,15 @@ local function createFixture(options)
         Stats = {current = {hp = 20}},
     })
     if options.enemy then
-        world:spawn({Actor = {}, Position = {x = options.enemy.x, y = options.enemy.y}})
+        local components = {
+            Actor = {},
+            Position = {x = options.enemy.x, y = options.enemy.y},
+        }
+        if options.enemy.neutral then
+            components.Neutral = {}
+            components.AIState = {state = "idle"}
+        end
+        world:spawn(components)
     end
 
     local systems = {}
@@ -52,6 +60,12 @@ local function createFixture(options)
     add(require("src.systems.movement"))
     local inputSystem = add(require("src.systems.input"))
     inputSystem:setTurnSystem(turnSystem)
+    if options.fogRange then
+        local fog = add(require("src.systems.fog_of_war"))
+        fog:loadMap(width, height)
+        fog.viewRange = options.fogRange
+        fog:update(world, 0)
+    end
 
     local overlay = {openState = false}
     function overlay:isOpen() return self.openState end
@@ -61,6 +75,7 @@ local function createFixture(options)
         gameState = "playing",
         world = world,
         inputSystem = inputSystem,
+        turnSystem = turnSystem,
         inventoryVisible = false,
         devOverlay = overlay,
     }
@@ -187,6 +202,52 @@ return function(register)
         equal(f.attempts[2].dx, 1)
         equal(f.attempts[2].dy, -1)
         f.love.keyreleased("right")
+    end)
+
+    register("story callbacks preserve quick taps and taps during active walking tweens", function()
+        local walkDuration = require("src.config").WALK_DURATION
+        local locked = createFixture()
+        locked.game.story = {phase = "village"}
+        locked.love.keypressed("right", "right", false)
+        locked.love.keyreleased("right")
+        locked.love.keypressed("left", "left", false)
+        locked.love.keyreleased("left")
+        truthy(locked.input.queuedMovement, "story mode reaches the bounded turn-lock buffer")
+        endEnemyTurn(locked)
+        locked.world:update(walkDuration)
+        equal(position(locked).x, 2, "same-frame opposite taps remain two player actions")
+        equal(#locked.attempts, 2)
+
+        local tweening = createFixture()
+        tweening.game.story = {phase = "village"}
+        tweening.love.keypressed("right", "right", false)
+        tweening.world:update(0.06)
+        endEnemyTurn(tweening)
+        local tween = tweening.world:getComponent(tweening.playerId, "PositionTween")
+        truthy(tween.active, "the player animation is still in progress after turn unlock")
+        tweening.love.keypressed("up", "up", false)
+        tweening.love.keyreleased("up")
+        truthy(tweening.input.queuedMovement, "the short turn survives the active tween")
+        tweening.world:update(walkDuration)
+        equal(position(tweening).x, 4)
+        equal(position(tweening).y, 1)
+        equal(tweening.attempts[2].dx, 1)
+        equal(tweening.attempts[2].dy, -1)
+    end)
+
+    register("explicit diagonal keys retain their vector beside a held cardinal", function()
+        local f = createFixture()
+        f.love.keypressed("right", "right", false)
+        f.world:update(0.06)
+        f.love.keypressed("q", "q", false)
+        f.love.keyreleased("q")
+        truthy(f.input.queuedMovement)
+        endEnemyTurn(f)
+        f.world:update(require("src.config").WALK_DURATION)
+        equal(position(f).x, 2)
+        equal(position(f).y, 1)
+        equal(f.attempts[2].dx, -1)
+        equal(f.attempts[2].dy, -1)
     end)
 
     register("rapid separate same and opposite taps remain separate from overlapping chords", function()
@@ -346,6 +407,15 @@ return function(register)
         equal(next(f.input.pressedMovementKeys), nil)
         truthy(f.input.autoMoveActive, "click path takes over from the key")
         equal(position(f).x, 3, "only the click route's first step is committed")
+        f.game.story = {phase = "village"}
+        f.love.keypressed("up", "up", false)
+        f.love.keyreleased("up")
+        equal(f.input.autoMoveActive, false, "the real story keyboard callback can take over")
+        truthy(f.input.queuedMovement, "the takeover tap survives the click's turn lock")
+        endEnemyTurn(f)
+        f.world:update(require("src.config").WALK_DURATION)
+        equal(position(f).x, 3)
+        equal(position(f).y, 1)
     end)
 
     register("focus loss and F1 cancel held and routed movement", function()
@@ -367,6 +437,79 @@ return function(register)
         endEnemyTurn(overlay)
         overlay.world:update(1)
         equal(position(overlay).x, 3, "the paused route cannot resume behind F1")
+    end)
+
+    register("opening a story panel cancels pending movement before key release", function()
+        local f = createFixture()
+        f.game.story = {phase = "village"}
+        function f.game:updateStoryFocus()
+            self.storyFocus = {id = "francis"}
+        end
+        function f.game:interactStoryObject()
+            self.story.panel = {kind = "dialogue"}
+            return true
+        end
+        f.love.keypressed("down", "down", false)
+        f.love.keypressed("f", "f", false)
+        truthy(f.game.story.panel, "the interaction opens through the real callback")
+        equal(f.input.pendingKey, nil)
+        f.love.keyreleased("down")
+        equal(position(f).y, 2, "releasing behind the panel cannot move the player")
+        equal(#f.attempts, 0)
+    end)
+
+    register("story dispatch blocks the keyboard exception for turn-locked movement", function()
+        local f = createFixture()
+        f.game.story = {phase = "village"}
+        f.game.storyIntro = {phase = "dispatch"}
+        f.love.keypressed("right", "right", false)
+        f.love.keyreleased("right")
+        equal(f.input.pendingKey, nil)
+        equal(position(f).x, 2, "cutscene input cannot enqueue a world step")
+        equal(#f.attempts, 0)
+    end)
+
+    register("held and queued steps stop before neutral or unseen actors", function()
+        local cases = {
+            {enemy = {x = 4, y = 2, neutral = true}, fogRange = 1},
+            {enemy = {x = 4, y = 2}, fogRange = 0},
+        }
+        for _, options in ipairs(cases) do
+            local held = createFixture(options)
+            held.love.keypressed("right", "right", false)
+            held.world:update(0.06)
+            equal(position(held).x, 3)
+            endEnemyTurn(held)
+            held.world:update(require("src.config").WALK_DURATION)
+            equal(position(held).x, 3, "a held repeat never bumps an actor")
+            equal(held:getAbilityUses(), 0)
+            equal(#held.attempts, 1)
+
+            local queued = createFixture(options)
+            queued.love.keypressed("right", "right", false)
+            queued.love.keyreleased("right")
+            queued.love.keypressed("right", "right", false)
+            queued.love.keyreleased("right")
+            truthy(queued.input.queuedMovement)
+            endEnemyTurn(queued)
+            queued.world:update(require("src.config").WALK_DURATION)
+            equal(position(queued).x, 3, "a queued tap never bumps an actor")
+            equal(queued:getAbilityUses(), 0)
+            equal(#queued.attempts, 1)
+        end
+    end)
+
+    register("unbound world mouse buttons do not cancel an active route", function()
+        local f = createFixture()
+        f.input:setRenderedCamera(2, 2, 5, 2560, 1440)
+        f.input:startAutoMove({
+            {x = 2, y = 2}, {x = 3, y = 2}, {x = 4, y = 2},
+        }, f.playerId)
+        local Coordinates = require("src.core.coordinates")
+        local screenX, screenY = Coordinates.tileToScreen(6, 2, 2, 2, 2560, 1440, 5)
+        f.love.mousepressed(screenX * 5, screenY * 5, 2)
+        equal(f.input.autoMoveActive, true)
+        equal(#f.attempts, 1)
     end)
 
     register("player paths prefer fewer turns, then fewer unnecessary diagonals", function()
@@ -408,7 +551,7 @@ return function(register)
         local Config = require("src.config")
         local walking = createFixture()
         walking.love.keypressed("q", "q", false)
-        walking.world:update(0.075)
+        walking.world:update(Config.WALK_DURATION / 2)
         local walkTween = walking.world:getComponent(walking.playerId, "PositionTween")
         equal(walkTween.visualX, 1.5)
         equal(walkTween.visualY, 1.5)
