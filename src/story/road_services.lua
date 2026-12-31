@@ -1,4 +1,5 @@
 local RoadServices = {}
+local StoryNeutralUnits = require("src.story.neutral_units")
 
 local function appendJournal(story, id, text)
     story.journalEntries = story.journalEntries or {}
@@ -184,6 +185,21 @@ function RoadServices.interact(story, id)
 
     openService(story, id)
     return true
+end
+
+function RoadServices.francisGreetingTarget(story, scene, position, nearbyThreat)
+    if not story or story.area ~= "old_bridge" or story.francisMet or story.panel
+        or nearbyThreat or not position then
+        return nil
+    end
+    for _, object in ipairs(scene and scene.objects or {}) do
+        if object.id == "francis" and object.interactive == true
+            and not StoryNeutralUnits.isHostile(story, object.id)
+            and type(object.x) == "number" and type(object.y) == "number"
+            and math.max(math.abs(position.x - object.x), math.abs(position.y - object.y)) <= 1 then
+            return object
+        end
+    end
 end
 
 return RoadServices

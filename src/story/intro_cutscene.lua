@@ -99,7 +99,7 @@ Cutscene.cues = {
     {3.90, "blade_draw"},
     {4.36, "blade_slash"}, {4.46, "soul_shatter"},
     {5.52, "blade_slash"}, {5.64, "soul_shatter"},
-    {6.76, "blade_slash"}, {6.88, "soul_shatter"},
+    {6.76, "blade_slash"}, {6.88, "soul_shatter", {gain = 0.60, pitch = 0.86}},
 }
 
 -- Slow camera drift around the ruins; shake is layered on top. The first
@@ -197,6 +197,9 @@ function Cutscene.skip(game)
     local cue = game and game.storyIntro
     if not cue or cue.phase ~= "dispatch" then return false end
     if (cue.elapsed or 0) < Cutscene.SKIP_AFTER then return false end
+    if game.storyAudio and game.storyAudio.stopTransient then
+        game.storyAudio:stopTransient()
+    end
     return Cutscene.complete(game)
 end
 
@@ -212,7 +215,7 @@ function Cutscene.update(game, dt)
     for index, entry in ipairs(Cutscene.cues) do
         if not cue.fired[index] and cue.elapsed >= entry[1] then
             cue.fired[index] = true
-            if game.playStoryCue then game:playStoryCue(entry[2]) end
+            if game.playStoryCue then game:playStoryCue(entry[2], entry[3]) end
         end
     end
     if cue.elapsed >= duration then Cutscene.complete(game) end

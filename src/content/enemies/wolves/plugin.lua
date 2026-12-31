@@ -14,9 +14,12 @@ return {
             },
             Actor = {
                 prototypeId = "mad_blue_wolf",
-                displayName = "The Mad Blue Wolf",
+                displayName = "狂怒蓝狼",
                 xpReward = 150,
                 isBoss = true,
+                storyArt = "wolf",
+                bossHint = "狼嚎",
+                bossEmblem = "boss",
             },
             AIState = {state = "idle", alertedTurn = 0, targetX = nil, targetY = nil},
             Weapon = {weaponId = "wolf_fangs"},
@@ -48,6 +51,6 @@ return {
         },
     },
     install = function(engine)
-        return require("src.core.wolf_abilities").register(engine)
+        return require("src.content.enemies.wolves.abilities").register(engine)
     end,
 }

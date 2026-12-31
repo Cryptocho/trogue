@@ -4,6 +4,7 @@ local RuleEngine = require("src.core.rule_engine")
 local WeaponSystem = require("src.systems.weapon_system")
 local TurnSystem = require("src.systems.turn")
 local Terrain = require("src.core.terrain")
+local Content = require("src.core.content")
 local AbilityDef = require("src.data.definitions.ability")
 local EffectDef = require("src.data.definitions.effect")
 
@@ -160,7 +161,7 @@ local function addTestAttack(engine)
         cost = {},
         targetType = AbilityDef.TargetType.SINGLE,
         range = 1,
-        effects = {"gs_basic_damage"},
+        effects = {"weapon_attack_damage"},
         rangeFunc = function(_, _, tx, ty) return {{x = tx, y = ty}} end,
         effectAreaFunc = function(_, _, tx, ty) return {{x = tx, y = ty}} end,
     }
@@ -173,10 +174,11 @@ return function(register)
         local source = addActor({x = 2, y = 2, strength = 10, weapon = weapon})
         local target = addActor({x = 3, y = 2, strength = 0})
         local engine = installEngine()
+        Content.get().install(engine)
         local dealt = track(events, "DamageDealt")
         local outcome
         withRandom({0, 0.99, 0.99}, function()
-            outcome = engine:applyEffect("gs_basic_damage", source, target)
+            outcome = engine:applyEffect("weapon_attack_damage", source, target)
         end)
         assertEqual(outcome.actualDamage, 23, "basic attack damage")
         assertEqual(dealt[#dealt].actualDamage, 23)
@@ -200,7 +202,7 @@ return function(register)
         local target = addActor({x = 3, y = 2, strength = 0})
         local engine = installEngine()
         addTestAttack(engine)
-        engine.abilities.test_attack.effects = {"gs_basic_damage", "bleeding"}
+        engine.abilities.test_attack.effects = {"weapon_attack_damage", "bleeding"}
         local onHitCount = 0
         local castCount = 0
         engine:registerAbilityHooks("test_attack", {
@@ -242,7 +244,7 @@ return function(register)
         local engine = installEngine()
         local dealt = track(events, "DamageDealt")
         local calls, outcome = withRandom({0, 0}, function()
-            return engine:applyEffect("gs_basic_damage", source, target)
+            return engine:applyEffect("weapon_attack_damage", source, target)
         end)
         assertEqual(calls, 2, "hit and block should be the only random checks")
         assertTrue(outcome.wasBlocked)
@@ -524,7 +526,7 @@ return function(register)
             assertEqual(reason, expected)
         end
         rejected("missing", "unknown_effect")
-        rejected("gs_basic_damage", "unsupported_consumable_effect")
+        rejected("weapon_attack_damage", "unsupported_consumable_effect")
         rejected("heal_potion", "at_max")
         rejected("restore_energy_minor", "at_max")
         rejected("bandage", "at_max")
@@ -639,6 +641,7 @@ return function(register)
         stats.computed.controlResistance = 0.02
         stats.modifiers.charm = {controlResistance = 0.04}
         local engine = installEngine()
+        Content.get().install(engine)
         engine.abilities.gs_brutal_training = {
             id = "gs_brutal_training",
             mode = AbilityDef.Mode.PASSIVE,
@@ -779,5 +782,38 @@ return function(register)
         assertTrue(second)
         assertEqual(firstResult, secondResult)
         engine:clearActionControl("bump-1")
+    end)
+
+    register("RuleEngine helper names stay local", function()
+        for name in pairs(_G) do
+            assertFalse(type(name) == "string" and name:match("^_ruleEngine"),
+                "leaked global rule helper " .. tostring(name))
+        end
+    end)
+
+    register("RuleEngine effect fallbacks work without an event bus", function()
+        local world, _, _, addActor = makeFixture()
+        local source = addActor({x = 2, y = 2})
+        local target = addActor({x = 3, y = 2})
+        local engine = RuleEngine.createRuleEngine(world, nil)
+
+        engine.effects.no_bus_damage = EffectDef.create({
+            id = "no_bus_damage",
+            type = EffectDef.Type.DAMAGE,
+            damageType = EffectDef.DamageType.PHYSICAL,
+            value = 7,
+        })
+        engine.effects.no_bus_buff = EffectDef.create({
+            id = "no_bus_buff",
+            type = EffectDef.Type.BUFF,
+            buffId = "shield",
+            duration = 2,
+        })
+        local damage = engine:applyEffect("no_bus_damage", source, target, {isDot = true})
+        assertTrue(damage.success)
+        assertEqual(damage.actualDamage, 7)
+        local buff = engine:applyEffect("no_bus_buff", source, target)
+        assertTrue(buff.success)
+        assertTrue(engine:getBuffsComponent(target).activeBuffs.shield)
     end)
 end

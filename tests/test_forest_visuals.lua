@@ -28,23 +28,26 @@ local function makeRenderer(MapRenderer)
     return {
         loadMap = MapRenderer.loadMap,
         draw = MapRenderer.draw,
-        _buildForestProps = MapRenderer._buildForestProps,
         isSolid = MapRenderer.isSolid,
         getTreePositions = MapRenderer.getTreePositions,
         drawSingleTree = MapRenderer.drawSingleTree,
         treeVariants = {{}, {}, {}},
         grassVariants = {{}, {}},
         bushVariants = {{}, {}},
+        forest = require("src.systems.map_renderer.forest").createState(),
+        village = require("src.systems.map_renderer.village").createState(),
+        church = require("src.systems.map_renderer.church").createState(),
         tiles = {},
         floorBitmasks = {},
         quads = {},
     }
 end
 
-local function loadRealForestAssets(renderer, MapRenderer, check)
+local function loadRealForestAssets(renderer, check)
     local previousLove = rawget(_G, "love")
     local groundModule, propsModule = "assets.forest.ground", "assets.forest.props"
     local oldGround, oldProps = package.loaded[groundModule], package.loaded[propsModule]
+    local ForestRenderer = require("src.systems.map_renderer.forest")
     local groundMetadata = assert(loadfile("src/assets/forest/ground.lua"))()
     local propsMetadata = assert(loadfile("src/assets/forest/props.lua"))()
     package.loaded[groundModule], package.loaded[propsModule] = groundMetadata, propsMetadata
@@ -68,8 +71,8 @@ local function loadRealForestAssets(renderer, MapRenderer, check)
     }}
 
     local ok, err = pcall(function()
-        MapRenderer._loadForestGround(renderer)
-        MapRenderer._loadForestProps(renderer)
+        ForestRenderer.loadGround(renderer)
+        ForestRenderer.loadProps(renderer)
         check(groundMetadata, propsMetadata)
     end)
     _G.love = previousLove
@@ -148,13 +151,14 @@ end
 local function assertAllPropKinds(renderer, mapData, ecology, metadata)
     local expected = {"oak", "sapling", "pine", "snag", "bush", "rock", "log", "stump",
         "mushroom", "flower", "fern", "tuft", "twig", "roots", "litter", "pebbles", "shade"}
-    renderer.forestEcology = ecology
-    renderer:_buildForestProps(mapData, ecology)
+    local ForestRenderer = require("src.systems.map_renderer.forest")
+    renderer.forest.ecology = ecology
+    ForestRenderer.buildProps(renderer, mapData, ecology)
 
     local counts, offsetVariants = {}, {}
     for y = 1, #mapData do
         for x = 1, #mapData[y] do
-            local prop = renderer.forestPropMap[y] and renderer.forestPropMap[y][x]
+            local prop = renderer.forest.propMap[y] and renderer.forest.propMap[y][x]
             if prop then
                 counts[prop.kind] = (counts[prop.kind] or 0) + 1
                 if prop.kind == "flower" or prop.kind == "tuft" then
@@ -304,15 +308,15 @@ return function(register)
         renderer.mapType = "forest"
         renderer.isChurchMap = false
         renderer.tiles = {{0}}
-        renderer.forestArtActive = true
-        renderer.forestPropsImage = {}
-        renderer.forestGroundImage = groundImage
-        renderer.forestGroundKinds = {{"shallow"}}
-        renderer.forestGroundVariants = {{1}}
-        renderer.forestGroundQuads = {shallow = {pureQuad}}
-        renderer.forestTransitions = {{{lower = "dirt", upper = "shallow", mask = 6, setIndex = 1}}}
-        renderer.forestTransitionQuads = {{[6] = transitionQuad}}
-        renderer.forestPropMap = {{{
+        renderer.forest.artActive = true
+        renderer.forest.propsImage = {}
+        renderer.forest.groundImage = groundImage
+        renderer.forest.groundKinds = {{"shallow"}}
+        renderer.forest.groundVariants = {{1}}
+        renderer.forest.groundQuads = {shallow = {pureQuad}}
+        renderer.forest.transitions = {{{lower = "dirt", upper = "shallow", mask = 6, setIndex = 1}}}
+        renderer.forest.transitionQuads = {{[6] = transitionQuad}}
+        renderer.forest.propMap = {{{
             kind = "flower", offsetX = 0, offsetY = 0,
             variant = {image = propImage, quad = decalQuad, regionW = 16, regionH = 16,
                 sourceX = 0, sourceY = 0, imageWidth = 16, imageHeight = 16},
@@ -334,11 +338,11 @@ return function(register)
             events = {}
             renderer.width, renderer.height = 3, 1
             renderer.tiles = {{0, 0, 0}}
-            renderer.forestGroundKinds = {{"grass", "grass", "grass"}}
-            renderer.forestGroundVariants = {{1, 1, 1}}
-            renderer.forestGroundQuads = {grass = {pureQuad}}
-            renderer.forestTransitions = {}
-            renderer.forestPropMap = {{nil, {kind = "pebbles", offsetX = 0, offsetY = 0,
+            renderer.forest.groundKinds = {{"grass", "grass", "grass"}}
+            renderer.forest.groundVariants = {{1, 1, 1}}
+            renderer.forest.groundQuads = {grass = {pureQuad}}
+            renderer.forest.transitions = {}
+            renderer.forest.propMap = {{nil, {kind = "pebbles", offsetX = 0, offsetY = 0,
                 variant = {image = propImage, quad = decalQuad, regionW = 48, regionH = 16,
                     sourceX = 100, sourceY = 100, imageWidth = 512, imageHeight = 560}}, nil}}
             local edgeFog = {getFogAlpha = function(_, x) return x == 3 and 1 or 0 end}
@@ -361,7 +365,7 @@ return function(register)
         local mapData, entrance = makeForestMap()
         local renderer = makeRenderer(MapRenderer)
         renderer.width, renderer.height = #mapData[1], #mapData
-        loadRealForestAssets(renderer, MapRenderer, function(_, propsMetadata)
+        loadRealForestAssets(renderer, function(_, propsMetadata)
             local field = ecology.build(mapData, entrance)
             assertAllPropKinds(renderer, mapData, field, propsMetadata)
         end)
@@ -371,16 +375,16 @@ return function(register)
         local MapRenderer = require("src.systems.map_renderer")
         local mapData = makeForestMap()
         local renderer = makeRenderer(MapRenderer)
-        loadRealForestAssets(renderer, MapRenderer, function(groundMetadata)
+        loadRealForestAssets(renderer, function(groundMetadata)
             assertEqual(#groundMetadata.sets, 62, "all authored transition rows load")
-            assertEqual(#renderer.forestGroundSets, 10, "duplicate rows share one pair lookup")
-            assertEqual(renderer.forestGroundQuads.grass[16].x, 15 * 16)
-            assertEqual(renderer.forestGroundQuads.deep[12].y, 16)
-            assertEqual(renderer.forestTransitionQuads[62][15].x, 15 * 16)
-            assertEqual(renderer.forestTransitionQuads[62][15].y, 71 * 16)
-            assertEqual(renderer.forestGroundSets[1].lower, "deep",
+            assertEqual(#renderer.forest.groundSets, 10, "duplicate rows share one pair lookup")
+            assertEqual(renderer.forest.groundQuads.grass[16].x, 15 * 16)
+            assertEqual(renderer.forest.groundQuads.deep[12].y, 16)
+            assertEqual(renderer.forest.transitionQuads[62][15].x, 15 * 16)
+            assertEqual(renderer.forest.transitionQuads[62][15].y, 71 * 16)
+            assertEqual(renderer.forest.groundSets[1].lower, "deep",
                 "the actual atlas lower/upper directions are preserved")
-            assertEqual(#renderer.forestGroundSets[1].rows, 8,
+            assertEqual(#renderer.forest.groundSets[1].rows, 8,
                 "repeated compatible rows remain stable weighted variants")
 
             local treeX, treeY
@@ -394,13 +398,13 @@ return function(register)
             math.randomseed(4811)
             renderer:loadMap(mapData, "forest")
             assertEqual(math.random(), expectedNextRandom, "forest visuals do not advance gameplay RNG")
-            assertEqual(renderer.forestArtActive, true, "the explicit forest scene uses the new atlas")
+            assertEqual(renderer.forest.artActive, true, "the explicit forest scene uses the new atlas")
             local firstTreeChoice = renderer.treeVariantMap[treeY][treeX]
             renderer:loadMap(mapData, "forest")
             assertEqual(renderer.treeVariantMap[treeY][treeX], firstTreeChoice,
                 "tree variant is fixed across map rebuilds")
-            assertRealAtlasCoverage(renderer.forestGroundKinds, renderer.width, renderer.height, groundMetadata)
-            assertAllPropKinds(renderer, mapData, renderer.forestEcology,
+            assertRealAtlasCoverage(renderer.forest.groundKinds, renderer.width, renderer.height, groundMetadata)
+            assertAllPropKinds(renderer, mapData, renderer.forest.ecology,
                 assert(loadfile("src/assets/forest/props.lua"))())
 
             local Coordinates = require("src.core.coordinates")
@@ -462,7 +466,7 @@ return function(register)
             for y = 1, renderer.height do
                 for x = 1, renderer.width do
                     local glyph = mapData[y]:sub(x, x)
-                    local prop = renderer.forestPropMap[y] and renderer.forestPropMap[y][x]
+                    local prop = renderer.forest.propMap[y] and renderer.forest.propMap[y][x]
                     if prop and glyph ~= "^" and glyph ~= "+" then
                         decalX, decalY = x, y
                         break
@@ -480,7 +484,7 @@ return function(register)
             local blockerX, blockerY
             for y = 1, renderer.height do
                 for x = 1, renderer.width do
-                    if renderer.forestGroundKinds[y][x] == "water"
+                    if renderer.forest.groundKinds[y][x] == "water"
                         and (mapData[y]:sub(x, x) == "." or mapData[y]:sub(x, x) == ","
                             or mapData[y]:sub(x, x) == "E") then
                         waterX, waterY = x, y
@@ -493,15 +497,15 @@ return function(register)
             assert(renderer:isSolid(blockerX, blockerY), "authored tree blockers remain unchanged")
 
             renderer:loadMap(mapData, "village")
-            assertEqual(renderer.forestArtActive, false, "village keeps its existing map appearance")
-            assertEqual(renderer.forestEcology, nil, "non-forest maps do not receive forest ecology")
-            assertEqual(next(renderer.forestPropMap), nil, "non-forest maps do not receive forest props")
+            assertEqual(renderer.forest.artActive, false, "village keeps its existing map appearance")
+            assertEqual(renderer.forest.ecology, nil, "non-forest maps do not receive forest ecology")
+            assertEqual(next(renderer.forest.propMap), nil, "non-forest maps do not receive forest props")
             renderer:loadMap(mapData, "convoy")
-            assertEqual(renderer.forestArtActive, false, "convoy keeps its existing map appearance")
+            assertEqual(renderer.forest.artActive, false, "convoy keeps its existing map appearance")
 
             local fallback = makeRenderer(MapRenderer)
             fallback:loadMap(mapData, "forest")
-            assertEqual(fallback.forestArtActive, false, "missing atlases retain the legacy forest floor")
+            assertEqual(fallback.forest.artActive, false, "missing atlases retain the legacy forest floor")
         end)
     end)
 end

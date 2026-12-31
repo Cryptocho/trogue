@@ -1,7 +1,6 @@
 -- Greatsword ability hooks. Combat effects remain in RuleEngine; this module only
 -- validates targeting, describes exact targets, and emits rule requests.
 
-local AbilityDef = require("src.data.definitions.ability")
 local ItemDef = require("src.data.definitions.item")
 local WeaponDef = require("src.data.definitions.weapon")
 local Coordinates = require("src.core.coordinates")
@@ -170,7 +169,7 @@ local function prepareHeavyCleave(engine, ctx)
     local sensing = stats and stats.base and stats.base.sensing
         or stats and stats.computed and stats.computed.sensing
         or 0
-    local formula = AbilityDef.builtin.gs_heavy_cleave.attackMetadata.armorPenPercent
+    local formula = engine.abilities.gs_heavy_cleave.attackMetadata.armorPenPercent
     ctx.armorPenPercent = formula.base + sensing * formula.multiplier
     return true
 end
@@ -304,7 +303,7 @@ local function resolveAreaTargets(engine, ctx, abilityId)
     if not srcPos then return {} end
     local tx, ty = targetCoordinates(ctx, srcPos)
     local areaOriginX, areaOriginY = srcPos.x, srcPos.y
-    local ability = AbilityDef.builtin[abilityId]
+    local ability = engine.abilities[abilityId]
     if abilityId == "gs_step_slash" and #hostileTargetsAt(world, source, tx, ty) == 0 then
         local dx, dy = directionFrom(srcPos.x, srcPos.y, tx, ty)
         areaOriginX, areaOriginY = tx, ty
@@ -363,13 +362,13 @@ end
 
 local function applyStance(engine, ctx, preserveDuration)
     local source = sourceId(ctx)
-    local bonuses = AbilityDef.builtin.gs_stance.attackMetadata.armorWeightBonuses
+    local bonuses = engine.abilities.gs_stance.attackMetadata.armorWeightBonuses
     local weight = armorWeight(engine, source)
     local buffs = component(engine.world, source, "Buffs")
     local activeStance = buffs and buffs.activeBuffs and buffs.activeBuffs.gs_stance_buff
     if activeStance and not preserveDuration then activeStance.greatswordAttackCount = 0 end
     local duration = preserveDuration and activeStance and activeStance.duration
-        or AbilityDef.builtin.gs_stance.attackMetadata.duration
+        or engine.abilities.gs_stance.attackMetadata.duration
     local oppositeBuffId = weight == "heavy" and "gs_stance_light_buff" or "gs_stance_heavy_buff"
     if engine.removeBuff then
         engine:removeBuff(source, oppositeBuffId, "stance armor weight changed")
@@ -469,7 +468,7 @@ end
 local function onGreatswordAttackComplete(engine, ctx, outcomes)
     if not attackSucceeded(outcomes) then return end
     local source = sourceId(ctx)
-    local requirements = AbilityDef.builtin.gs_brutal_training.requiresWeaponTags
+    local requirements = engine.abilities.gs_brutal_training.requiresWeaponTags
     if not currentWeaponHasTags(engine.world, source, requirements) then return end
 
     local buffs = component(engine.world, source, "Buffs")
@@ -477,11 +476,11 @@ local function onGreatswordAttackComplete(engine, ctx, outcomes)
     if not stance then return end
 
     stance.greatswordAttackCount = (stance.greatswordAttackCount or 0) + 1
-    if stance.greatswordAttackCount < AbilityDef.builtin.gs_stance.attackMetadata.thirdAttackEvery then return end
+    if stance.greatswordAttackCount < engine.abilities.gs_stance.attackMetadata.thirdAttackEvery then return end
     stance.greatswordAttackCount = 0
 
     local targets = resolveCleaveTargets(engine, ctx, outcomes)
-    local metadata = AbilityDef.builtin.gs_stance.attackMetadata
+    local metadata = engine.abilities.gs_stance.attackMetadata
     for index = 1, math.min(metadata.cleaveTargetLimit, #targets) do
         engine:applyEffect("gs_stance_cleave_damage", source, targets[index], {
             damageScale = metadata.cleaveDamageScale,
@@ -495,7 +494,7 @@ end
 
 local function applyStepSlashKnockback(engine, ctx, outcome)
     if not outcome or outcome.hit == false or (outcome.newHealth and outcome.newHealth <= 0) then return end
-    local metadata = AbilityDef.builtin.gs_step_slash.attackMetadata
+    local metadata = engine.abilities.gs_step_slash.attackMetadata
     local chanceSpec = metadata.knockbackChance
     local source = sourceId(ctx)
     local stats = component(engine.world, source, "Stats")
@@ -519,7 +518,7 @@ end
 
 local function applyHeavyCleaveBleed(engine, ctx, outcome)
     if not outcome or outcome.hit == false or (outcome.newHealth and outcome.newHealth <= 0) then return end
-    local metadata = AbilityDef.builtin.gs_heavy_cleave.attackMetadata
+    local metadata = engine.abilities.gs_heavy_cleave.attackMetadata
     local chanceSpec = metadata.bleedChance
     local source = sourceId(ctx)
     local stats = component(engine.world, source, "Stats")
@@ -554,7 +553,7 @@ end
 
 local function getGreatswordEnergyCost(engine, entityId, abilityId, baseCost)
     local ability = engine.abilities[abilityId]
-    if not ability or not ability.greatswordAttack
+    if not ability or not ability.attackMetadata or not ability.attackMetadata.greatswordAttack
         or not learned(engine.world, entityId, "gs_edge")
         or not currentWeaponHasTags(engine.world, entityId, {"two-handed", "sword"}) then
         return baseCost
@@ -664,7 +663,10 @@ local function onGreatswordAbilityComplete(engine, ctx, outcomes)
     local source = sourceId(ctx)
     local abilityId = getAbilityId(ctx)
     local retreat = false
-    if ctx.ability and ctx.ability.greatswordAttack then applyEdgeStack(engine, source) end
+    local metadata = ctx.ability and ctx.ability.attackMetadata
+    if abilityId == "basic_attack" or (metadata and metadata.greatswordAttack) then
+        applyEdgeStack(engine, source)
+    end
 
     if abilityId == "gs_stance" then
         applyStance(engine, ctx)
@@ -688,7 +690,7 @@ local function onGreatswordAbilityComplete(engine, ctx, outcomes)
             if outcome.wasCrit then
                 emit(engine, "BuffApplyRequest", {
                     source = source, target = source, buffId = "gs_wolf_slash_buff",
-                    duration = AbilityDef.builtin.gs_wolf_slash.attackMetadata.critBuffDuration,
+                    duration = engine.abilities.gs_wolf_slash.attackMetadata.critBuffDuration,
                 })
                 break
             end
@@ -757,7 +759,7 @@ local function processChargeTurnEnd(engine)
                         engine:removeBuff(source, buffId, "charge_resolved")
                         local outcomes = {}
                         if #targets > 0 then
-                            local definition = AbilityDef.builtin[charge.abilityId]
+                            local definition = engine.abilities[charge.abilityId]
                             local delayed = {}
                             for key, value in pairs(definition) do delayed[key] = value end
                             delayed.effects = {charge.effectId}
@@ -820,7 +822,10 @@ local function onTrapTriggered(engine, data)
     if not stats or stats.current.hp <= 0 then return end
     if math.random() >= 0.5 then return end
     local landing = findLeapLanding(engine, source, data.x, data.y)
-    if landing then data.escaped = engine:tryUseAbility(source, "gs_wolf_leap", landing.x, landing.y, nil, true) end
+    if landing then
+        data.escaped = engine:tryUseAbility(source, "gs_wolf_leap", landing.x, landing.y, nil, true)
+        if data.escaped then data.escapeAbilityId = "gs_wolf_leap" end
+    end
 end
 
 local function onItemEquipped(engine, data)

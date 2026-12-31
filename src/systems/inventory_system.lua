@@ -6,6 +6,7 @@ local InventorySystem = {
     priority = 2,
     name = "InventorySystem",
 }
+local cloneDefinition = require("src.core.definition_copy").clone
 
 function InventorySystem:init(world)
     self.world = world
@@ -48,13 +49,51 @@ function InventorySystem:setRuleEngine(ruleEngine)
     return self
 end
 
-local function findItemKey(inv, itemId)
+local function findItemKey(inv, itemId, claimed)
     for itemKey, item in pairs(inv.items or {}) do
-        if item.itemId == itemId then
+        if item.itemId == itemId and not (claimed and claimed[itemKey]) then
             return itemKey
         end
     end
     return nil
+end
+
+local function stageInventory(inv)
+    local staged = cloneDefinition(inv)
+    staged.slots = staged.slots or {}
+    staged.items = staged.items or {}
+    staged.nextKey = staged.nextKey or 1
+    return staged
+end
+
+local function commitInventory(inv, staged)
+    inv.gridCols = staged.gridCols
+    inv.gridRows = staged.gridRows
+    inv.slots = staged.slots
+    inv.items = staged.items
+    inv.nextKey = staged.nextKey
+end
+
+function InventorySystem:giveItems(entityId, itemIds)
+    local inv = entityId and self.world:getComponent(entityId, "Inventory")
+    if not inv then return false, "unavailable" end
+    if type(itemIds) ~= "table" then return false, "unknown_item" end
+
+    local staged = stageInventory(inv)
+    local definitions = {}
+    for _, itemId in ipairs(itemIds) do
+        local definition = type(itemId) == "string" and self.itemDefs[itemId]
+        if not definition then return false, "unknown_item" end
+        local row, col = self:findFreeSlot(staged, definition.gridWidth, definition.gridHeight)
+        if not row then return false, "no_space" end
+        if not self:placeItem(staged, itemId, row, col, definition.gridWidth, definition.gridHeight) then
+            return false, "no_space"
+        end
+        definitions[#definitions + 1] = definition
+    end
+
+    if #definitions > 0 then commitInventory(inv, staged) end
+    return true, definitions
 end
 
 function InventorySystem:_recalculateEquipmentStats(entityId, slot, itemDef)
@@ -97,10 +136,26 @@ function InventorySystem:_setMainHandWeapon(entityId, weaponId)
     end
 end
 
-function InventorySystem:initializePlayerLoadout(entityId)
+function InventorySystem:initializePlayerLoadout(entityId, loadout)
     local inv = self.world:getComponent(entityId, "Inventory")
     local equip = self.world:getComponent(entityId, "Equipment")
-    if not inv or not equip then return false end
+    if not inv or not equip or type(loadout) ~= "table" or type(loadout.items) ~= "table" then
+        return false
+    end
+    if loadout.abilities ~= nil and type(loadout.abilities) ~= "table" then return false end
+
+    local itemDefinitions = {}
+    for index, required in ipairs(loadout.items) do
+        if type(required) ~= "table" or type(required.itemId) ~= "string" then return false end
+        if required.mainHand ~= nil and type(required.mainHand) ~= "boolean" then return false end
+        local definition = self.itemDefs[required.itemId]
+        if not definition then return false end
+        if required.mainHand and definition.equipSlot ~= "main_hand" then return false end
+        itemDefinitions[index] = definition
+    end
+    for abilityId in pairs(loadout.abilities or {}) do
+        if type(abilityId) ~= "string" then return false end
+    end
     if inv._starterLoadoutInitialized then return true end
     local ability = self.world:getComponent(entityId, "Ability")
     if ability then
@@ -108,48 +163,66 @@ function InventorySystem:initializePlayerLoadout(entityId)
         ability.abilities.search = true
     end
 
-    inv.slots = inv.slots or {}
-    inv.items = inv.items or {}
-    equip.slots = equip.slots or {}
+    local staged = stageInventory(inv)
+    staged.gridCols = loadout.gridCols or staged.gridCols
+    staged.gridRows = loadout.gridRows or staged.gridRows
+    local stagedEquipment = cloneDefinition(equip.slots or {})
+    local claimedItems = {}
+    for index, required in ipairs(loadout.items) do
+        local definition = itemDefinitions[index]
 
-    if not equip.slots.main_hand then
-        local swordKey = findItemKey(inv, "weapon_greatsword")
-        if not swordKey then
-            local row, col = self:findFreeSlot(inv, 2, 1)
-            if not row then return false end
-            swordKey = self:placeItem(inv, "weapon_greatsword", row, col, 2, 1)
-        end
-        local sword = inv.items[swordKey]
-        if not sword then return false end
-        if sword.row and sword.row > 0 then
-            self:clearGridOnly(inv, swordKey)
-        end
-        equip.slots.main_hand = swordKey
-        self:_setMainHandWeapon(entityId, "greatsword")
-    end
-
-    local requiredItems = {
-        {itemId = "weapon_dagger", count = 1},
-        {itemId = "consumable_health_potion", count = 1},
-        {itemId = "consumable_bandage", count = 2},
-    }
-    for _, required in ipairs(requiredItems) do
-        local present = 0
-        for _, item in pairs(inv.items) do
-            if item.itemId == required.itemId then
-                present = present + 1
+        local itemKey = findItemKey(staged, required.itemId, claimedItems)
+        if not itemKey then
+            local equipMainHand = required.mainHand == true and stagedEquipment.main_hand == nil
+            if equipMainHand then
+                itemKey = staged.nextKey
+                staged.nextKey = staged.nextKey + 1
+                staged.items[itemKey] = {itemId = required.itemId, row = 0, col = 0}
+            else
+                local row, col
+                if required.row and required.col and required.row > 0 and required.col > 0
+                    and self:canPlace(staged, required.row, required.col,
+                        definition.gridWidth, definition.gridHeight) then
+                    row, col = required.row, required.col
+                else
+                    row, col = self:findFreeSlot(staged, definition.gridWidth, definition.gridHeight)
+                end
+                if not row then return false end
+                itemKey = self:placeItem(staged, required.itemId, row, col,
+                    definition.gridWidth, definition.gridHeight)
+                if not itemKey then return false end
             end
         end
-        local itemDef = self.itemDefs[required.itemId]
-        for _ = present + 1, required.count do
-            local row, col = self:findFreeSlot(inv, itemDef.gridWidth, itemDef.gridHeight)
-            if not row then return false end
-            if not self:placeItem(inv, required.itemId, row, col, itemDef.gridWidth, itemDef.gridHeight) then
-                return false
-            end
+
+        claimedItems[itemKey] = true
+        if required.mainHand == true and not stagedEquipment.main_hand then
+            local item = staged.items[itemKey]
+            if item.row and item.row > 0 then self:clearGridOnly(staged, itemKey) end
+            item.row, item.col = 0, 0
+            stagedEquipment.main_hand = itemKey
         end
     end
 
+    local ability = self.world:getComponent(entityId, "Ability")
+    if ability and loadout.abilities then
+        local abilities = cloneDefinition(ability.abilities or {})
+        if type(abilities) ~= "table" then return false end
+        for abilityId, unlocked in pairs(loadout.abilities) do
+            if type(abilityId) ~= "string" then return false end
+            if unlocked then abilities[abilityId] = true end
+        end
+        ability.abilities = abilities
+    end
+
+    local equipped = stagedEquipment.main_hand and staged.items[stagedEquipment.main_hand]
+    local equippedDefinition = equipped and self.itemDefs[equipped.itemId]
+    local currentWeapon = self.world:getComponent(entityId, "Weapon")
+    local weaponId = (equippedDefinition and equippedDefinition.weaponId)
+        or (currentWeapon and currentWeapon.weaponId) or "fists"
+    self:_setMainHandWeapon(entityId, weaponId)
+
+    commitInventory(inv, staged)
+    equip.slots = stagedEquipment
     inv._starterLoadoutInitialized = true
     return true
 end

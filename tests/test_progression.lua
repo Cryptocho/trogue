@@ -2,6 +2,10 @@ local WorldModule = require("src.core.ecs")
 local Events = require("src.core.events")
 local AbilityComponent = require("src.components.ability")
 local AbilityDef = require("src.data.definitions.ability")
+local cloneDefinition = require("src.core.definition_copy").clone
+local GreatswordDefs = require("src.content.weapons.greatsword.definitions")
+local DaggerDefs = require("src.content.weapons.dagger.definitions")
+local StarterLoadout = require("src.story.starter_loadout")
 local SkillTrees = require("src.data.skill_trees")
 local Progression = require("src.core.progression")
 local RuleEngineModule = require("src.core.rule_engine")
@@ -42,6 +46,7 @@ end
 local function createPlayerComponents(options)
     options = options or {}
     local ability = AbilityComponent.create()
+    ability.abilities = cloneDefinition(StarterLoadout.abilities)
     local weaponId = options.weaponId or "greatsword"
     ability.hotbar = SkillTrees.hotbar(weaponId, ability.abilities)
     return {
@@ -63,7 +68,10 @@ end
 -- A deterministic RuleEngine contract double. It recalculates from immutable
 -- starting values and accumulates explicit one-time max-resource deltas.
 local function createRuleEngine(world)
-    local engine = {abilities = AbilityDef.builtin, passiveApplications = 0, recalcCalls = 0}
+    local abilities = cloneDefinition(AbilityDef.builtin)
+    for id, definition in pairs(GreatswordDefs.abilities) do abilities[id] = cloneDefinition(definition) end
+    for id, definition in pairs(DaggerDefs.abilities) do abilities[id] = cloneDefinition(definition) end
+    local engine = {abilities = abilities, passiveApplications = 0, recalcCalls = 0}
     local baselines = {}
     local deltas = {}
     for entityId, stats in pairs(world.components.Stats or {}) do
@@ -363,12 +371,15 @@ return function(register)
             "learning daggers updates the equipped dagger loadout without shifting its slots")
     end)
 
-    register("death XP attribution uses Actor rewards and temporary fallbacks", function()
+    register("death XP attribution uses prototype rewards and gives unknown actors nothing", function()
         local world, events = createWorld()
         local playerId = world:spawn(createPlayerComponents())
-        local ratId = world:spawn({Actor = {}, Renderable = {tileIndex = 4}})
+        local ratId = world:spawn({Actor = {prototypeId = "rat", xpReward = 10}})
         local rewardedId = world:spawn({Actor = {xpReward = 17}, Renderable = {tileIndex = 3}})
         local npcId = world:spawn({Actor = {}, Renderable = {tileIndex = 3}})
+        local bossWithoutRewardId = world:spawn({
+            Actor = {isBoss = true, prototypeId = "mad_blue_wolf"},
+        })
         local progression = Progression.create(world, events, createRuleEngine(world))
         local rewards = {}
         events:on("XPGained", function(data) rewards[#rewards + 1] = data.amount end)
@@ -377,7 +388,9 @@ return function(register)
         events:emit("EntityDied", {entity = rewardedId, killer = playerId})
         events:emit("EntityDied", {entity = ratId, killer = playerId})
         events:emit("EntityDied", {entity = npcId, killer = ratId})
+        events:emit("EntityDied", {entity = bossWithoutRewardId, killer = playerId})
         equal(table.concat(rewards, ","), "10,17")
+        equal(world:getComponent(playerId, "Player").level, 1)
         equal(world:getComponent(playerId, "Player").currentXP, 27)
         equal(progression:handleEntityDied({entity = ratId}), false)
     end)

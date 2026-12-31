@@ -896,6 +896,11 @@ return function(register)
         end
         assertTrue(body and body.loot.letter, "one corpse has the task letter")
         local playerId, world = game:getPlayerId(), game.world
+        local lootCues = 0
+        game.playStoryCue = function(_, id)
+            if id == "loot" then lootCues = lootCues + 1 end
+            return true
+        end
         local adjacent = assert(freeNeighbor(game, body.x, body.y), "letter corpse needs an adjacent tile")
         world:setComponent(playerId, "Position", adjacent)
         game:getSystem("FogOfWar"):update(world, 0)
@@ -912,6 +917,15 @@ return function(register)
         assertTrue(game:chooseStory(1), "full-pack search result should return through the story command")
         assertFalse(body.lootClaimed, "a failed all-or-nothing pickup leaves the corpse untouched")
         assertEqual(game.story.gold, goldBefore, "failed item placement does not award gold")
+        local failedItems = world:getComponent(playerId, "Inventory").items
+        local failedCount, failedLetter = 0, false
+        for _, item in pairs(failedItems) do
+            failedCount = failedCount + 1
+            if item.itemId == "quest_solby_letter" then failedLetter = true end
+        end
+        assertEqual(failedCount, 1, "a failed two-item pickup rolls back its staged equipment")
+        assertFalse(failedLetter, "a failed pickup does not leave the quest letter behind")
+        assertEqual(lootCues, 0, "a failed pickup has no loot cue")
         assertTrue(game.story.panel.text:find("还留着", 1, true), "the failure explains that loot remains")
         assertTrue(game:chooseStory(1))
 
@@ -923,6 +937,7 @@ return function(register)
         assertTrue(game:chooseStory(1))
         assertTrue(body.lootClaimed, "successful search commits the corpse state")
         assertEqual(game.story.gold, goldBefore + body.loot.gold, "gold is awarded exactly once")
+        assertEqual(lootCues, 1, "successful loot keeps its audio cue")
         local function itemCount()
             local current = world:getComponent(playerId, "Inventory")
             local count, letter = 0, false
@@ -950,6 +965,7 @@ return function(register)
         assertTrue(game:interactStoryObject(restoredBody.id))
         assertTrue(game:chooseStory(1))
         assertEqual(game.story.gold, goldBefore + body.loot.gold, "returning cannot duplicate corpse gold")
+        assertEqual(lootCues, 1, "reopening a claimed corpse does not replay loot")
         local countAfter, letterAfter = itemCount()
         assertEqual(countAfter, countBefore, "returning cannot duplicate corpse equipment")
         assertTrue(letterAfter, "the claimed quest item remains in the inventory")

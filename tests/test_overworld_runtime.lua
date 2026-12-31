@@ -1,5 +1,9 @@
 local Terrain = require("src.core.terrain")
 local Config = require("src.config")
+local OverworldWalking = require("src.runtime.overworld_walking")
+local AreaTransitions = require("src.runtime.area_transitions")
+local InteriorTransitions = require("src.runtime.interior_transitions")
+local StoryCommands = require("src.runtime.story_commands")
 
 local function makeGame()
     local env = {}
@@ -90,7 +94,7 @@ local function movePlayer(game, dx, dy)
     local after = game.world:getComponent(playerId, "Position")
     assert(after.x == x and after.y == y, "real MoveAttempt should cross the open seam")
     settleEnemyTurn(game)
-    game:updateOverworldPosition()
+    OverworldWalking.update(game)
 end
 
 local function stageTravel(game, destination, from, minutes)
@@ -113,7 +117,7 @@ local function walkIntoFrancis(game)
     game.world:setComponent(playerId, "Position", {x = 271, y = 31})
     game:_resetPositionTween(playerId, {x = 271, y = 31})
     game:getSystem("FogOfWar"):update(game.world, 0)
-    game:updateOverworldPosition()
+    OverworldWalking.update(game)
     assert(game.story.area == "old_bridge" and not game.story.panel,
         "the staging tile is in the bridge area but outside Francis's greeting range")
 
@@ -124,7 +128,7 @@ local function walkIntoFrancis(game)
     assert(game.world:getComponent(playerId, "Position").y == 30,
         "auto-walk takes one real northward movement step")
     game.world:update(0)
-    game:updateOverworldPosition()
+    OverworldWalking.update(game)
     local tween = assert(game.world:getComponent(playerId, "PositionTween"))
     assert(not game.inputSystem.autoMoveActive,
         "Francis proximity cancels the remaining auto-walk path immediately")
@@ -134,7 +138,7 @@ local function walkIntoFrancis(game)
         "the single movement step costs exactly three minutes")
 
     game.world:update(Config.MOVE_DURATION)
-    game:updateOverworldPosition()
+    OverworldWalking.update(game)
     assert(not tween.active and tween.visualX == 271 and tween.visualY == 30,
         "the player reaches the actual final tile before dialogue opens")
     assert(game.story.panel and game.story.panel.context == "road_service_francis")
@@ -180,7 +184,7 @@ return function(register)
         game.story:interact("carpenter")
         chooseStory(game, "report_done")
         chooseStory(game, "close")
-        assert(game.story.returnsUntilBuild == 1 and not game.story.building,
+        assert(game.story.timber.returnsUntilBuild == 1 and not game.story.building,
             "a completed timber report schedules construction for the next village return")
 
         local beforeWalk = game.story.timeMinutes
@@ -188,13 +192,13 @@ return function(register)
         local y = findClearSeam(game)
         world:setComponent(playerId, "Position", {x = 60, y = y})
         game:_resetPositionTween(playerId, {x = 60, y = y})
-        game:updateOverworldPosition()
+        OverworldWalking.update(game)
         movePlayer(game, 1, 0)
         assert(game.story.area == "village_woods")
         movePlayer(game, -1, 0)
         assert(game.story.area == "village")
-        assert(game.story.building and game.story.returnsUntilBuild == 0
-            and game.story.returnsSinceReport == 1,
+        assert(game.story.building and game.story.timber.returnsUntilBuild == 0
+            and game.story.timber.returnsSinceReport == 1,
             "walking out and back runs the shared Story:walkInto arrival effects")
         assert(worksiteArt() == "frame", "the real return refreshes the rebuilt village worksite")
         assert(game.story.timeMinutes == beforeWalk + 6,
@@ -204,7 +208,7 @@ return function(register)
         y = findClearSeam(game)
         world:setComponent(playerId, "Position", {x = 59, y = y})
         game:_resetPositionTween(playerId, {x = 59, y = y})
-        game:updateOverworldPosition()
+        OverworldWalking.update(game)
 
         movePlayer(game, 1, 0)
         assert(world:getComponent(playerId, "Position").x == 60)
@@ -278,7 +282,7 @@ return function(register)
         local y = findClearSeam(game)
         world:setComponent(playerId, "Position", {x = 61, y = y})
         game:_resetPositionTween(playerId, {x = 61, y = y})
-        game:updateOverworldPosition()
+        OverworldWalking.update(game)
         assert(game.story.area == "village_woods")
 
         local archer = assert(game.prototypes:spawn("bandit_archer_a", {
@@ -432,7 +436,7 @@ return function(register)
         stageTravel(game, "church", "forest", 0)
         assert(game.currentMapType == "church")
         local forestReturn = game.storyAreaStates.forest.entryPos
-        assert(game:returnFromChurch())
+        assert(game:arriveStoryArea("forest"))
         local afterChurch = world:getComponent(playerId, "Position")
         assert(game.currentMapType == "forest")
         assert(afterChurch.x == forestReturn.x and afterChurch.y == forestReturn.y,
@@ -459,7 +463,7 @@ return function(register)
         assert(game.world:getComponent(playerId, "Position").y == 31)
         assert(game.story.panel == nil and game.story.timeMinutes == before + 6,
             "walking continues normally after closing the dialogue")
-        game:updateOverworldPosition()
+        OverworldWalking.update(game)
         assert(game.story.panel == nil, "a met Francis does not automatically reopen dialogue")
 
         game = makeGame()
@@ -542,7 +546,7 @@ return function(register)
         world:setComponent(playerId, "Position", {x = 313, y = 29})
         game:_resetPositionTween(playerId, {x = 313, y = 29})
         game:getSystem("FogOfWar"):update(world, 0)
-        game:updateOverworldPosition()
+        OverworldWalking.update(game)
         assert(not game.inputSystem:hasEnemyInSight(),
             "unprovoked town neutrals do not count as enemies in sight")
 
@@ -639,7 +643,7 @@ return function(register)
             world:setComponent(playerId, "Position", {x = x, y = y})
             game:_resetPositionTween(playerId, {x = x, y = y})
             fog:update(world, 0)
-            game:updateOverworldPosition()
+            OverworldWalking.update(game)
         end
 
         local guard, villager = findNeutral("town_guard_1"), findNeutral("townsfolk_1")
@@ -777,7 +781,9 @@ return function(register)
 
         game.story.phase = "departed"
         game.story.panel = {kind = "ending", context = "departure_ending", text = "ending remains"}
-        assert(not game:reopenStoryService("tavern", "must not replace ending"))
+        assert(StoryCommands.handle(game, {
+            type = "rest", minutes = 0, hp = 0, energy = 0, serviceId = "tavern",
+        }))
         assert(game.story.panel.text == "ending remains",
             "a service response never overwrites an existing ending panel")
     end)
@@ -843,7 +849,7 @@ return function(register)
         assert(game.currentMapType == "rothenforst_blacksmith")
         place(8, 16)
         local doorwayPos = game.world:getComponent(playerId, "Position")
-        assert(game:updateInteriorDoorway(Terrain.get(game.world), doorwayPos),
+        assert(InteriorTransitions.updateDoorway(game, doorwayPos),
             "stepping into the painted doorway leaves the shop")
         assert(game.currentMapType == "overworld" and game.story.area == "rothenforst")
     end)
@@ -884,13 +890,13 @@ return function(register)
         -- gate must land inside the nave, not on the church exit trigger.
         local exit = assert(Terrain.get(game.world).exitPos)
         game.world:setComponent(playerId, "Position", {x = exit.x, y = exit.y})
-        assert(game:returnFromChurch())
+        assert(game:arriveStoryArea("forest"))
         assert(game.currentMapType == "forest")
         assert(fog.viewRange == 7, "leaving the church restores the forest view radius")
         local forestTerrain = assert(Terrain.get(game.world))
         local entrance = assert(forestTerrain.entrancePos)
         game.world:setComponent(playerId, "Position", {x = entrance.x, y = entrance.y})
-        assert(game:loadChurchMap())
+        AreaTransitions.update(game)
         assert(game.currentMapType == "church" and game.story.area == "church")
         local reentered = game.world:getComponent(playerId, "Position")
         local churchTerrain = assert(Terrain.get(game.world))

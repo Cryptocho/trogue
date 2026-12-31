@@ -76,6 +76,7 @@ local claw = ability({
     effectAreaFunc = singleTargetArea,
 }, 1, 1, 1, "melee")
 claw.noWeaponHitProcs = true
+claw.storyAction = {action = "claw", duration = 0.82, impactAt = 0.55}
 
 local pounce = ability({
     id = "wolf_pounce",
@@ -101,6 +102,7 @@ local pounce = ability({
     effectAreaFunc = singleTargetArea,
 }, 2, 2, 3, "melee")
 pounce.noWeaponHitProcs = true
+pounce.storyAction = {action = "pounce", duration = 0.82, impactAt = 0.70}
 
 local howl = ability({
     id = "wolf_howl",
@@ -120,6 +122,7 @@ local howl = ability({
     rangeFunc = makeRange(1, 7),
     effectAreaFunc = singleTargetArea,
 }, 3, 1, 7, "ability")
+howl.storyAction = {action = "howl", duration = 0.90}
 
 local abilityDefinitions = {
     wolf_claw = claw,

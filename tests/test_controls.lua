@@ -14,6 +14,21 @@ local function copyMethods(source)
     return copy
 end
 
+local function loadMapRenderer(env)
+    local modules = {}
+    local baseRequire = env.require
+    env.require = function(name)
+        if modules[name] then return modules[name] end
+        if name:match("^src%.systems%.map_renderer") then
+            local path = name:gsub("%.", "/") .. ".lua"
+            modules[name] = assert(loadfile(path, "t", env))()
+            return modules[name]
+        end
+        return baseRequire(name)
+    end
+    return env.require("src.systems.map_renderer")
+end
+
 local function countRandomDraws(run)
     local original, draws = math.random, 0
     math.random = function()
@@ -27,6 +42,8 @@ local function countRandomDraws(run)
 end
 
 local Terrain = require("src.core.terrain")
+local StarterLoadout = require("src.story.starter_loadout")
+local InventorySystem = require("src.systems.inventory_system")
 
 local function makeTerrain(width, height)
     local rows = {}
@@ -255,10 +272,15 @@ local function createChurchGame()
     local prototypes = require("src.utils.prototype").createPrototypeManager(world)
     prototypes:load("src.data.prototypes.entities")
     local player = prototypes:spawn("player", {Position = {x = 20, y = 7}})
-    world:getComponent(player, "Ability").abilities.gs_wolf_leap = true
     local rules = require("src.core.rule_engine").createRuleEngine(world, world.eventBus)
-    require("src.core.greatsword").register(rules)
-    local map = assert(loadfile("src/systems/map_renderer.lua", "t", env))()
+    require("src.content.weapons.greatsword.plugin").install(rules)
+    require("src.content.weapons.dagger.plugin").install(rules)
+    local inventory = copyMethods(InventorySystem)
+    world:addSystem(inventory)
+    inventory:setRuleEngine(rules)
+    assert(inventory:initializePlayerLoadout(player, StarterLoadout))
+    world:getComponent(player, "Ability").abilities.gs_wolf_leap = true
+    local map = loadMapRenderer(env)
     map.init = nil -- Skip GPU resources; load the real collision grid.
     map:loadMap(require("src.utils.map_generator").generateMap("church", 30, 32))
     world:addSystem(map)
@@ -487,9 +509,7 @@ return function(register)
         for _, pollFirst in ipairs({false, true}) do
             local game, callbacks, trace = createChurchGame()
             local world, player = game.world, game.playerId
-            local inventory = copyMethods(require("src.systems.inventory_system"))
-            world:addSystem(inventory)
-            inventory:setRuleEngine(game.inputSystem.ruleEngine)
+            local inventory = assert(game:getSystem("InventorySystem"))
             local bag = world:getComponent(player, "Inventory")
             local before = inventory:getTotalUsed(bag)
             for _ = 1, 2 do
@@ -1069,7 +1089,7 @@ return function(register)
                 table.insert(drawn[x], quad)
             end,
         }}
-        local map = assert(loadfile("src/systems/map_renderer.lua", "t", env))()
+        local map = loadMapRenderer(env)
         map.floorQuads[15] = grass
         map.floorQuads[0] = edge
         map:loadMap({".^+."})
@@ -1096,7 +1116,7 @@ return function(register)
                 drawn[#drawn + 1] = {x = x, y = y, alpha = color[4]}
             end,
         }}
-        local map = assert(loadfile("src/systems/map_renderer.lua", "t", env))()
+        local map = loadMapRenderer(env)
         local markers = {}
         local renderer = {drawPassageMarker = function(_, x, y, isChurch)
             markers[#markers + 1] = {x = x, y = y, isChurch = isChurch}

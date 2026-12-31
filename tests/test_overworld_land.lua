@@ -3,6 +3,12 @@
 local Overworld = require("src.story.overworld")
 local Scenes = require("src.story.scenes")
 local StoryAreas = require("src.core.story_areas")
+local MapRenderer = require("src.systems.map_renderer")
+local ForestRenderer = require("src.systems.map_renderer.forest")
+local VillageRenderer = require("src.systems.map_renderer.village")
+local ChurchRenderer = require("src.systems.map_renderer.church")
+local MapGenerator = require("src.utils.map_generator")
+local Thorsby = require("src.data.thorsby")
 
 local function assertTrue(value, message)
     if not value then error(message or "expected true", 2) end
@@ -184,6 +190,19 @@ local function makeStory(seed)
     }
 end
 
+local function makeMapRenderer()
+    return {
+        loadMap = MapRenderer.loadMap,
+        tiles = {},
+        treeVariants = {},
+        grassVariants = {},
+        bushVariants = {},
+        forest = ForestRenderer.createState(),
+        village = VillageRenderer.createState(),
+        church = ChurchRenderer.createState(),
+    }
+end
+
 return function(register)
     register("overworld exposes six exact 60-tile regions and stable ground layout", function()
         local expected = {
@@ -261,6 +280,45 @@ return function(register)
             "the convoy approach should stay open enough to read the wagon and souls")
         assertEqual(scene.ground[32][360], "grass", "road paint cannot enter the east sealed edge")
         assertTrue(sameScene(scene, repeated), "refreshing must not move or regenerate the authored scene")
+    end)
+
+    register("renderer accepts authored ground and clears themed state across area changes", function()
+        local scene = Overworld.build(makeStory())
+        local renderer = makeMapRenderer()
+        renderer:loadMap(scene.mapData, "overworld", scene.ground)
+
+        assertEqual(renderer.isVillageMap, false)
+        assertEqual(renderer.isChurchMap, false)
+        assertEqual(renderer.forest.ecology.fields[10][285].crop, true,
+            "the generic ground matrix keeps authored crop metadata")
+        assertEqual(renderer.forest.ecology.pathCells["18,145"], true,
+            "the forest route preparation recognizes authored road ground")
+        local roadKind = renderer.forest.groundKinds[18][145]
+        assert(roadKind, "the road cell receives a prepared terrain kind")
+
+        local church = MapGenerator.generateMap("church", 30, 32)
+        renderer:loadMap(church, "church")
+        assertEqual(renderer.isChurchMap, true, "church tile preparation follows the real scene")
+        assertEqual(renderer.forest.ecology, nil, "church does not retain overworld ecology")
+        assertEqual(next(renderer.forest.propMap), nil, "forest map props clear when leaving the forest")
+        assertEqual(renderer.tiles[36], nil, "smaller maps do not retain old tile rows")
+        assert(renderer.church.floorCornerKeys[1], "church Wang corners are prepared")
+
+        renderer:loadMap(Thorsby.rows, "thorsby")
+        assertEqual(renderer.isVillageMap, true, "Thorsby uses its authored village map")
+        assertEqual(renderer.forest.ecology, nil, "village does not retain forest ecology")
+        assertEqual(next(renderer.church.objectMap), nil, "church object rows clear on area change")
+        assertEqual(renderer.tiles[43], nil, "shorter Thorsby maps do not retain church rows")
+        assert(next(renderer.village.objectMap) ~= nil, "Thorsby object rows are prepared")
+        assert(renderer.village.cornerKeys[1], "village Wang corners are prepared")
+
+        renderer:loadMap(scene.mapData, "overworld", scene.ground)
+        assertEqual(renderer.isVillageMap, false)
+        assertEqual(renderer.isChurchMap, false)
+        assertEqual(next(renderer.village.objectMap), nil, "village object rows clear after leaving Thorsby")
+        assertEqual(renderer.forest.groundKinds[18][145], roadKind,
+            "returning to the overworld reproduces the authored ground")
+        assertEqual(renderer.forest.ecology.fields[10][285].crop, true)
     end)
 
     register("overworld seed varies the road and keeps the lake's two dry routes", function()

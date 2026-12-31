@@ -2,6 +2,7 @@ local BossPlacement = require("src.core.boss_placement")
 local Coordinates = require("src.core.coordinates")
 local ForestPassage = require("src.core.forest_passage")
 local MapGenerator = require("src.utils.map_generator")
+local StoryForest = require("src.story.forest")
 
 local function assertEqual(actual, expected, message)
     if actual ~= expected then
@@ -65,6 +66,17 @@ local function assertNoOverlap(result, enemySpawns, entrance)
     end
 end
 
+local function withForestGenerator(generator, run)
+    local originalBuildScene = StoryForest.buildScene
+    StoryForest.buildScene = function(smokeMode)
+        return originalBuildScene(smokeMode, generator)
+    end
+    local ok, result = pcall(run)
+    StoryForest.buildScene = originalBuildScene
+    if not ok then error(result, 0) end
+    return result
+end
+
 return function(register)
     register("boss selector matches reachable forest floor on generated seeds", function()
         local options = {
@@ -112,58 +124,68 @@ return function(register)
             {x = 20, y = 20, type = "rat"}, {x = 21, y = 20, type = "goblin"},
             {x = 22, y = 20, type = "orc"},
         }
-        -- Start in the village, then use the confirmed world-map trip to
-        -- generate the forest, supplying entrance collisions and no graphics.
-        local env = {}
-        for key, value in pairs(_G) do env[key] = value end
-        env.love = {}
-        env.require = function(name)
-            if name == "src.utils.map_generator" then
-                return {generateMap = function() return mapData, spawns end}
-            elseif name == "src.systems.map_renderer" or name == "src.systems.render" then
-                local system = assert(loadfile(name:gsub("%.", "/") .. ".lua", "t", env))()
-                system.init = nil
-                return system
+        local calls = 0
+        withForestGenerator({
+            generateMap = function()
+                calls = calls + 1
+                return mapData, spawns
+            end,
+        }, function()
+            -- Start in the village, then use the confirmed world-map trip to
+            -- generate the forest, supplying entrance collisions and no graphics.
+            local env = {}
+            for key, value in pairs(_G) do env[key] = value end
+            env.love = {}
+            local baseRequire = require
+            env.require = function(name)
+                if name == "src.systems.map_renderer" or name == "src.systems.render" then
+                    local system = assert(loadfile(name:gsub("%.", "/") .. ".lua", "t", env))()
+                    system.init = nil
+                    return system
+                end
+                return baseRequire(name)
             end
-            return require(name)
-        end
-        local game = assert(loadfile("src/main.lua", "t", env))()
-        game.smokeMode = true
-        assert(game:initializeFreshRun())
-        assertEqual(game.currentMapType, "village", "a fresh run begins in Thorsby")
-        game:chooseStory(1) -- respond to Omi's opening call
-        game:chooseStory(1) -- select the existing greatsword survivor
-        game:chooseStory(3) -- confirm and spawn the player
-        game:chooseStory(1) -- leave the camp introduction
-        game.story.noteRead = true -- unlock the independently reachable eastern route
-        game:openStoryMap()
-        local forestChoice
-        for index, option in ipairs(game.story.panel.choices) do
-            if option.id == "forest" then forestChoice = index; break end
-        end
-        assertTrue(forestChoice ~= nil, "the known eastern forest route is listed")
-        game:chooseStory(forestChoice)
-        assertEqual(game.story.panel.context, "travel_confirm")
-        game:chooseStory(1) -- confirm travel; generation is deferred until now
-        assertEqual(game.currentMapType, "forest")
-        local entrance = game.churchEntrancePos
-        assertEqual(mapData[entrance.y]:sub(entrance.x, entrance.x), "E")
-        assertEqual(#game.lastEnemySpawns, 3)
-        assertNoOverlap(game.bossSpawn, game.lastEnemySpawns, entrance)
-        local actors = game.world:query({"Actor", "Position"})
-        assertEqual(#actors, 4)
-        local at = {}
-        for _, actor in ipairs(actors) do
-            local pos = actor.components.Position
-            local key = pos.x .. "," .. pos.y
-            assertEqual(at[key], nil, "actor spawns overlap")
-            at[key] = actor.components.Actor.prototypeId
-        end
-        assertEqual(at[entrance.x .. "," .. entrance.y], nil)
-        assertEqual(at[game.bossSpawn.x .. "," .. game.bossSpawn.y], "mad_blue_wolf")
-        for _, spawn in ipairs(game.lastEnemySpawns) do
-            assertEqual(at[spawn.x .. "," .. spawn.y], spawn.type, "spawn record differs from ECS")
-        end
+            local game = assert(loadfile("src/main.lua", "t", env))()
+            game.smokeMode = true
+            assert(game:initializeFreshRun())
+            assertEqual(calls, 0, "the fresh village must not generate the forest")
+            assertEqual(game.currentMapType, "village", "a fresh run begins in Thorsby")
+            game:chooseStory(1) -- respond to Omi's opening call
+            game:chooseStory(1) -- select the existing greatsword survivor
+            game:chooseStory(3) -- confirm and spawn the player
+            game:chooseStory(1) -- leave the camp introduction
+            game.story.noteRead = true -- unlock the independently reachable eastern route
+            game:openStoryMap()
+            local forestChoice
+            for index, option in ipairs(game.story.panel.choices) do
+                if option.id == "forest" then forestChoice = index; break end
+            end
+            assertTrue(forestChoice ~= nil, "the known eastern forest route is listed")
+            game:chooseStory(forestChoice)
+            assertEqual(game.story.panel.context, "travel_confirm")
+            assertEqual(calls, 0, "selecting the route does not yet generate the forest")
+            game:chooseStory(1) -- confirm travel; generation is deferred until now
+            assertEqual(calls, 1, "confirming travel generates the forest once")
+            assertEqual(game.currentMapType, "forest")
+            local entrance = game.churchEntrancePos
+            assertEqual(mapData[entrance.y]:sub(entrance.x, entrance.x), "E")
+            assertEqual(#game.lastEnemySpawns, 3)
+            assertNoOverlap(game.bossSpawn, game.lastEnemySpawns, entrance)
+            local actors = game.world:query({"Actor", "Position"})
+            assertEqual(#actors, 4)
+            local at = {}
+            for _, actor in ipairs(actors) do
+                local pos = actor.components.Position
+                local key = pos.x .. "," .. pos.y
+                assertEqual(at[key], nil, "actor spawns overlap")
+                at[key] = actor.components.Actor.prototypeId
+            end
+            assertEqual(at[entrance.x .. "," .. entrance.y], nil)
+            assertEqual(at[game.bossSpawn.x .. "," .. game.bossSpawn.y], "mad_blue_wolf")
+            for _, spawn in ipairs(game.lastEnemySpawns) do
+                assertEqual(at[spawn.x .. "," .. spawn.y], spawn.type, "spawn record differs from ECS")
+            end
+        end)
     end)
 
     register("boss selector prefers distant clearings and excludes actors and entrance", function()

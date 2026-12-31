@@ -5,6 +5,7 @@ local InventoryUI = require("src.systems.inventory_ui")
 local Layout = require("src.ui.layout_2k")
 local ItemDef = require("src.data.definitions.item")
 local Skin = require("src.ui.skin")
+local StarterLoadout = require("src.story.starter_loadout")
 
 local function assertTrue(value, message)
     if not value then error(message or "expected true", 2) end
@@ -141,12 +142,15 @@ local function realBag()
     for k, v in pairs(require("src.systems.turn")) do turnSystem[k] = v end
     world:addSystem(turnSystem)
     world.ruleEngine = require("src.core.rule_engine").createRuleEngine(world, world.eventBus)
+    require("src.content.weapons.greatsword.plugin").install(world.ruleEngine)
+    require("src.content.weapons.dagger.plugin").install(world.ruleEngine)
     local inventorySystem = {}
     for k, v in pairs(require("src.systems.inventory_system")) do inventorySystem[k] = v end
     inventorySystem:init(world)
     local prototypes = require("src.utils.prototype").createPrototypeManager(world)
     prototypes:load("src.data.prototypes.entities")
     local id = prototypes:spawn("player", {Position = {x = 3, y = 4}})
+    assert(inventorySystem:initializePlayerLoadout(id, StarterLoadout))
     local inv = world:getComponent(id, "Inventory")
     local key = inventorySystem:placeItem(inv, "equipment_leather_armor", 3, 2, 2, 2)
     assert(key)

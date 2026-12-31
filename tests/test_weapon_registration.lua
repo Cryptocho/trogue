@@ -3,6 +3,8 @@ local WeaponDef = require("src.data.definitions.weapon")
 local ItemDef = require("src.data.definitions.item")
 local GreatswordGear = require("src.content.weapons.greatsword.gear")
 local DaggerGear = require("src.content.weapons.dagger.gear")
+local GreatswordPlugin = require("src.content.weapons.greatsword.plugin")
+local DaggerPlugin = require("src.content.weapons.dagger.plugin")
 
 local function equal(actual, expected, message)
     if actual ~= expected then
@@ -59,6 +61,10 @@ return function(register)
         truthy(content.weapons.dagger, "dagger gear must be exposed by the plugin catalog")
         truthy(content.items.weapon_greatsword, "greatsword item must be exposed by the plugin catalog")
         truthy(content.items.weapon_dagger, "dagger item must be exposed by the plugin catalog")
+        truthy(GreatswordPlugin.presentation and GreatswordPlugin.presentation.itemNames.weapon_greatsword,
+            "greatsword presentation belongs to its plugin")
+        truthy(DaggerPlugin.presentation and DaggerPlugin.presentation.itemNames.weapon_dagger,
+            "dagger presentation belongs to its plugin")
 
         expectDefinitionError({
             weapons = {shortsword = {id = "shortsword"}},

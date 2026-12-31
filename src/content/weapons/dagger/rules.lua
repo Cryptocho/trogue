@@ -1,5 +1,4 @@
 -- Dagger ability hooks for direct targeting, movement, reactions, and follow-up hits.
-local AbilityDef = require("src.data.definitions.ability")
 local ItemDef = require("src.data.definitions.item")
 local WeaponDef = require("src.data.definitions.weapon")
 local Coordinates = require("src.core.coordinates")
@@ -247,7 +246,7 @@ local function armorWeight(engine, entityId)
 end
 
 local function applyDaggerStance(engine, source, duration)
-    local metadata = AbilityDef.builtin.dg_stance.attackMetadata
+    local metadata = engine.abilities.dg_stance.attackMetadata
     local bonuses = metadata[armorWeight(engine, source)]
     local modifiers = {dodge = 5}
     for stat, value in pairs(bonuses) do modifiers[stat] = (modifiers[stat] or 0) + value end
@@ -307,10 +306,10 @@ local function applyWeaknessFollowup(engine, ctx, outcome)
     local target = outcome.target or ctx.target
     local followup = {
         source = source, sourceId = source, abilityId = "basic_attack",
-        ability = AbilityDef.builtin.basic_attack, targets = {target},
+        ability = engine.abilities.basic_attack, targets = {target},
     }
     prepareDaggerAttack(engine, followup)
-    engine:applyEffect("gs_basic_damage", source, target, {
+    engine:applyEffect("weapon_attack_damage", source, target, {
         abilityId = "dg_weakness", attackId = ctx.castId, castId = ctx.castId,
         weaponDamageScale = followup.weaponDamageScale, finalDamageScale = followup.finalDamageScale,
         hitBonus = followup.hitBonus, critBonus = followup.critBonus,
@@ -342,12 +341,12 @@ local function applyHuntEffects(engine, ctx, outcome)
         local repeated = {
             source = source, sourceId = source, target = target,
             targetX = targetPos.x, targetY = targetPos.y,
-            ability = AbilityDef.builtin.dg_hunt, abilityId = "dg_hunt",
+            ability = engine.abilities.dg_hunt, abilityId = "dg_hunt",
             targets = {target}, castId = ctx.castId,
             isSecondary = true, repeatAbilityHooks = true,
         }
         prepareDaggerAttack(engine, repeated)
-        engine:applyAbility(source, AbilityDef.builtin.dg_hunt, targetPos.x, targetPos.y, repeated)
+        engine:applyAbility(source, engine.abilities.dg_hunt, targetPos.x, targetPos.y, repeated)
     end
 end
 
@@ -391,7 +390,7 @@ local function reduceCooldowns(engine, entityId, amount)
     if not ability or not ability.cooldowns then return end
     for abilityId, cooldown in pairs(ability.cooldowns) do
         if abilityId:match("^dg_") and cooldown > 0 then
-            local definition = AbilityDef.builtin[abilityId]
+            local definition = engine.abilities[abilityId]
             local nextCooldown = cooldown - amount
             if nextCooldown <= 0 and definition and definition.maxCharges and definition.maxCharges > 0 then
                 local current = ability.charges and ability.charges[abilityId] or definition.maxCharges - 1

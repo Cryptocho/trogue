@@ -257,7 +257,7 @@ local scale = {
     pot = 2, cinders = 3, trough = 3, cellar = 3, well = 3,
     btent_big = 5, btent_a = 5, btent_b = 5, bshelter = 4, bspikes = 4,
     bpalisade = 4, bracket = 4, bloot = 4, bbanner = 4, bpot = 4,
-    oak_hatchet = 2, oak_bundle = 2, wild_reeds = 3, wild_rock = 4,
+    wild_reeds = 3, wild_rock = 4,
 }
 local faded = {oak = true, stump = true, stump2 = true, ruin3 = true, ruin = true,
     courtyard = true, hearth = true,
@@ -425,8 +425,9 @@ end
 
 local function prop(art, obj, x, y, t, protected, mist, overworld)
     local building = buildings[art]
+    local visual = obj.visual
     local name = building and 'rothenforst/' .. art or art
-    local size = building and SCALE or scale[art] or 3
+    local size = visual and visual.scale or building and SCALE or scale[art] or 3
     local brightness = faded[art] and 0.9 or 1
     local flip = obj.id == 'gable' or obj.id == 'shell' or obj.id == 'scraps'
     if art == 'hall' then y = y + 26
@@ -446,13 +447,21 @@ local function prop(art, obj, x, y, t, protected, mist, overworld)
     w, h = w * size / SCALE, h * size / SCALE
     local alpha, holes = clearForeground(protected, obj, x, y, w, h, flip,
         overworld and (w >= 48 or h >= 48))
-    if building then
+    if visual and visual.shadow == false then
+        -- The authored object intentionally has no contact shadow.
+    elseif visual and visual.shadow then
+        local shadow = visual.shadow
+        shade(x, y + (shadow.offsetY or 0), shadow.width or 2 * w,
+            shadow.height or 0.95 * h, alpha * (shadow.alpha or 0.9) * (1 - mist))
+    elseif building then
         if art ~= 'wall' then shade(x, y - 7, w * 1.85, 60, alpha * 0.96) end
     elseif art ~= 'home' and art ~= 'hall' then
         shade(x, y - 0.16 * h, 2 * w, 0.95 * h, alpha * 0.9)
     end
     if holes then cutouts(holes, w, h) end
-    stamp(name, x, y, size, frame, alpha, flip, brightness * (1 - mist))
+    local opacity = alpha * (visual and visual.fogOpacity and 1 - mist or 1)
+    local lightLevel = visual and visual.fogOpacity and brightness or brightness * (1 - mist)
+    stamp(name, x, y, size, frame, opacity, flip, lightLevel)
     if holes then love.graphics.setShader() end
     if art == 'hall' then
         local f = flicker(t)
@@ -481,10 +490,11 @@ end
 
 function Art.drawObject(game, obj, ox, oy, fog, protected)
     local art, story = obj.art, game.story
+    local timber = story.timber
     if art == 'bridge_rail' then return bridgeRail(ox, oy, fog) end
     if art == 'interior_exit' or art == 'oak_entrance' then return end
     if art == 'omi' and intro(game) then return end
-    if art == 'logs' and (story.timberTaken or story.timberHandedIn) then return end
+    if art == 'logs' and (timber.timberTaken or timber.timberHandedIn) then return end
     local drawX, drawY = obj.visualX or obj.x, obj.visualY or obj.y
     local x, y = feet(drawX, drawY, ox, oy)
     local overworld = game.currentMapType == 'overworld'
@@ -512,21 +522,19 @@ function Art.drawObject(game, obj, ox, oy, fog, protected)
     elseif body[art] then
         shade(x, y - 6, 52, 21, 0.8)
         stamp(art, x, y + 2, 3, nil, 1, false, 1 - mist)
-    elseif art == 'oak_body' then
-        shade(x, y - 4, 64, 20, 0.82 * (1 - mist))
-        stamp(art, x, y, 3, nil, 1 - mist)
     elseif art == 'oak_door' then
+        local scale = obj.visual and obj.visual.scale or 5
         if obj.opened then
-            stamp('oak_door_open', x, y, 5, 8, 1 - mist)
+            stamp('oak_door_open', x, y, scale, 8, 1 - mist)
         else
             local action = game.storyAction
             if action and action.action == 'oak_door_open'
                 and action.doorId == obj.id then
                 local t = math.max(0, math.min(1,
                     (action.elapsed or 0) / math.max(0.001, action.duration or 0.9)))
-                stamp('oak_door_open', x, y, 5, floor(t * 8 + 0.5), 1 - mist)
+                stamp('oak_door_open', x, y, scale, floor(t * 8 + 0.5), 1 - mist)
             else
-                stamp(art, x, y, 5, nil, 1 - mist)
+                stamp(art, x, y, scale, nil, 1 - mist)
             end
         end
     elseif wildlife[art] then

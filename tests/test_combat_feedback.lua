@@ -43,6 +43,27 @@ return function(register)
         assert(containsText(logs, "所向披靡：恢复 3 点精力"))
     end)
 
+    register("real greatsword kill proc reaches localized combat feedback", function()
+        local world = ECS.createWorld()
+        local bus = EventBus.createEventBus()
+        world.eventBus = bus
+        local engine = require("src.core.rule_engine").createRuleEngine(world, bus)
+        for _, plugin in ipairs(require("src.core.content").get().plugins) do
+            if plugin.id == "greatsword" then plugin.install(engine); break end
+        end
+        local player = world:spawn({
+            Player = {},
+            Weapon = {weaponId = "greatsword"},
+            Ability = {abilities = {gs_unstoppable = true}},
+            Stats = {current = {energy = 10}, max = {energy = 50}},
+            Buffs = {activeBuffs = {}},
+        })
+        local feedback = CombatFeedback.createCombatFeedback(world, bus)
+        bus:emit("EntityDied", {entity = 99, killer = player, attackWeaponId = "greatsword"})
+        assert(containsText(feedback:getLog(), "所向披靡：恢复 5 点精力"))
+        assert(world:getComponent(player, "Stats").current.energy == 15)
+    end)
+
     register("dagger charge and injury feedback uses localized skill and body names", function()
         local _, bus, feedback, player, enemy = createFixture()
         bus:emit("ChargeRecovered", {entity = player, abilityId = "dg_step", charges = 1, maxCharges = 2})
@@ -244,8 +265,14 @@ return function(register)
     register("combat feedback logs loot, XP, boss discovery, and boss defeat", function()
         local world, bus, feedback, player, enemy = createFixture()
         local boss = world:spawn({
-            Actor = {isBoss = true},
+            Actor = {prototypeId = "mad_blue_wolf", displayName = "狂怒蓝狼",
+                isBoss = true, bossHint = "狼嚎", bossEmblem = "boss"},
             Position = {x = 8, y = 9},
+            Buffs = {activeBuffs = {}},
+        })
+        local otherBoss = world:spawn({
+            Actor = {prototypeId = "hill_troll", displayName = "山地巨人", isBoss = true},
+            Position = {x = 10, y = 9},
             Buffs = {activeBuffs = {}},
         })
 
@@ -254,25 +281,36 @@ return function(register)
         bus:emit("PickupSucceeded", {entity = player, itemId = "consumable_bandage", itemKey = 1})
         bus:emit("BossHint", {entity = boss, direction = "ne"})
         bus:emit("BossHint", {entity = boss, direction = "s"})
-        bus:emit("BossSighted", {entity = boss, name = "The Mad Blue Wolf"})
-        bus:emit("BossSighted", {entity = boss, name = "The Mad Blue Wolf"})
+        bus:emit("BossHint", {entity = otherBoss, direction = "s"})
+        bus:emit("BossHint", {entity = otherBoss, direction = "s"})
+        bus:emit("BossSighted", {entity = boss, name = "狂怒蓝狼"})
+        bus:emit("BossSighted", {entity = boss, name = "狂怒蓝狼"})
+        bus:emit("BossSighted", {entity = otherBoss, name = "山地巨人"})
         bus:emit("EntityDied", {entity = boss, killer = player})
+        bus:emit("EntityDied", {entity = otherBoss, killer = player})
 
         local logs = feedback:getLog()
         assert(containsText(logs, "获得 +25 经验"))
         assert(containsText(logs, "等级提升至 Lv.2"))
         assert(containsText(logs, "拾取：绷带"))
         assert(containsText(logs, "远处传来狼嚎，似乎在东北方……"))
+        assert(containsText(logs, "远处传来山地巨人的动静，似乎在南方……"))
         assert(containsText(logs, "发现首领：狂怒蓝狼"))
+        assert(containsText(logs, "发现首领：山地巨人"))
         assert(containsText(logs, "狂怒蓝狼已被击败！"))
+        assert(containsText(logs, "山地巨人已被击败！"))
+        assert(containsText(feedback.labels, "狂怒蓝狼倒下"))
+        assert(containsText(feedback.labels, "山地巨人倒下"))
 
         local hintCount = 0
         local sightingCount = 0
         for _, entry in ipairs(logs) do
-            if entry.text:find("远处传来狼嚎", 1, true) then hintCount = hintCount + 1 end
+            if entry.text:find("远处传来", 1, true) and entry.text:find("似乎在", 1, true) then
+                hintCount = hintCount + 1
+            end
             if entry.text:find("发现首领：", 1, true) then sightingCount = sightingCount + 1 end
         end
-        assert(hintCount == 1 and sightingCount == 1, "boss cues are once-per-run")
+        assert(hintCount == 2 and sightingCount == 2, "boss cues deduplicate per entity, not per run")
 
         for i = 1, CombatFeedback.LOG_LIMIT + 1 do
             feedback:addLog("记录" .. tostring(i))
@@ -281,6 +319,17 @@ return function(register)
         assert(#logs == CombatFeedback.LOG_LIMIT)
         assert(logs[1].text == "记录2")
         assert(logs[#logs].text == "记录" .. tostring(CombatFeedback.LOG_LIMIT + 1))
+    end)
+
+    register("trap escape feedback is tied to its ability and never leaks to other escapes", function()
+        local _, bus, feedback, player = createFixture()
+        bus:emit("TrapResolved", {entity = player, escaped = true})
+        bus:emit("TrapResolved", {entity = player, escaped = true, escapeAbilityId = "gs_wolf_leap"})
+        bus:emit("TrapResolved", {entity = player, escaped = false, escapeAbilityId = "gs_wolf_leap"})
+        local logs = feedback:getLog()
+        assert(containsText(logs, "避开了猎夹"))
+        assert(containsText(logs, "狼跃避开了猎夹"))
+        assert(containsText(logs, "踩中了猎夹"))
     end)
 
     register("combat feedback never leaks raw status identifiers", function()

@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 合并 cryptocho 开发目录与 main 支线改动
+
+- 影响的文件: `CHANGELOG.md`, `AGENTS.md`, `.gitignore`, `CONTRIBUTING.md`, `src/main.lua`, `src/components/ability.lua`, `src/content/areas/oak_hollow/plugin.lua`, `src/core/rules/ability.lua`, `src/core/story_areas.lua`, `src/data/definitions/ability.lua`, `src/data/definitions/effect.lua`, `src/data/prototypes/entities.lua`, `src/data/skill_trees.lua`, `src/story/starter_loadout.lua`, `src/story/prologue.lua`, `src/runtime/area_map.lua`, `src/runtime/area_state.lua`, `src/runtime/church_scene.lua`, `src/runtime/draw.lua`, `src/runtime/events.lua`, `src/runtime/input/keyboard.lua`, `src/runtime/scene_population.lua`, `src/runtime/story_commands.lua`, `src/runtime/story_interaction.lua`, `src/runtime/story_runtime.lua`, `src/systems/input.lua`, `src/systems/input/key_buffer.lua`, `src/systems/input/navigation.lua`, `src/systems/input/targeting.lua`, `src/systems/render.lua`, `src/ui/names.lua`, `src/ui/story_art.lua`, `src/ui/story_object_view.lua`, `src/ui/story_view.lua`, `tests/test_equipment.lua`, `tests/test_story_view.lua`
+- 合并 `origin/cryptocho` 的运行时/剧情/战斗拆分、自包含区域互动、F1 场景目录与离线音效配音，同时保留 `main` 的教堂壁画、橡木洞石门/神造物/探查技能/入口悬停改动。
+- 将探查技能接入新的规则与运行时：底部 8/9 号技能栏施放，无冷却无消耗，按当前迷雾视野揭示陷阱与带 `searchReveal` 的隐藏物件；橡木洞石门攻击、卷轴使用、区域遮蔽与神造物 `FootprintBlocker` 生命周期适配到拆分后的运行时与快照恢复。
+- 入口悬停边框与点击热区统一由 `src/ui/story_object_view.lua` 提供，`StoryView` 保留 `doorwayRect`/`pickObject`/`drawDoorwayHighlight` 接口；保留 `AGENTS.md` 协作说明并引入 `CONTRIBUTING.md`。
+
 ### 修复橡木洞石门后石室提前可见与场地假通道缺口
 
 - 影响的文件: `CHANGELOG.md`, `src/systems/fog_of_war.lua`, `src/main.lua`, `src/assets/story/oak_ground.png`, `tests/test_oak_hollow.lua`
@@ -33,6 +40,74 @@ All notable changes to this project will be documented in this file.
 - 使用 PixelLab 多轮生成筛选后重绘圣像：圣父为双臂向下摊开的基督像；圣子为面向左侧虔诚膜拜的信徒群像；圣灵为衔麦穗、朝左飞向中间的白鸽。三联彩窗改为由蓝到蓝紫、紫罗兰递进的三扇彩色玻璃，砖墙背景按原底图砖缝与配色重新拼合。
 - `src/main.lua` 调整教堂圣所镜头抬升幅度与最低高度，走近祭坛时即可完整框住北墙三圣壁画，并保留墙顶少量暗部余量。
 - 更新 `tests/test_church_scene.lua` 的壁画与彩窗尺寸断言为统一的 96×104。
+
+### 让区域互动独立于公共入口
+
+- 影响的文件:
+  - 文档：`CHANGELOG.md`, `CONTRIBUTING.md`
+  - 入口与区域运行时：`src/main.lua`, `src/runtime/area_map.lua` (新建), `src/runtime/area_state.lua` (新建), `src/runtime/area_transitions.lua`, `src/runtime/church_scene.lua` (新建), `src/runtime/interior_transitions.lua` (新建), `src/runtime/overworld_area.lua` (新建), `src/runtime/overworld_walking.lua` (新建), `src/runtime/run_setup.lua`, `src/runtime/scene_discovery.lua` (新建), `src/runtime/scene_population.lua` (新建), `src/runtime/story_commands.lua`, `src/runtime/story_interaction.lua`, `src/runtime/transition_cleanup.lua` (新建), `src/runtime/update.lua`
+  - 剧情与区域内容：`src/content/areas/oak_hollow/plugin.lua`, `src/core/story_areas.lua`, `src/story/areas.lua`, `src/story/forest.lua`, `src/story/prologue.lua`, `src/story/prologue_invitation.lua` (新建), `src/story/prologue_travel.lua` (新建), `src/story/prologue_village.lua` (新建), `src/story/road_services.lua`, `src/story/scenes.lua`, `src/story/timber.lua`
+  - 输入：`src/runtime/input.lua`, `src/runtime/input/keyboard.lua` (新建), `src/runtime/input/pointer.lua` (新建), `src/systems/input.lua`, `src/systems/input/actions.lua` (新建), `src/systems/input/key_buffer.lua` (新建), `src/systems/input/navigation.lua` (新建), `src/systems/input/targeting.lua` (新建)
+  - 地图与界面：`src/runtime/draw.lua`, `src/systems/map_renderer.lua`, `src/systems/map_renderer/church.lua` (新建), `src/systems/map_renderer/common.lua` (新建), `src/systems/map_renderer/drawing.lua` (新建), `src/systems/map_renderer/forest.lua` (新建), `src/systems/map_renderer/village.lua` (新建), `src/ui/story_art.lua`, `src/ui/story_atlas_view.lua` (新建), `src/ui/story_church.lua`, `src/ui/story_draw.lua` (新建), `src/ui/story_object_view.lua` (新建), `src/ui/story_view.lua`
+  - 测试：`tests/test_area_plugins.lua`, `tests/test_auto_navigation.lua`, `tests/test_boss_spawn.lua`, `tests/test_church_scene.lua`, `tests/test_controls.lua`, `tests/test_forest_generation.lua`, `tests/test_forest_visuals.lua`, `tests/test_overworld_art.lua`, `tests/test_overworld_land.lua`, `tests/test_overworld_runtime.lua`, `tests/test_player_facing.lua`, `tests/test_preflight.lua`, `tests/test_run_lifecycle.lua`, `tests/test_runtime_search.lua` (新建), `tests/test_story_object_view.lua` (新建), `tests/test_story_view.lua`, `tests/test_thorsby.lua`, `tests/test_village_services.lua`
+- 橡木洞的物件贴图、点击范围、探查线索、检视配图和互动结算由区域插件提供。探查按物件定义揭示隐藏线索，名称牌和点击会考虑可见性；不同区域可各自使用同名物件和选项。
+- 分开区域切换、场景填充与快照、徒步、剧情流程、键鼠输入和地图绘制，减少入口中的共享状态和地点特判，沿用现有往返恢复与面板交互。
+- 贡献指南用两个区域并行开发的例子说明如何各自放素材、剧情、规则和测试，及如何合并变更记录。
+
+### 拆分运行时、剧情与战斗内容
+
+- 影响的文件:
+  - 文档：`.gitignore`, `CHANGELOG.md`, `CONTRIBUTING.md` (新建)
+  - 入口与运行时：`src/main.lua`, `src/dev_scenarios.lua`, `src/runtime/area_transitions.lua` (新建), `src/runtime/draw.lua` (新建), `src/runtime/events.lua` (新建), `src/runtime/game_state.lua` (新建), `src/runtime/input.lua` (新建), `src/runtime/run_setup.lua` (新建), `src/runtime/story_commands.lua` (新建), `src/runtime/story_interaction.lua` (新建), `src/runtime/story_runtime.lua` (新建), `src/runtime/update.lua` (新建)
+  - 剧情与区域：`src/core/story_areas.lua`, `src/story/areas.lua` (新建), `src/story/audio.lua`, `src/story/common.lua` (新建), `src/story/forest.lua` (新建), `src/story/prologue.lua`, `src/story/starter_loadout.lua` (新建), `src/story/timber.lua` (新建), `src/content/areas/oak_hollow/plugin.lua`
+  - 规则与数据：`src/components/ability.lua`, `src/core/ability_geometry.lua` (新建), `src/core/progression.lua`, `src/core/rule_engine.lua`, `src/core/rules/ability.lua` (新建), `src/core/rules/buffs.lua` (新建), `src/core/rules/combat.lua` (新建), `src/core/rules/movement.lua` (新建), `src/core/run_lifecycle.lua`, `src/data/definitions/ability.lua`, `src/data/definitions/buff.lua`, `src/data/definitions/effect.lua`, `src/data/prototypes/entities.lua`, `src/systems/inventory_system.lua`
+  - 武器与敌人：`src/content/enemies/bandits/abilities.lua` (新建), `src/content/enemies/bandits/plugin.lua`, `src/content/enemies/wolves/abilities.lua` (新建), `src/content/enemies/wolves/plugin.lua`, `src/content/weapons/dagger/definitions.lua` (新建), `src/content/weapons/dagger/plugin.lua`, `src/content/weapons/dagger/presentation.lua` (新建), `src/content/weapons/dagger/rules.lua` (新建), `src/content/weapons/greatsword/definitions.lua` (新建), `src/content/weapons/greatsword/plugin.lua`, `src/content/weapons/greatsword/presentation.lua` (新建), `src/content/weapons/greatsword/rules.lua` (新建), `src/core/bandit_abilities.lua` (删除), `src/core/dagger.lua` (删除), `src/core/greatsword.lua` (删除), `src/core/wolf_abilities.lua` (删除)
+  - 表现：`src/systems/combat_feedback.lua`, `src/systems/render.lua`, `src/ui/content_presentation.lua` (新建), `src/ui/game_hud.lua`, `src/ui/names.lua`, `src/ui/story_art.lua`, `src/ui/story_view.lua`
+  - 测试：`tests/test_area_plugins.lua`, `tests/test_bandit_camp.lua`, `tests/test_combat.lua`, `tests/test_combat_feedback.lua`, `tests/test_combat_plugins.lua`, `tests/test_content.lua`, `tests/test_controls.lua`, `tests/test_dev_overlay.lua`, `tests/test_equipment.lua`, `tests/test_escape_exit.lua`, `tests/test_greatsword.lua`, `tests/test_hud_art.lua`, `tests/test_icon_registry.lua`, `tests/test_inventory_view.lua`, `tests/test_layout_2k.lua`, `tests/test_oak_hollow.lua`, `tests/test_overworld_runtime.lua`, `tests/test_overworld_story.lua`, `tests/test_progression.lua`, `tests/test_prologue.lua`, `tests/test_run_lifecycle.lua`, `tests/test_runtime_events.lua` (新建), `tests/test_runtime_input.lua` (新建), `tests/test_story_audio.lua`, `tests/test_story_runtime_callbacks.lua`, `tests/test_story_view.lua`, `tests/test_thorsby.lua`, `tests/test_village_services.lua`, `tests/test_weapon_registration.lua`, `tests/test_weapon_skills.lua`, `tests/test_wolf_abilities.lua`
+- `main.lua` 负责接线，输入、绘制、开局、区域切换和剧情互动由各自的运行时模块处理。F1 目录保持输入优先级；新局初始化失败时保留上一局状态。
+- 木料任务的进度集中在 `story.timber`。橡木洞搜查由区域回调处理，装备与任务物品一起入包；失败不更改背包、金币或领取状态，往返后不能重复领。
+- 将通用战斗规则与大剑、匕首、强盗和狼的专属定义分开；状态表现随内容插件加载。首领的提示、徽记与战斗奖励读取原型数据；通用首领反馈不替代蓝狼剧情结算。
+- 新增贡献指南，用区域互动和武器状态说明内容放在哪里、怎样验证，以及两人各自新增功能时怎样合并。
+
+### F1 开发场景目录
+
+- 影响的文件: `CHANGELOG.md`, `src/dev_scenarios.lua`, `src/main.lua`, `src/ui/dev_overlay.lua`, `tests/run_isolated_smoke.sh`, `tests/test_dev_overlay.lua`
+- F1 打开 2K 场景目录；键盘、鼠标和滚轮可选场景，Esc 或关闭按钮取消。打开期间暂停世界更新并拦截输入；取消不重置当前运行。
+- 提供序章、索尔比营地、徒步世界、支线探索与首领、长剑、大剑和匕首等 19 个预设，直接装配现有剧情、地图、物品、敌人与成长系统。跳转会替换当前内存运行，不写入持久化数据。
+- 长剑、大剑和匕首预设均让玩家贴近游魂；长剑预览装备属性，大剑和匕首打开各自的战技树，便于关闭角色面板后实战。
+- 隔离启动器创建并检查私有 XDG 配置与运行目录，避免 LÖVE/SDL 在烟测中继承桌面状态；现有隔离 X11、私有 Home 和空音频约束保持不变。
+
+### 序章肖像与幸存者选择
+
+- 影响的文件: `CHANGELOG.md`, `src/story/prologue.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `tests/test_story_view.lua`
+- 奥米乌斯开场肖像从 2.25 倍缩至 2 倍，保留暗带高度、题字淡出和继续提示。
+- 两位幸存者的肖像从 3 倍缩至 2 倍，向营火收拢。各自补充一句战斗风格描述，初始武器和技能合并展示一次，精力与被动仍可直接对照。
+- 收紧出发、退出及确认弹框的排布，同步鼠标热区。人物名称、属性和描述均可点击选角；保留键盘操作和退出前的二次确认，取消后仍选中原角色。
+
+### 索尔比开场对话
+
+- 影响的文件: `CHANGELOG.md`, `src/ui/story_view.lua`, `tests/test_story_view.lua`
+- 仅调整奥米乌斯开场呼唤：对话暗带降至屏高约 24%，缩小肖像、姓名与正文，保留废墟剪影和笔触边缘。章节标题缩小后在第 3 秒开始淡出，第 4 秒消失。
+- 移除副标题，将继续提示合并为「点击任意处或按 Enter 继续」。保留全屏点击、Enter 和空格操作，过场和声音时序不变。
+
+### 幸存者选择退出确认
+
+- 影响的文件: `CHANGELOG.md`, `src/core/story_controls.lua`, `src/main.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `tests/test_story_runtime_callbacks.lua`
+- 开场幸存者选择时，Esc 和原有返回按钮都改为打开退出确认；取消或再次按 Esc 会保留当前选择，确认后退出游戏。其他剧情面板的返回行为不变。
+
+### 剧情配音静音
+
+- 影响的文件: `CHANGELOG.md`, `src/story/audio.lua`, `tests/test_story_audio.lua`
+- 配音音量设为零，保留音效、环境声和开场原有的声音时序。
+
+### 离线配音与游戏音效
+
+- 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/story/audio.lua`, `src/story/intro_cutscene.lua`, `src/story/prologue.lua`, `tests/test_story_audio.lua`,
+  `src/assets/audio/fx/blade_draw.ogg`, `src/assets/audio/fx/blade_slash.ogg`, `src/assets/audio/fx/bow.ogg`, `src/assets/audio/fx/church_bed.ogg`, `src/assets/audio/fx/claw.ogg`, `src/assets/audio/fx/dash.ogg`, `src/assets/audio/fx/death.ogg`, `src/assets/audio/fx/depart.ogg`, `src/assets/audio/fx/distant.ogg`, `src/assets/audio/fx/door.ogg`, `src/assets/audio/fx/drink.ogg`, `src/assets/audio/fx/equip.ogg`, `src/assets/audio/fx/fire.ogg`, `src/assets/audio/fx/fire_bed.ogg`, `src/assets/audio/fx/fireball.ogg`, `src/assets/audio/fx/forest_bed.ogg`, `src/assets/audio/fx/hammer.ogg`, `src/assets/audio/fx/heal.ogg`, `src/assets/audio/fx/heavy.ogg`, `src/assets/audio/fx/hit.ogg`, `src/assets/audio/fx/hostile.ogg`, `src/assets/audio/fx/howl.ogg`, `src/assets/audio/fx/intro.ogg`, `src/assets/audio/fx/loot.ogg`, `src/assets/audio/fx/miss.ogg`, `src/assets/audio/fx/page.ogg`, `src/assets/audio/fx/pounce.ogg`, `src/assets/audio/fx/reward.ogg`, `src/assets/audio/fx/shield.ogg`, `src/assets/audio/fx/soul_shatter.ogg`, `src/assets/audio/fx/step.ogg`, `src/assets/audio/fx/timber.ogg`, `src/assets/audio/fx/village_bed.ogg`,
+  `src/assets/audio/voice/axe_referred.ogg`, `src/assets/audio/voice/carpenter_building.ogg`, `src/assets/audio/voice/carpenter_news_offer.ogg`, `src/assets/audio/voice/carpenter_news_paid.ogg`, `src/assets/audio/voice/carpenter_paid.ogg`, `src/assets/audio/voice/carpenter_reported.ogg`, `src/assets/audio/voice/carpenter_request.ogg`, `src/assets/audio/voice/carpenter_request_marked.ogg`, `src/assets/audio/voice/carpenter_timber.ogg`, `src/assets/audio/voice/carpenter_timber_offer.ogg`, `src/assets/audio/voice/church_met.ogg`, `src/assets/audio/voice/church_met_building.ogg`, `src/assets/audio/voice/church_met_news.ogg`, `src/assets/audio/voice/church_met_timber.ogg`, `src/assets/audio/voice/church_omi.ogg`, `src/assets/audio/voice/church_omi_building.ogg`, `src/assets/audio/voice/church_omi_news.ogg`, `src/assets/audio/voice/church_omi_timber.ogg`, `src/assets/audio/voice/depart_confirm.ogg`, `src/assets/audio/voice/elder_followup.ogg`, `src/assets/audio/voice/elder_followup_building.ogg`, `src/assets/audio/voice/elder_followup_marked.ogg`, `src/assets/audio/voice/elder_followup_news.ogg`, `src/assets/audio/voice/elder_followup_requested.ogg`, `src/assets/audio/voice/elder_followup_timber.ogg`, `src/assets/audio/voice/elder_request.ogg`, `src/assets/audio/voice/elder_scripture.ogg`, `src/assets/audio/voice/guard_report.ogg`, `src/assets/audio/voice/guard_report_claw.ogg`, `src/assets/audio/voice/intro_call.ogg`, `src/assets/audio/voice/omi_answer.ogg`, `src/assets/audio/voice/omi_answer_short.ogg`, `src/assets/audio/voice/omi_offer.ogg`, `src/assets/audio/voice/omi_village.ogg`, `src/assets/audio/voice/omi_village_short.ogg`, `src/assets/audio/voice/smith_forge_refusal.ogg`, `src/assets/audio/voice/smith_idle.ogg`, `src/assets/audio/voice/smith_referral.ogg`, `src/assets/audio/voice/smith_shop.ogg`, `src/assets/audio/voice/survivor_selection.ogg`, `src/assets/audio/voice/sword_report.ogg`, `src/assets/audio/voice/sword_report_claw.ogg`
+- 将程序化合成改为本地 OGG 播放；按剧情面板 context 和分支播放一次对应配音，跳过、换面板和重开时停止过期声音，缺失资源可静默降级。
+- 保留原开场 cue 时序；第三次灵魂命中以绝对增益 0.60、音高 0.86 播放。开场至 intro_call 配音结束期间不叠加环境床，随后恢复当前区域环境；语音增益 0.88、环境增益 0.18。
+- 战斗、能力、拾取、装备、死亡及有效剧情互动接入对应音效。
 
 ### 林地新增 PixelLab 野生动物与待机动画
 

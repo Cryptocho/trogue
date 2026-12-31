@@ -98,8 +98,8 @@ local function choice(panel, index)
         return rect(0, 0, 2560, 1440)
     end
     if panel.kind == 'selection' then
-        if index <= 2 then return rect(340 + (index - 1) * 1280, 286, 600, 832) end
-        return rect(1040, 1174, 480, 112)
+        if index <= 2 then return rect(530 + (index - 1) * 960, 344, 540, 590) end
+        return rect(1090, 1070, 380, 88)
     elseif panel.kind == 'map' then
         return rect(1704, 536 + (index - 1) * 96, 620, 82)
     elseif panel.kind == 'journal' then
@@ -114,10 +114,15 @@ local function choice(panel, index)
 end
 
 local back = {
-    selection = rect(146, 1308, 220, 70),
+    selection = rect(536, 1162, 188, 64),
     map = rect(1704, 1138, 196, 72),
     journal = rect(1938, 1294, 212, 72),
     note = rect(1582, 1162, 196, 72),
+}
+
+local exitConfirmation = {
+    exitCancel = rect(992, 746, 256, 88),
+    exitConfirm = rect(1312, 746, 256, 88),
 }
 
 local function blocked(game)
@@ -163,6 +168,10 @@ function Layout.controls(game)
     if panel.kind ~= 'intro' and panel.kind ~= 'ending' then
         controls.back = back[panel.kind] or rect(2080, 1320, 220, 72)
     end
+    if game.exitConfirmation then
+        controls.exitCancel = exitConfirmation.exitCancel
+        controls.exitConfirm = exitConfirmation.exitConfirm
+    end
     return controls
 end
 
@@ -177,6 +186,12 @@ end
 
 function Layout.hitTest(game, x, y)
     local controls = Layout.controls(game)
+    if game.exitConfirmation then
+        for _, kind in ipairs({"exitCancel", "exitConfirm"}) do
+            if Layout.contains(controls[kind], x, y) then return kind end
+        end
+        return
+    end
     for key, r in pairs(controls) do
         if Layout.contains(r, x, y) then
             if type(key) == 'number' then return 'choice', key end

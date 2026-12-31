@@ -41,26 +41,38 @@ local function fixture()
     local image = g.newImage
     g.newImage = function(data) return type(data) == 'string' and image(data) or data end
     local modules = {}
+    local load
     local env = setmetatable({love = {graphics = g, image = {newImageData = plate},
         math = {noise = function() return 0.5 end}}, require = function(name)
         if modules[name] then return modules[name] end
         if name:match('^assets%.forest%.') then return dofile('src/' .. name:gsub('%.', '/') .. '.lua') end
+        if name:match('^src%.systems%.map_renderer') then return load(name) end
         return require(name)
     end}, {__index = _G})
-    local function load(name)
+    load = function(name)
         modules[name] = assert(loadfile(name:gsub('%.', '/') .. '.lua', 't', env))()
         return modules[name]
     end
     load('src.ui.story_images')
     local art = load('src.ui.story_art')
-    return art, draws, load('src.systems.map_renderer')
+    return art, draws, load('src.systems.map_renderer'),
+        load('src.systems.map_renderer.forest'),
+        load('src.systems.map_renderer.village'),
+        load('src.systems.map_renderer.church')
 end
 
 return function(register)
     register('overworld uses the same Wang corners and tree feet across a chunk edge', function()
-        local _, draws, map = fixture()
-        map:_loadForestGround()
-        map:_loadForestProps()
+        local _, draws, MapRenderer, Forest, Village, Church = fixture()
+        local map = {}
+        for key, value in pairs(MapRenderer) do map[key] = value end
+        map.treeVariants = {}
+        map.grassVariants = {}
+        map.bushVariants = {}
+        map.forest = Forest.createState()
+        map.village = Village.createState()
+        map.church = Church.createState()
+        Forest.loadAssets(map)
         local rows, ground = {}, {}
         for y = 1, 8 do
             rows[y], ground[y] = ('.'):rep(70), {}
@@ -72,15 +84,15 @@ return function(register)
         rows[5] = ('.'):rep(67) .. '#' .. '..'
         ground[1][48], ground[1][49] = 'crop', 'crop'
         map:loadMap(rows, 'overworld', ground)
-        assert(map.forestArtActive and not map.isChurchMap)
-        assert(map:isSolid(68, 5) and map.forestGroundKinds[5][68] == 'stone')
-        assert(map.forestGroundKinds[5][61] == 'dirt' and not map.forestPropMap[5][61])
-        assert(map.forestTransitions[4][60].mask == 3 and map.forestTransitions[4][61].mask == 3)
+        assert(map.forest.artActive and not map.isChurchMap)
+        assert(map:isSolid(68, 5) and map.forest.groundKinds[5][68] == 'stone')
+        assert(map.forest.groundKinds[5][61] == 'dirt' and not map.forest.propMap[5][61])
+        assert(map.forest.transitions[4][60].mask == 3 and map.forest.transitions[4][61].mask == 3)
         local tree = map:getTreePositions(61, 5, 0.25, -1.5)[1]
         assert(tree.forestProp and tree.x == 60 and tree.drawX + tree.w / 2 == 59.5 * 16 + 0.25)
         assert(tree.drawY + tree.h == 2 * 16 - 1.5)
-        assert(not map:isSolid(48, 1) and map.forestGroundKinds[1][48] == 'dirt')
-        assert(map.forestPropMap[1][48].kind == map.forestPropMap[1][49].kind)
+        assert(not map:isSolid(48, 1) and map.forest.groundKinds[1][48] == 'dirt')
+        assert(map.forest.propMap[1][48].kind == map.forest.propMap[1][49].kind)
         map:draw(61, 5, 0.25, -1.5)
         local floor
         for _, draw in ipairs(draws) do
@@ -179,5 +191,41 @@ return function(register)
         assert(keeper and keeper.path == 'assets/story/shop_blacksmith.png'
             and keeper.scale == 0.6 and keeper.pivotX == 16 and keeper.pivotY == 32,
             'shopkeepers keep the native 32px sprite pivot at their feet')
+    end)
+
+    register('local prop visual metadata supplies its scale and contact shadow', function()
+        local art, draws = fixture()
+        art.drawObject({
+            currentMapType = 'test_area',
+            story = {area = 'test_area', storyClock = 0, timber = {}},
+        }, {
+            id = 'local_cache', art = 'oak_hatchet', x = 4, y = 5,
+            visual = {
+                scale = 2,
+                shadow = {width = 42, height = 12, offsetY = -3, alpha = 0.73},
+            },
+        }, 0, 0)
+
+        local shadow, sprite = draws[#draws - 1], draws[#draws]
+        assert(shadow.path == 'assets/story/bloom.png')
+        assert(shadow.x == 56 - 21 and shadow.y == 80 - 3 - 6,
+            'the scene-authored shadow stays aligned with the prop feet')
+        assert(shadow.color.alpha == 0.73)
+        assert(sprite.path == 'assets/story/oak_hatchet.png' and sprite.scale == 0.4,
+            'the local scale overrides the generic fallback without an art-ID branch')
+    end)
+
+    register('authored fog opacity retains the body prop fade', function()
+        local art, draws = fixture()
+        art.drawObject({
+            currentMapType = 'test_area',
+            story = {area = 'test_area', storyClock = 0, timber = {}},
+        }, {
+            id = 'local_body', art = 'oak_body', x = 4, y = 5,
+            visual = {scale = 3, fogOpacity = true, shadow = false},
+        }, 0, 0, {getFogAlpha = function() return 0.5 end})
+        local sprite = draws[#draws]
+        assert(sprite.color.alpha == 0.5 and sprite.color.light == 1,
+            'fog modulates opacity, not brightness, as before the generic draw path')
     end)
 end

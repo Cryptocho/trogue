@@ -2,7 +2,9 @@ local Content = require("src.core.content")
 local RuleEngine = require("src.core.rule_engine")
 local ECS = require("src.core.ecs")
 local EventBus = require("src.core.events")
+local Terrain = require("src.core.terrain")
 local AbilityDef = require("src.data.definitions.ability")
+local EffectDef = require("src.data.definitions.effect")
 local BuffDef = require("src.data.definitions.buff")
 
 local function expectError(run, fragments)
@@ -138,11 +140,11 @@ return function(register)
     register("Content preserves real greatsword and dagger hook composition and events", function()
         local catalog = Content.fromPlugins({
             entry(plugin("greatsword", {
-                install = function(target) require("src.core.greatsword").register(target) end,
+                install = function(target) require("src.content.weapons.greatsword.plugin").install(target) end,
             }), "greatsword/plugin.lua"),
             entry(plugin("dagger", {
                 requires = {"greatsword"},
-                install = function(target) require("src.core.dagger").register(target) end,
+                install = function(target) require("src.content.weapons.dagger.plugin").install(target) end,
             }), "dagger/plugin.lua"),
         })
         local rules = freshWorldEngine()
@@ -175,6 +177,87 @@ return function(register)
         assert(first.abilities.punch ~= AbilityDef.builtin.punch)
         assert(first.abilities.punch.effects ~= AbilityDef.builtin.punch.effects)
         assert(first.abilities.punch.rangeFunc == rangeFunc)
+    end)
+
+    register("bare engines keep a generic attack and weapon plugins own isolated definitions", function()
+        local first = freshWorldEngine()
+        assert(first.abilities.basic_attack)
+        assert(first.effects.weapon_attack_damage)
+        assert(first.abilities.gs_step_slash == nil)
+        assert(first.effects.gs_step_slash_damage == nil)
+        assert(AbilityDef.builtin.gs_step_slash == nil)
+        assert(AbilityDef.builtin.dg_ambush == nil)
+        assert(EffectDef.builtin.gs_step_slash_damage == nil)
+        assert(EffectDef.builtin.dg_ambush_damage == nil)
+        assert(BuffDef.builtin.gs_stance_buff == nil)
+        assert(BuffDef.builtin.dg_mastery_buff == nil)
+
+        local function stats()
+            return {
+                base = {strength = 10, agility = 5, sensing = 5},
+                current = {hp = 100, energy = 50},
+                max = {hp = 100, energy = 50},
+                computed = {
+                    hitRate = 0, dodge = 0, blockChance = 0, blockPower = 0,
+                    critChance = 0, critMultiplier = 1.5, defense = 0, damageReduction = 0,
+                },
+                modifiers = {},
+            }
+        end
+        local player = first.world:spawn({
+            Player = {}, Position = {x = 2, y = 2}, Weapon = {weaponId = "fists"},
+            Ability = {abilities = {basic_attack = true}, cooldowns = {}, charges = {}},
+            Stats = stats(),
+        })
+        local enemy = first.world:spawn({
+            Actor = {}, Position = {x = 3, y = 2}, Stats = stats(),
+        })
+        Terrain.set(first.world, Terrain.create({"..........", "..........", ".........."}, "forest"))
+        local oldRandom = math.random
+        math.random = function() return 0 end
+        local attackOk, used, reason = pcall(function()
+            return first:tryUseAbility(player, "basic_attack", 3, 2)
+        end)
+        math.random = oldRandom
+        assert(attackOk, used)
+        assert(used, reason)
+        assert(first.world:getComponent(enemy, "Stats").current.hp < 100,
+            "the base attack resolves without weapon plugins")
+
+        local catalog = Content.fromPlugins({
+            entry(require("src.content.weapons.greatsword.plugin"), "greatsword/plugin.lua"),
+            entry(require("src.content.weapons.dagger.plugin"), "dagger/plugin.lua"),
+        })
+        local second = freshWorldEngine()
+        catalog.install(first)
+        catalog.install(second)
+
+        assert(first.abilities.gs_step_slash and first.abilities.dg_ambush)
+        assert(first.effects.gs_step_slash_damage and first.effects.dg_ambush_damage)
+        assert(first.buffs.gs_stance_buff and first.buffs.dg_mastery_buff)
+        assert(first.abilities.gs_step_slash ~= second.abilities.gs_step_slash)
+        assert(first.abilities.gs_step_slash.attackMetadata ~= second.abilities.gs_step_slash.attackMetadata)
+        assert(first.effects.gs_step_slash_damage ~= second.effects.gs_step_slash_damage)
+        assert(first.effects.gs_step_slash_damage.valueFormula ~= second.effects.gs_step_slash_damage.valueFormula)
+        assert(first.buffs.gs_stance_buff ~= second.buffs.gs_stance_buff)
+        assert(first.abilities.gs_step_slash ~= require("src.content.weapons.greatsword.definitions").abilities.gs_step_slash)
+
+        first.abilities.gs_step_slash.attackMetadata.damageFormula.basePercent = 99
+        first.effects.gs_step_slash_damage.valueFormula.basePercent = 99
+        first.buffs.gs_stance_buff.statModifiers.tenacity = 99
+        assert(second.abilities.gs_step_slash.attackMetadata.damageFormula.basePercent == 0.2)
+        assert(second.effects.gs_step_slash_damage.valueFormula.basePercent == 0.2)
+        assert(second.buffs.gs_stance_buff.statModifiers.tenacity == 5)
+        assert(first.abilityHooks.basic_attack and second.abilityHooks.dg_ambush)
+
+        local greatsword = require("src.content.weapons.greatsword.plugin")
+        local directFirst = freshWorldEngine()
+        local directSecond = freshWorldEngine()
+        greatsword.install(directFirst)
+        greatsword.install(directSecond)
+        assert(directFirst.abilities.gs_step_slash ~= directSecond.abilities.gs_step_slash)
+        assert(directFirst.abilities.gs_step_slash ~= require(
+            "src.content.weapons.greatsword.definitions").abilities.gs_step_slash)
     end)
 
     register("Content rejects nested changes across plugin origins", function()

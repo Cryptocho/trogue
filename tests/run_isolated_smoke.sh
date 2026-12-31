@@ -99,16 +99,24 @@ guard_child() {
     local host_display=$1 repo_root=$2 artifacts=$3 run_dir=$4
     local mode=$5 captures=${6}
     local home="$run_dir/home" tmp="$run_dir/tmp" auth="$run_dir/tmp/Xauthority"
+    local config="$run_dir/config" runtime="$run_dir/runtime"
     local number host_number name dimensions server_pid connection_file
 
     [[ "$PATH" == "$SAFE_PATH" && "${LANG-}" == C && "${LC_ALL-}" == C ]] || die 'unstable child PATH or locale'
     [[ "${SDL_VIDEODRIVER-}" == x11 ]] || die 'SDL_VIDEODRIVER is not x11'
     while IFS= read -r name; do
-        case "$name" in WAYLAND|WAYLAND_*|XDG|XDG_*|DBUS|DBUS_*) die "forbidden environment variable $name" ;; esac
+        case "$name" in
+            XDG_CONFIG_HOME|XDG_RUNTIME_DIR) ;;
+            WAYLAND|WAYLAND_*|XDG|XDG_*|DBUS|DBUS_*) die "forbidden environment variable $name" ;;
+        esac
     done < <(compgen -e)
     [[ "$artifacts" == "$repo_root/"* && "$run_dir" == "$artifacts/.isolated-runtime."* && "${run_dir%/*}" == "$artifacts" ]] || die 'private paths escaped the repository artifact directory'
-    [[ "${HOME-}" == "$home" && "${TMPDIR-}" == "$tmp" && "${XAUTHORITY-}" == "$auth" ]] || die 'HOME, TMPDIR, or XAUTHORITY is not private'
-    private_dir "$run_dir" && private_dir "$home" && private_dir "$tmp" || die 'private directory ownership/mode check failed'
+    [[ "${HOME-}" == "$home" && "${TMPDIR-}" == "$tmp" && "${XAUTHORITY-}" == "$auth" \
+        && "${XDG_CONFIG_HOME-}" == "$config" && "${XDG_RUNTIME_DIR-}" == "$runtime" ]] \
+        || die 'HOME, TMPDIR, XDG directories, or XAUTHORITY are not private'
+    private_dir "$run_dir" && private_dir "$home" && private_dir "$tmp" \
+        && private_dir "$config" && private_dir "$runtime" \
+        || die 'private directory ownership/mode check failed'
     private_file "$auth" || die 'private XAUTHORITY is not readable with mode 0600'
 
     [[ "${DISPLAY-}" =~ ^:([0-9]{1,5})(\.[0-9]{1,5})?$ ]] || die 'DISPLAY is not a local Xvfb display'
@@ -277,12 +285,14 @@ cd -- "$repo_root"
 run_dir=$(mktemp -d -- "$artifacts/.isolated-runtime.XXXXXX") || die 'cannot create private run directory'
 chmod 700 -- "$run_dir"
 mkdir -m 700 -- "$run_dir/home" "$run_dir/tmp"
+mkdir -m 700 -- "$run_dir/config" "$run_dir/runtime"
 auth="$run_dir/tmp/Xauthority"
 : > "$auth"
 chmod 600 -- "$auth"
 host_display=${DISPLAY-}
 server_args="-screen 0 ${SCREEN_SIZE}x24 -nolisten tcp"
-"$ENV" -i "PATH=$SAFE_PATH" "HOME=$run_dir/home" "TMPDIR=$run_dir/tmp" "XAUTHORITY=$auth" \
+"$ENV" -i "PATH=$SAFE_PATH" "HOME=$run_dir/home" "TMPDIR=$run_dir/tmp" \
+    "XDG_CONFIG_HOME=$run_dir/config" "XDG_RUNTIME_DIR=$run_dir/runtime" "XAUTHORITY=$auth" \
     LANG=C LC_ALL=C SDL_VIDEODRIVER=x11 ALSOFT_DRIVERS=null "$TIMEOUT" --signal=TERM --kill-after=5s "$timeout_duration" \
     "$XVFB_RUN" --auto-servernum --auth-file="$auth" --server-args="$server_args" \
     "$BASH" "$script_path" --__guard_child "$host_display" "$repo_root" "$artifacts" \

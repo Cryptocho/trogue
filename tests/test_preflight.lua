@@ -87,17 +87,17 @@ return function(register)
     end)
 
     register("MapRenderer reads church metadata with LÖVE and safely handles missing filesystem support", function()
-        local MapRenderer = require("src.systems.map_renderer")
+        local ChurchRenderer = require("src.systems.map_renderer.church")
         local metadata = readFile("src/assets/church/tileset/metadata.json")
         local originalLove = love
 
         local function loadQuads(loveStub)
             love = loveStub
-            local renderer = {churchFloorQuads = {stale = true}}
+            local renderer = {church = {floorQuads = {stale = true}}}
             local image = {getDimensions = function() return 64, 64 end}
             local ok, result = pcall(function()
-                MapRenderer._loadChurchFloorQuads(renderer, image)
-                return renderer.churchFloorQuads
+                ChurchRenderer.loadFloorQuads(renderer, image)
+                return renderer.church.floorQuads
             end)
             love = originalLove
             if not ok then error(result, 2) end

@@ -74,7 +74,7 @@ function Church.foreground(map, x1, x2, y1, y2, ox, oy)
         }
     end
     for y = y1, y2 do
-        local row = map.churchObjectMap[y]
+        local row = map.church.objectMap[y]
         if row then
             for x = x1, x2 do
                 local char = row[x]

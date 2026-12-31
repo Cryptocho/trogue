@@ -100,7 +100,9 @@ local function village(story, scene, block, place)
     place('pots', 'pot', 18, 13)
     -- The village well stands clear of the awning and worksite; its footing
     -- blocks the stone rim while leaving the whole south side open to approach.
-    place('well', 'well', 26, 13, true, '水井')
+    place('well', 'well', 26, 13, true, '水井', {
+        pick = {x = -80, y = -155, w = 160, h = 199},
+    })
     block(25, 12, 27, 13)
 end
 
@@ -108,7 +110,9 @@ local function convoy(story, scene, block, place)
     scene.spawn = {x = 15, y = 13}
     -- A broken axle across the road; the western approach and both sides
     -- of the wagon stay open for melee, escape or circling the wreck.
-    place('cart', 'cart', 20, 11, true, '翻倒的木料车')
+    place('cart', 'cart', 20, 11, true, '翻倒的木料车', {
+        pick = {x = -120, y = -120, w = 240, h = 160},
+    })
     block(19, 10, 21, 10)
     block(19, 11, 19, 11)
     block(21, 11, 21, 11)
@@ -147,10 +151,11 @@ function Scenes.build(story)
             scene.mapData[y] = row:sub(1, x1 - 1) .. ('#'):rep(x2 - x1 + 1) .. row:sub(x2 + 1)
         end
     end
-    local function place(id, art, x, y, solid, label)
+    local function place(id, art, x, y, solid, label, visual)
         scene.objects[#scene.objects + 1] = {
             id = id, art = art, x = x, y = y, solid = solid == true,
             interactive = label ~= nil, label = label,
+            visual = visual,
         }
     end
     for y = 1, H do scene.mapData[y] = ('.'):rep(W) end

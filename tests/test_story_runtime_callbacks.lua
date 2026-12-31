@@ -47,7 +47,7 @@ local function arriveStoryForest(game)
     game.story.pendingTravelFrom = "village"
     local arrived, reason = game:arriveStoryArea("convoy")
     assert(arrived, reason)
-    game.story.jobStatus = "marked"
+    game.story.timber.jobStatus = "marked"
     game.story.pendingTravelArea = "forest"
     game.story.pendingTravelCostMinutes = 60
     game.story.pendingTravelFrom = "convoy"
@@ -57,6 +57,71 @@ local function arriveStoryForest(game)
 end
 
 return function(register)
+    register("survivor selection Escape opens a cancel-first exit confirmation", function()
+        local game, love, quits = makeGame()
+        game.storyIntro.dialogueT = 1
+        love.keypressed("enter")
+        assert(game.story.panel.kind == "selection", "the opening response should show survivor selection")
+        love.keypressed("right")
+        love.keypressed("enter")
+        assert(game.story.selectedSurvivor == "guard", "the selected survivor should persist")
+
+        local selectionPanel = game.story.panel
+        love.keypressed("escape")
+        assert(game.exitConfirmation and game.exitConfirmation.selected == 1,
+            "Escape should open the dialog with cancel focused")
+        assert(game.story.panel == selectionPanel and game.story.selectedSurvivor == "guard",
+            "opening the dialog must preserve the selection panel and chosen survivor")
+        assert(#quits == 0, "opening the dialog must not exit the game")
+
+        love.keypressed("enter")
+        assert(not game.exitConfirmation and #quits == 0,
+            "Enter on the default cancel action must return to selection")
+        love.keypressed("escape")
+        assert(game.exitConfirmation, "Escape should reopen the dialog after canceling")
+        love.keypressed("escape")
+        assert(not game.exitConfirmation and game.story.panel == selectionPanel
+            and game.story.selectedSurvivor == "guard",
+            "Escape in the dialog should cancel without changing the selection")
+        love.keypressed("escape")
+        love.keypressed("down")
+        assert(game.exitConfirmation.selected == 2, "keyboard navigation should focus exit")
+        love.keypressed("enter")
+        assert(#quits == 1 and quits[1] == 0 and not game.exitConfirmation,
+            "confirming the focused exit action should quit the game")
+    end)
+
+    register("survivor selection back button uses the same mouse exit confirmation", function()
+        local game, love, quits = makeGame()
+        game.storyIntro.dialogueT = 1
+        love.keypressed("enter")
+        love.keypressed("right")
+        love.keypressed("enter")
+        local selectionPanel = game.story.panel
+
+        local Layout = require("src.ui.story_layout")
+        local x, y = Layout.target(game, "back")
+        love.mousepressed(x, y, 1)
+        assert(game.exitConfirmation and game.exitConfirmation.selected == 1,
+            "clicking the existing back button should open the cancel-first dialog")
+        assert(game.story.panel == selectionPanel and game.story.selectedSurvivor == "guard",
+            "opening the mouse dialog must preserve the current selection")
+        assert(#quits == 0, "opening by mouse must not exit")
+
+        x, y = Layout.target(game, "exitCancel")
+        love.mousepressed(x, y, 1)
+        assert(not game.exitConfirmation and game.story.panel == selectionPanel
+            and game.story.selectedSurvivor == "guard",
+            "mouse cancel should return unchanged to survivor selection")
+
+        x, y = Layout.target(game, "back")
+        love.mousepressed(x, y, 1)
+        x, y = Layout.target(game, "exitConfirm")
+        love.mousepressed(x, y, 1)
+        assert(#quits == 1 and quits[1] == 0,
+            "clicking confirm should exit through the normal LÖVE callback")
+    end)
+
     register("true story intro and ending Esc exit without dismissing the root", function()
         local game, love, quits = makeGame()
         assert(game.story.panel.kind == "intro")
@@ -264,7 +329,7 @@ return function(register)
         local arrived, reason = game:arriveStoryArea("convoy")
         assert(arrived, reason)
         assert(not findWolfHint(game), "the convoy must not reveal the forest direction")
-        game.story.jobStatus = "marked"
+        game.story.timber.jobStatus = "marked"
         game.story.pendingTravelArea = "forest"
         game.story.pendingTravelCostMinutes = 60
         game.story.pendingTravelFrom = "convoy"

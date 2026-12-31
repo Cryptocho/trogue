@@ -3,6 +3,9 @@ local EventBus = require("src.core.events")
 local RuleEngineModule = require("src.core.rule_engine")
 local PrototypeManager = require("src.utils.prototype")
 local InventorySystem = require("src.systems.inventory_system")
+local StarterLoadout = require("src.story.starter_loadout")
+local GreatswordPlugin = require("src.content.weapons.greatsword.plugin")
+local DaggerPlugin = require("src.content.weapons.dagger.plugin")
 local ItemDef = require("src.data.definitions.item")
 local WeaponDef = require("src.data.definitions.weapon")
 
@@ -57,6 +60,8 @@ local function createFixture()
     local turnSystem = copyMethods(require("src.systems.turn"))
     world:addSystem(turnSystem)
     local ruleEngine = RuleEngineModule.createRuleEngine(world, events)
+    GreatswordPlugin.install(ruleEngine)
+    DaggerPlugin.install(ruleEngine)
     local inventorySystem = copyMethods(InventorySystem)
     inventorySystem:init(world)
     inventorySystem:setRuleEngine(ruleEngine)
@@ -106,15 +111,27 @@ return function(register)
         local inv = world:getComponent(playerId, "Inventory")
         local equip = world:getComponent(playerId, "Equipment")
         local ability = world:getComponent(playerId, "Ability")
+        ability.abilities.prelearned_skill = true
 
-        assertEqual(inventorySystem:initializePlayerLoadout(playerId), true)
-        assertEqual(inventorySystem:initializePlayerLoadout(playerId), true)
+        assertEqual(countItems(inv), 0, "prototypes keep no duplicate starter inventory")
+        assertEqual(inv.nextKey, 1)
+        assertEqual(world:getComponent(playerId, "Weapon").weaponId, "fists")
+        assertEqual(ability.abilities.gs_step_slash, nil,
+            "weapon-specific skills come from the story loadout")
+        assertEqual(equip.slots.main_hand, nil)
+        assertEqual(inventorySystem:initializePlayerLoadout(playerId, StarterLoadout), true)
+        assertEqual(inventorySystem:initializePlayerLoadout(playerId, StarterLoadout), true)
         assertEqual(countItems(inv), 5, "loadout initialization must not duplicate starter items")
         assertEqual(inv.items[1].itemId, "weapon_greatsword")
         assertEqual(inv.items[5].itemId, "weapon_dagger", "a dagger must be available to the starter")
         assertEqual(inv.items[5].row, 1, "starter dagger stays usable in the backpack")
+        assertEqual(inv.items[5].col, 1)
         assertEqual(inv.items[1].row, 0, "equipped sword uses the equipment-only grid position")
         assertEqual(inv.items[1].col, 0)
+        assertEqual(inv.slots[1][1], 5, "the dagger keeps its initial visible grid position")
+        assertEqual(inv.slots[1][2], 2, "the potion keeps its initial visible grid position")
+        assertEqual(inv.slots[1][3], 3, "the first bandage keeps its initial visible grid position")
+        assertEqual(inv.slots[1][4], 4, "the second bandage keeps its initial visible grid position")
         assertEqual(equip.slots.main_hand, 1)
         assertEqual(world:getComponent(playerId, "Weapon").weaponId, "greatsword")
         assertEqual(inv.gridCols, 10)
@@ -141,6 +158,8 @@ return function(register)
         assertEqual(ability.abilities.gs_step_slash, true)
         assertEqual(ability.abilities.dg_ambush, true)
         assertEqual(ability.abilities.search, true, "every survivor starts with 探查")
+        assertEqual(ability.abilities.prelearned_skill, true,
+            "starter skills are added without discarding skills already learned")
         assertEqual(ability.abilities.gs_heavy_cleave, nil, "later fixed slots stay locked")
         assertEqual(ability.abilities.gs_stance, nil)
         assertEqual(ability.abilities.gs_wolf_leap, nil)
@@ -188,16 +207,113 @@ return function(register)
         assertEqual(equip.slots.main_hand, 1, "an equipped item cannot be dropped without unequipping")
         assertEqual(countItems(inv), 5)
         local blankPlayerId = spawnPlayer(world)
-        assertEqual(inventorySystem:initializePlayerLoadout(blankPlayerId), true)
-        assertEqual(inventorySystem:initializePlayerLoadout(blankPlayerId), true)
+        assertEqual(inventorySystem:initializePlayerLoadout(blankPlayerId, StarterLoadout), true)
         local blankInv = world:getComponent(blankPlayerId, "Inventory")
         assertEqual(countItems(blankInv), 5)
-        assertEqual(blankInv.items[2].itemId, "weapon_dagger",
-            "loadout initialization adds a dagger to inventories missing starter contents")
+        assertEqual(blankInv.items[5].itemId, "weapon_dagger",
+            "loadout initialization preserves the configured item IDs and order")
         assertEqual(world:getComponent(blankPlayerId, "Equipment").slots.main_hand, 1)
         assertEqual(blankInv.items[1].itemId, "weapon_greatsword")
         assertEqual(blankInv.items[1].row, 0)
         assertEqual(world:getComponent(blankPlayerId, "Weapon").weaponId, "greatsword")
+        local blankSlots, blankItems = blankInv.slots, blankInv.items
+        assertEqual(inventorySystem:initializePlayerLoadout(blankPlayerId, StarterLoadout), true)
+        assertEqual(blankInv.slots, blankSlots, "idempotent initialization keeps the existing grid")
+        assertEqual(blankInv.items, blankItems, "idempotent initialization keeps existing item records")
+    end)
+
+    register("generic loadouts and giveItems leave the bag unchanged on failure", function()
+        local world, _, _, inventorySystem = createFixture()
+        local playerId = spawnPlayer(world, {
+            Inventory = {gridCols = 1, gridRows = 1, slots = {}, items = {}, nextKey = 1},
+        })
+        local inv = world:getComponent(playerId, "Inventory")
+        local originalSlots, originalItems = inv.slots, inv.items
+
+        local initialized = inventorySystem:initializePlayerLoadout(playerId, {
+            items = {
+                {itemId = "consumable_health_potion"},
+                {itemId = "consumable_bandage"},
+            },
+        })
+        assertEqual(initialized, false, "an oversized loadout is rejected")
+        assertEqual(inv.slots, originalSlots)
+        assertEqual(inv.items, originalItems)
+        assertEqual(inv.nextKey, 1)
+
+        local accepted, reason = inventorySystem:giveItems(playerId, {
+            "consumable_health_potion", "weapon_greatsword",
+        })
+        assertEqual(accepted, false)
+        assertEqual(reason, "no_space")
+        assertEqual(inv.slots, originalSlots, "a failed grant cannot commit staged grid changes")
+        assertEqual(inv.items, originalItems, "a failed grant cannot leave its first item behind")
+        assertEqual(inv.nextKey, 1, "failed grants do not consume item keys")
+
+        accepted, reason = inventorySystem:giveItems(playerId, {"consumable_health_potion", "unknown_item"})
+        assertEqual(accepted, false)
+        assertEqual(reason, "unknown_item")
+        assertEqual(inv.items, originalItems)
+
+        local definitions
+        accepted, definitions = inventorySystem:giveItems(playerId, {"consumable_health_potion"})
+        assertEqual(accepted, true)
+        assertEqual(definitions[1], ItemDef.builtin.consumable_health_potion)
+        assertEqual(countItems(inv), 1)
+        assertEqual(inv.items[1].itemId, "consumable_health_potion")
+        local available, unavailableReason = inventorySystem:giveItems(
+            world:spawn({Actor = {}}), {"consumable_bandage"})
+        assertEqual(available, false, "entities without inventories cannot receive items")
+        assertEqual(unavailableReason, "unavailable")
+    end)
+
+    register("initializing an already-started player does not refill a used starter consumable", function()
+        local world, _, _, inventorySystem = createFixture()
+        local playerId = spawnPlayer(world)
+        assertEqual(inventorySystem:initializePlayerLoadout(playerId, StarterLoadout), true)
+        local inv = world:getComponent(playerId, "Inventory")
+        local potionKey
+        for key, item in pairs(inv.items) do
+            if item.itemId == "consumable_health_potion" then potionKey = key end
+        end
+        assert(potionKey, "starter potion must be present before use")
+        assertEqual(inventorySystem:removeItem(inv, potionKey), "consumable_health_potion")
+
+        assertEqual(inventorySystem:initializePlayerLoadout(playerId, StarterLoadout), true)
+        assertEqual(inv.items[potionKey], nil, "one-time initialization must not restore a consumed potion")
+        assertEqual(countItems(inv), 4)
+    end)
+
+    register("a non-main-hand item invalidates a starter loadout without committing changes", function()
+        local world, _, _, inventorySystem = createFixture()
+        local playerId = spawnPlayer(world, {
+            Ability = {
+                abilities = {basic_attack = true}, cooldowns = {}, charges = {},
+                hotbar = {"basic_attack"},
+            },
+            Inventory = {gridCols = 3, gridRows = 3, slots = {}, items = {}, nextKey = 1},
+        })
+        local inv = world:getComponent(playerId, "Inventory")
+        local equip = world:getComponent(playerId, "Equipment")
+        local ability = world:getComponent(playerId, "Ability")
+        local originalSlots, originalItems = inv.slots, inv.items
+        local originalEquipment, originalAbilities = equip.slots, ability.abilities
+        local accepted = inventorySystem:initializePlayerLoadout(playerId, {
+            abilities = {basic_attack = true, new_skill = true},
+            items = {
+                {itemId = "consumable_health_potion", row = 1, col = 1},
+                {itemId = "consumable_bandage", row = 1, col = 2, mainHand = true},
+            },
+        })
+
+        assertEqual(accepted, false)
+        assertEqual(inv.slots, originalSlots)
+        assertEqual(inv.items, originalItems)
+        assertEqual(inv.nextKey, 1)
+        assertEqual(equip.slots, originalEquipment)
+        assertEqual(ability.abilities, originalAbilities)
+        assertEqual(world:getComponent(playerId, "Weapon").weaponId, "fists")
+        assertEqual(inv._starterLoadoutInitialized, nil)
     end)
 
     register("weapon changes refresh Brutal Training once without passive stat drift", function()
