@@ -149,8 +149,8 @@ function ObjectView.drawNameplates(game, mx, my)
         if r then
             local interactive = obj.interactive == true
             local close = interactive and game.storyFocus and game.storyFocus.id == obj.id
-            local hover = interactive
-                and (Layout.contains(r, mx, my) or pointInObject(game, obj, mx, my))
+            local hover = interactive and (pointInObject(game, obj, mx, my)
+                or (not isEntranceObject(obj) and Layout.contains(r, mx, my)))
             Skin.drawSoftPlate(r.x, r.y, r.w, r.h, hover and 1 or (interactive and 0.81 or 0.62))
             if hover or close then art('dart', r.x - 17, r.y + 6, 1) end
             Skin.text(love.graphics, obj.label, r.x, r.y + 10, r.w, 21,

@@ -8,7 +8,7 @@ return function(register)
         local previous, previousLove = {}, rawget(_G, "love")
         for _, name in ipairs(names) do previous[name] = package.loaded[name] end
 
-        local labels = {}
+        local labels, arrows = {}, {}
         local skin = {
             PAL = {
                 brassHi = {1, 0.8, 0.5}, focus = {0.2, 0.9, 0.3},
@@ -19,7 +19,9 @@ return function(register)
                 return {getWidth = function(_, value) return #value * size end}
             end,
             drawSoftPlate = function() end,
-            drawArt = function() end,
+            drawArt = function(name)
+                if name == "dart" then arrows[#arrows + 1] = name end
+            end,
             text = function(_, value) labels[#labels + 1] = value end,
         }
         local layout = {
@@ -145,6 +147,32 @@ return function(register)
                 "outside pixels neither click nor highlight the doorway")
             assert(view.pickObject(game, 1280, 617) == nil,
                 "the entrance nameplate cannot extend its clickable surface")
+            local labelEntrance = {
+                id = "label_entrance", art = "oak_entrance", x = 6, y = 8,
+                visual = {pick = {x = -48, y = -32, w = 96, h = 72}},
+                interactive = true, entrance = true, label = "门洞入口",
+            }
+            game.lastCameraX, game.lastCameraY = 5, 5
+            game.storyScene = {objectLabels = true, objects = {labelEntrance}}
+            local labelX, labelY = 1360, 870
+            assert(view.pickObject(game, labelX, labelY) == nil,
+                "the entrance's visible nameplate is outside its doorway click area")
+            assert(not view.drawDoorwayHighlight(game, labelX, labelY, false),
+                "the entrance label does not receive doorway-outline hover")
+            labels, arrows = {}, {}
+            view.drawNameplates(game, labelX, labelY)
+            assert(labels[1] == labelEntrance.label and #arrows == 0,
+                "an entrance nameplate stays visible but does not draw the hover arrow outside the doorway")
+            local labelDoorway = assert(view.doorwayRect(game, labelEntrance))
+            local doorX, doorY = labelDoorway.x + 20, labelDoorway.y + 20
+            assert(view.pickObject(game, doorX, doorY) == labelEntrance.id,
+                "the actual entrance doorway remains clickable")
+            arrows = {}
+            view.drawNameplates(game, doorX, doorY)
+            assert(#arrows == 1,
+                "the hover arrow still follows the clickable doorway surface")
+            game.lastCameraX, game.lastCameraY = 4, 28
+            game.storyScene = {objects = {entrance}}
             game.storyAction = {action = "opening", doorId = entrance.id}
             assert(view.pickObject(game, doorway.x + 20, doorway.y + 20) == nil
                 and not view.drawDoorwayHighlight(game, doorway.x + 20, doorway.y + 20, false),

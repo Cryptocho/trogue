@@ -224,16 +224,12 @@ src/
 - 索尔比故事村（`story.area == "village"`，非旧 `thorsby` 自由探索图）的交互集中在 `src/story/scenes.lua`、`src/story/prologue.lua`、`src/ui/story_view.lua`、`src/ui/story_art.lua` 与 `src/main.lua`：水井物件 `well` 位于 (26,13)，`block(25,12,27,13)` 是其阻挡脚位，贴图 `src/assets/story/well.png`，`StoryArt` `scale.well = 3`。`Story:interact("well")` 记录 `wellLastDrinkMinutes` 并返回 `{type="drink_well", hp=4, energy=8}`；`main.lua:drinkStoryWell()` 用 `HealRequest`/`EnergyRestoreRequest` 结算并回写检视面板文字，`WELL_COOLDOWN_MINUTES = 240` 在 prologue 定义。`StoryView.pointInObject` 给水井整幅贴图与名牌都可点击热区，`inspectArt` 的 `well` context 绘制井图。
 - 铁匠 `smith` 对话固定三项：`smith_buy` 打开 `kind="shop"` 面板（`SMITH_STOCK` 与 `openSmithShop` 在 prologue，`Story.openSmithShop` 必须保留在 `Story.create` 的方法拷贝表）；选择武器返回 `buy_weapon`，`game:purchaseStoryWeapon()` 校验后经 `InventorySystem:findFreeSlot/placeItem` 入包并扣 `story.gold`，失败（满包/金币不足）只刷新面板文案。`smith_forge` 进入 `smith_forge_refusal`（铁匠铺烧毁、物资匮乏而拒绝打造），`smith_forge_back` 与 `Story:back`（context 为 `smith_shop`/`smith_forge_refusal` 时）回铁匠主对话。商店五行选项与返回键由 `story_layout.lua` 的 `shop` 专用矩形排在对话暗带内（y ≥ 952）。
 - 鼠标移动提示：`InputSystem:canMoveTo()`（带当前玩家位置/目标格的 A* 结果缓存）与 `InputSystem.moveMarker` 记录悬停/点击状态，`InputSystem:updateMoveMarker(dt)` 放在 `update` 最前（不受回合锁影响）；`StoryView.drawMoveHints(game, mouseX, mouseY, pointerBlocked)` 在 `main.lua` 的 `love.draw` 中、`game:drawUI()` 之前调用（世界之上、UI 之下）。`handleClick` 的可移动目标设 `kind="move"`、墙/不可达设 `blocked`，新点击或 `approachStoryObject` 清旧标记；提示在面板、瞄准、背包/角色面板、HUD 区域与过场阶段隐藏。移动反馈只画四角高亮/脉冲环/阻塞红框等图形，不绘制「点击移动」「移动中」「无法到达」等任何文字或浮标（由 `tests/test_village_services.lua` 的图形桩测试守住）。旧 `thorsby` 自由探索地图（`src/data/thorsby.lua`）本轮未改。
-- 入口悬停边框：所有可进出的入口——橡木洞树洞入口 `oak_entrance`、商店室内出口 `interior_exit`、红林前哨可进入店铺门面（由 `RothenforstInteriors.areaForBuilding` 识别）——都必须使用 `StoryView.doorwayRect` 与 `StoryView.drawDoorwayHighlight`：鼠标移到门洞/大门贴图范围时，沿大门贴图边缘画深色外描边加 `P.focus` 彩色边框作为反馈，不写文字；`View.pointInObject` 的点击热区与 `doorwayRect` 保持一致，非交互的已打开石门不再命中。新增可进出入口时必须补充对应 `doorwayRect` 与点击/悬停测试。
+- 入口悬停边框：所有可进出的入口——橡木洞树洞入口 `oak_entrance`、商店室内出口 `interior_exit`、红林前哨可进入店铺门面（由 `RothenforstInteriors.areaForBuilding` 识别）——都必须使用 `StoryObjectView.doorwayRect` 与 `StoryObjectView.drawDoorwayHighlight`：鼠标移到门洞/大门贴图范围时，沿大门贴图边缘画深色外描边加 `P.focus` 彩色边框作为反馈，不写文字；`StoryObjectView.pickObject` 的点击热区与 `doorwayRect` 保持一致，非交互的已打开石门不再命中。新增可进出入口时必须补充对应 `doorwayRect` 与点击/悬停测试。
 
 ---
 
 ## 开发命令
 
-### 运行游戏
-```bash
-love src
-```
 
 ### 2K 全屏与运行测试
 
