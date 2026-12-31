@@ -71,6 +71,8 @@ local function clearState(input)
     clearPending(input)
     input.pressedMovementKeys = {}
     input.queuedMovement = nil
+    input.queuedChordKey = nil
+    input.queuedChordTimer = 0
     input.repeatTimer = 0
     input.diagonalGraceTimer = 0
     input.repeatBlocked = false
@@ -121,7 +123,7 @@ local function dispatch(input, movement)
     return true
 end
 
-local function queueTap(input, movement, explicitDiagonal)
+local function queueTap(input, key, movement, explicitDiagonal)
     if not input.canQueueAfterMove or input.queuedMovement or input.repeatBlocked then
         return false
     end
@@ -131,6 +133,40 @@ local function queueTap(input, movement, explicitDiagonal)
     end
     input.queuedMovement = explicitDiagonal and movement
         or (directionFromKeys(input) or movement)
+    if not explicitDiagonal and (movement.dx == 0 or movement.dy == 0)
+        and (input.queuedMovement.dx == 0 or input.queuedMovement.dy == 0) then
+        input.queuedChordKey = key
+        input.queuedChordTimer = CHORD_WINDOW
+    end
+    return true
+end
+
+local function addQueuedChord(input, key, movement)
+    local firstKey = input.queuedChordKey
+    if not firstKey or input.queuedChordTimer <= 0
+        or not input.pressedMovementKeys[firstKey] then
+        return false
+    end
+    local first = KeyBuffer.KEY_MOVEMENTS[firstKey]
+    if first.dx ~= 0 and first.dy ~= 0
+        or movement.dx ~= 0 and movement.dy ~= 0
+        or first.dx * movement.dx + first.dy * movement.dy ~= 0 then
+        return false
+    end
+    if visibleEnemy(input) then
+        input.queuedMovement = nil
+        input.queuedChordKey = nil
+        input.queuedChordTimer = 0
+        return false
+    end
+
+    input.pressedMovementKeys[key] = movement
+    input.queuedMovement = {
+        dx = math.max(-1, math.min(1, input.queuedMovement.dx + movement.dx)),
+        dy = math.max(-1, math.min(1, input.queuedMovement.dy + movement.dy)),
+    }
+    input.queuedChordKey = nil
+    input.queuedChordTimer = 0
     return true
 end
 
@@ -207,14 +243,15 @@ function KeyBuffer.press(input, key, movement)
         or input.pressedMovementKeys[key] then
         return false
     end
+    if input.queuedMovement then return addQueuedChord(input, key, movement) end
 
     if input.turnSystem and not input.turnSystem:isInputAllowed() then
         input.pressedMovementKeys[key] = movement
-        local queued = queueTap(input, movement, movement.dx ~= 0 and movement.dy ~= 0)
+        local queued = queueTap(
+            input, key, movement, movement.dx ~= 0 and movement.dy ~= 0)
         if not queued then input.pressedMovementKeys[key] = nil end
         return queued
     end
-    if input.queuedMovement then return false end
 
     input.pressedMovementKeys[key] = movement
     local pendingKey = input.pendingKey
@@ -226,25 +263,19 @@ function KeyBuffer.press(input, key, movement)
         if firstIsCardinal and secondIsCardinal and orthogonal
             and input.keyBufferTimer > 0 then
             clearPending(input)
-            local direction = directionFromKeys(input)
-            if input.canQueueAfterMove and hasActiveTween(input) then
-                return queueTap(input, direction, false)
-            end
-            return dispatch(input, direction)
+            return dispatch(input, directionFromKeys(input))
         end
 
         resolvePending(input)
         if not inputAllowed(input) then
-            local queued = queueTap(input, movement, movement.dx ~= 0 and movement.dy ~= 0)
+            local queued = queueTap(
+                input, key, movement, movement.dx ~= 0 and movement.dy ~= 0)
             if not queued then input.pressedMovementKeys[key] = nil end
             return queued
         end
     end
 
     if movement.dx ~= 0 and movement.dy ~= 0 then
-        if input.canQueueAfterMove and hasActiveTween(input) then
-            return queueTap(input, movement, true)
-        end
         return dispatch(input, movement)
     end
 
@@ -253,8 +284,7 @@ function KeyBuffer.press(input, key, movement)
         if heldKey ~= key then hasOtherKey = true; break end
     end
     if hasOtherKey then
-        queueTap(input, movement, false)
-        return true
+        return dispatch(input, directionFromKeys(input) or movement)
     end
     input.pendingKey = key
     input.keyBuffer[1] = movement
@@ -267,6 +297,10 @@ function KeyBuffer.release(input, key)
     if not movement then return end
     local previousDirection = directionFromKeys(input)
     input.pressedMovementKeys[key] = nil
+    if input.queuedChordKey == key then
+        input.queuedChordKey = nil
+        input.queuedChordTimer = 0
+    end
     if previousDirection and previousDirection.dx ~= 0 and previousDirection.dy ~= 0 then
         input.diagonalGraceTimer = DIAGONAL_RELEASE_GRACE
     end
@@ -281,6 +315,8 @@ end
 function KeyBuffer.update(input, dt)
     dt = math.max(0, tonumber(dt) or 0)
     input.diagonalGraceTimer = math.max(0, input.diagonalGraceTimer - dt)
+    input.queuedChordTimer = math.max(0, input.queuedChordTimer - dt)
+    if input.queuedChordTimer == 0 then input.queuedChordKey = nil end
 
     if input.pendingKey then
         input.keyBufferTimer = input.keyBufferTimer - dt
@@ -300,6 +336,8 @@ function KeyBuffer.update(input, dt)
         local movement = input.queuedMovement
         if stopAtActor(input, movement) then return end
         input.queuedMovement = nil
+        input.queuedChordKey = nil
+        input.queuedChordTimer = 0
         dispatch(input, movement)
         return
     end
