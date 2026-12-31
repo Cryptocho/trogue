@@ -4,10 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 响应式键鼠移动
+
+- 影响的文件: `CHANGELOG.md`, `src/components/position_tween.lua`, `src/config.lua`, `src/core/coordinates.lua`, `src/main.lua`, `src/runtime/input.lua`, `src/runtime/input/keyboard.lua`, `src/runtime/input/pointer.lua`, `src/systems/input.lua`, `src/systems/input/key_buffer.lua`, `src/systems/input/navigation.lua`, `src/systems/movement.lua`, `src/systems/tween_system.lua`, `tests/test_auto_navigation.lua`, `tests/test_controls.lua`, `tests/test_movement_input.lua`, `tests/test_overworld_runtime.lua`
+- 将方向键的重叠斜向组合窗口缩至 60 ms；短按立即保留，忽略 OS 重复。按住时在回合与动画允许后以约 150 ms 间隔续步；探索中的回合锁最多暂存一个新短按。
+- 可见敌人或角色占格、释放、碰撞、陷阱、击退、界面切换、失焦及鼠标接管都会阻止过期续步或额外攻击。
+- 玩家最短路径优先减少转向，再减少多余斜步；普通步行使用独立的 `WALK_DURATION`（150 ms）线性动画与续步节奏，其他位移保留原 `MOVE_DURATION`（120 ms）和缓动。
+
+### 修复入口名牌的悬停与点击反馈
+
+- 影响的文件: `src/ui/story_object_view.lua`、`tests/test_story_object_view.lua`、`AGENTS.md`
+- 入口名牌继续显示，但其区域不再触发悬停箭头；入口悬停和点击统一以门洞贴图热区为准。同步更新 `AGENTS.md` 中的 `StoryObjectView` API 引用，移除直接启动 LÖVE 的命令，保留隔离运行指引。
+
 ### 修复橡木洞隐藏石门初始显示为墙壁缺口
 
-- 影响的文件: `CHANGELOG.md`, `src/assets/story/oak_ground.png`
-- 将 `oak_ground.png` 中石门贴图覆盖区域（第 33 列、第 13–14 行）的蓝灰色通道缺口用相邻石墙砖块补齐，未探查时石门位置与普通墙壁一致；探查后仍由 `oak_door` 显现真身并由 `oak_door_open` 播放开启。
+- 影响的文件: `CHANGELOG.md`, `src/assets/story/oak_ground.png`, `src/assets/story/oak_seal_wall.png`, `src/content/areas/oak_hollow/plugin.lua`, `src/runtime/area_map.lua`, `src/systems/fog_of_war.lua`, `src/ui/story_art.lua`, `tests/test_oak_hollow.lua`, `tests/test_overworld_art.lua`
+- 保留上游石墙补缺意图，同时避免把墙面烘焙在常驻地面图层：`hiddenGround` 只在暗门隐藏时覆盖石墙缺口，探查、开门动画及最终淡化门框阶段均撤下补片，不会遮住门后通道；门后石室在门开启前仍由迷雾遮蔽。
 
 ### 合并 cryptocho 开发目录与 main 支线改动
 
@@ -23,28 +35,34 @@ All notable changes to this project will be documented in this file.
 - 修复 `oak_ground.png` 中神造物石室左侧墙面残留的旧通道手绘缺口（地图数据本为墙体的假通道），用对称的右侧石墙砖块补齐，使石室除通往石门的南侧走廊外完全封闭。
 - 补充测试验证石门关闭时门后走廊/石室不可见且不记为已探索，开门后恢复可见，进入石室可正常探索神造物大厅。
 
-### 探查技能实装到底部技能栏
+### 补充暗门伪装配置的回归测试
 
-- 影响的文件: `CHANGELOG.md`, `doc/Story/story.md`, `src/data/definitions/ability.lua`, `src/data/definitions/effect.lua`, `src/core/rule_engine.lua`, `src/core/story_controls.lua`, `src/data/skill_trees.lua`, `src/components/ability.lua`, `src/data/prototypes/entities.lua`, `src/systems/inventory_system.lua`, `src/systems/input.lua`, `src/main.lua`, `src/ui/names.lua`, `src/ui/layout_2k.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `src/ui/skin.lua`, `src/assets/icons/skill_search.png` (新建), `src/assets/story/oak_search.png` (删除), `tests/test_oak_hollow.lua`, `tests/test_layout_2k.lua`, `tests/test_hud_art.lua`, `tests/test_equipment.lua`, `tests/test_greatsword.lua`, `tests/test_icon_registry.lua`, `tests/test_skill_trees.lua`
-- 将「探查」从故事 HUD 的 R 快捷键改为内置主动技能 `search`：无冷却、不消耗精力、自我施放，经 RuleEngine 的 `search_area` 效果同步触发 `SearchRequest`，揭示当前迷雾视野内全部隐藏陷阱与隐藏门（不再限制 5 格半径），并沿用普通玩家回合流程。
-- 底部技能栏扩为 9 格并居中调整控制台布局（生命/精力、技能栏、状态与背包提示互不重叠）；所有角色初始解锁探查并排在武器技能之后：大剑为 8 号键、匕首为 9 号键、空手为 2 号键，同时支持数字键 9 与点击第 9 格。
-- 移除旧左上角「R 探查」按钮、R 键处理与 `oak_search.png`，新增 32×32 RGBA 技能图标 `skill_search.png`；同步更新故事文档与布局、HUD、装备、技能树、图标注册表及橡木洞能力测试。
+- 影响的文件: `CHANGELOG.md`, `tests/test_story_object_view.lua`
+- 检查橡木洞暗门的显示配置引用石墙伪装素材 `oak_seal_wall`。
 
-### 橡木洞地宫入口反馈、石门开启与神造物BOSS
+### 修复橡木洞暗门的伪装与遮挡
 
-- 影响的文件: `AGENTS.md`, `CHANGELOG.md`, `doc/Story/story.md`, `src/main.lua`, `src/story/prologue.lua`, `src/story/rothenforst_interiors.lua`, `src/core/story_areas.lua`, `src/core/occupancy.lua`, `src/core/rule_engine.lua`, `src/core/greatsword.lua`, `src/core/dagger.lua`, `src/systems/input.lua`, `src/systems/movement.lua`, `src/systems/render.lua`, `src/systems/ai.lua`, `src/systems/inventory_system.lua`, `src/systems/inventory_ui.lua`, `src/ui/story_view.lua`, `src/ui/story_art.lua`, `src/ui/names.lua`, `src/content/areas/oak_hollow/plugin.lua`, `src/assets/story/oak_ground.png`, `src/assets/story/oak_door_open.png` (新建), `src/assets/sprites/oak_godwork.png` (新建), `src/assets/icons/item_oak_seal_scroll.png` (新建), `src/assets/icons/ground/item_oak_seal_scroll.png` (新建), `tests/test_oak_hollow.lua`, `tests/test_story_view.lua`, `tests/test_overworld_runtime.lua`
-- 橡木洞入口新增可点击的树洞入口 `oak_entrance`，点击可直接返回进入时的路线且不额外消耗时间；所有可进出的入口（树洞入口、商店室内出口、红林前哨可进入店铺门面）在鼠标悬停时由 `StoryView.drawDoorwayHighlight` 沿大门贴图边缘绘制深色外描边与 `P.focus` 彩色边框，`View.pointInObject` 的点击热区与悬停边框一致；该规则已写入 `AGENTS.md`。
-- 地宫向北扩展为 40×35，石门移至 (33,14) 并通向新增的神造物石室；探查后显现的石门支持两种开启方式：直接点击攻击 15 次破坏（不显示血量），或找三圣一教堂的阿曼达领取「破坏封印的卷轴」并在石门前使用；开启播放 PixelLab 生成的 9 帧开启动画，完成后门格变为可通行并保留已开启状态。
-- 石门后新增空旷石室与 BOSS「神造物」：400 血、`immobile`、使用 PixelLab 生成的 64×64 大尺寸 sprite，通过 `Actor.footprint={2,2}` 与 3 个 `FootprintBlocker` 实体真实占据 2×2 共四格；输入、移动、规则引擎、巨剑/匕首目标选取、区域快照恢复与 Boss 死亡清理均支持脚印阻挡体归属解析。BOSS 技能暂未实装。
-- 更新橡木洞布局/运行时/探查/美术测试，新增树洞入口离开、15 次攻击破门、阿曼达卷轴发放与石门前使用、神造物 2×2 占格与区域重入恢复、入口悬停边框与热区测试；同步更新 `doc/Story/story.md`。
+- 影响的文件: `CHANGELOG.md`, `src/assets/story/oak_seal_wall.png` (新建), `src/content/areas/oak_hollow/plugin.lua`, `src/ui/story_art.lua`, `tests/test_overworld_art.lua`
+- 暗门在探查前与周围石墙连成一体；探查揭示石门时撤下伪装。石墙伪装与地面一同受迷雾遮蔽。
+- 保留九帧开门动画与最终敞开的门框；角色在门后时，门框和动画沿用前景遮挡淡化，避免挡住角色。
 
-### 三圣一教堂北墙壁画重绘与对齐
+### 按模块合入橡木洞、探查与教堂更新
 
-- 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/assets/church/nave.png`, `src/assets/church/mural_father.png`, `src/assets/church/mural_son.png`, `src/assets/church/mural_spirit.png`, `src/assets/church/stained_glass.png`, `tests/test_church_scene.lua`
-- 重绘北墙六联拱并统一为 96×104 的圆拱石框模块：三联彩窗与圣父、圣子、圣灵三幅壁画顶底对齐、等距排列，圣父像精确居中于教堂中轴，圣子与圣灵依次置于右侧；取消旧版圣子画框偏低、三像宽窄不一与圣灵越界截断的错位布局。
-- 使用 PixelLab 多轮生成筛选后重绘圣像：圣父为双臂向下摊开的基督像；圣子为面向左侧虔诚膜拜的信徒群像；圣灵为衔麦穗、朝左飞向中间的白鸽。三联彩窗改为由蓝到蓝紫、紫罗兰递进的三扇彩色玻璃，砖墙背景按原底图砖缝与配色重新拼合。
-- `src/main.lua` 调整教堂圣所镜头抬升幅度与最低高度，走近祭坛时即可完整框住北墙三圣壁画，并保留墙顶少量暗部余量。
-- 更新 `tests/test_church_scene.lua` 的壁画与彩窗尺寸断言为统一的 96×104。
+- 影响的文件:
+  - 文档：`CHANGELOG.md`, `CONTRIBUTING.md`, `SPEC.md`, `doc/Story/story.md`
+  - 地点、剧情与场景：`src/content/areas/oak_hollow/plugin.lua`, `src/core/story_areas.lua`, `src/runtime/area_state.lua`, `src/runtime/area_transitions.lua`, `src/runtime/church_scene.lua`, `src/runtime/events.lua`, `src/runtime/scene_population.lua`, `src/runtime/story_commands.lua`, `src/runtime/story_interaction.lua`, `src/runtime/story_object_actions.lua` (新建), `src/runtime/story_runtime.lua`, `src/story/oak_hollow.lua` (新建), `src/story/overworld.lua`, `src/story/prologue.lua`, `src/story/rothenforst_interiors.lua`
+  - 行动、战斗与装备：`src/content/weapons/dagger/rules.lua`, `src/content/weapons/greatsword/rules.lua`, `src/core/occupancy.lua`, `src/core/rules/ability.lua`, `src/core/rules/movement.lua`, `src/core/story_controls.lua`, `src/data/definitions/ability.lua`, `src/data/definitions/effect.lua`, `src/data/skill_trees.lua`, `src/runtime/input/keyboard.lua`, `src/runtime/input/pointer.lua`, `src/story/starter_loadout.lua`, `src/systems/ai.lua`, `src/systems/input.lua`, `src/systems/input/key_buffer.lua`, `src/systems/input/navigation.lua`, `src/systems/input/targeting.lua`, `src/systems/inventory_system.lua`, `src/systems/inventory_ui.lua`, `src/systems/movement.lua`
+  - 地图与界面：`src/runtime/draw.lua`, `src/systems/render.lua`, `src/ui/layout_2k.lua`, `src/ui/names.lua`, `src/ui/skin.lua`, `src/ui/story_art.lua`, `src/ui/story_church.lua`, `src/ui/story_layout.lua`, `src/ui/story_object_view.lua`, `src/ui/story_view.lua`
+  - 素材：`src/assets/church/mural_father.png`, `src/assets/church/mural_son.png`, `src/assets/church/mural_spirit.png`, `src/assets/church/nave.png`, `src/assets/church/stained_glass.png`, `src/assets/icons/ground/item_oak_seal_scroll.png` (新建), `src/assets/icons/item_oak_seal_scroll.png` (新建), `src/assets/icons/skill_search.png` (新建), `src/assets/sprites/oak_godwork.png` (新建), `src/assets/story/oak_door_open.png` (新建), `src/assets/story/oak_ground.png`, `src/assets/story/oak_search.png` (删除)
+  - 测试：`tests/test_church_scene.lua`, `tests/test_combat.lua`, `tests/test_controls.lua`, `tests/test_equipment.lua`, `tests/test_greatsword.lua`, `tests/test_hud_art.lua`, `tests/test_icon_registry.lua`, `tests/test_layout_2k.lua`, `tests/test_oak_hollow.lua`, `tests/test_overworld_art.lua`, `tests/test_overworld_runtime.lua`, `tests/test_progression.lua`, `tests/test_runtime_search.lua`, `tests/test_skill_trees.lua`, `tests/test_sprite_render.lua`, `tests/test_story_areas.lua`, `tests/test_story_object_view.lua`, `tests/test_story_view.lua`, `tests/test_weapon_skills.lua`
+- 橡木洞插件和专属剧情模块负责返程、阿曼达卷轴与石门状态；通用运行时处理物件动作和背包使用。可攻击石门或用卷轴破封，动画结束后门格放行；往返保留开启进度。神造物四格均能阻挡、被瞄准和受击，恢复场景时重建占格，死亡后清除占格。
+- 探查走通用技能与回合流程，只揭示当前视野中的隐藏线索和陷阱；底部热栏支持键鼠操作，移除旧的游戏内 R 探查。门洞点击与悬停使用同一热区，不响应隐藏、不可见或不再可互动的门；教堂的新壁画与祭坛镜头由教堂展示模块接入。
+
+### F1 快速验证新增 11 个场景
+
+- 影响的文件: `CHANGELOG.md`, `src/dev_scenarios.lua`, `src/dev_scenarios/interiors.lua` (新建), `src/dev_scenarios/oak_hollow.lua` (新建), `src/dev_scenarios/search.lua` (新建), `tests/test_dev_overlay.lua`
+- 将「快速验证」放在 F1 目录顶部：直接查看祭坛壁画、红林铁匠铺门阶、阿曼达卷轴领取，练习空手／大剑／匕首探查，或体验石门的普通命中与最后一击、卷轴破封、树洞返程和神造物四格占位。
+- 保留原有 19 个预设，让旧橡木洞预设跟随扩展后的地图与新探查技能更新落点和说明。覆盖全部 30 个预设的启动，并通过实际键鼠回调验证新增功能。
 
 ### 让区域互动独立于公共入口
 
@@ -113,6 +131,29 @@ All notable changes to this project will be documented in this file.
 - 将程序化合成改为本地 OGG 播放；按剧情面板 context 和分支播放一次对应配音，跳过、换面板和重开时停止过期声音，缺失资源可静默降级。
 - 保留原开场 cue 时序；第三次灵魂命中以绝对增益 0.60、音高 0.86 播放。开场至 intro_call 配音结束期间不叠加环境床，随后恢复当前区域环境；语音增益 0.88、环境增益 0.18。
 - 战斗、能力、拾取、装备、死亡及有效剧情互动接入对应音效。
+
+### 探查技能实装到底部技能栏
+
+- 影响的文件: `CHANGELOG.md`, `doc/Story/story.md`, `src/data/definitions/ability.lua`, `src/data/definitions/effect.lua`, `src/core/rule_engine.lua`, `src/core/story_controls.lua`, `src/data/skill_trees.lua`, `src/components/ability.lua`, `src/data/prototypes/entities.lua`, `src/systems/inventory_system.lua`, `src/systems/input.lua`, `src/main.lua`, `src/ui/names.lua`, `src/ui/layout_2k.lua`, `src/ui/story_layout.lua`, `src/ui/story_view.lua`, `src/ui/skin.lua`, `src/assets/icons/skill_search.png` (新建), `src/assets/story/oak_search.png` (删除), `tests/test_oak_hollow.lua`, `tests/test_layout_2k.lua`, `tests/test_hud_art.lua`, `tests/test_equipment.lua`, `tests/test_greatsword.lua`, `tests/test_icon_registry.lua`, `tests/test_skill_trees.lua`
+- 将「探查」从故事 HUD 的 R 快捷键改为内置主动技能 `search`：无冷却、不消耗精力、自我施放，经 RuleEngine 的 `search_area` 效果同步触发 `SearchRequest`，揭示当前迷雾视野内全部隐藏陷阱与隐藏门（不再限制 5 格半径），并沿用普通玩家回合流程。
+- 底部技能栏扩为 9 格并居中调整控制台布局（生命/精力、技能栏、状态与背包提示互不重叠）；所有角色初始解锁探查并排在武器技能之后：大剑为 8 号键、匕首为 9 号键、空手为 2 号键，同时支持数字键 9 与点击第 9 格。
+- 移除旧左上角「R 探查」按钮、R 键处理与 `oak_search.png`，新增 32×32 RGBA 技能图标 `skill_search.png`；同步更新故事文档与布局、HUD、装备、技能树、图标注册表及橡木洞能力测试。
+
+### 橡木洞地宫入口反馈、石门开启与神造物BOSS
+
+- 影响的文件: `AGENTS.md`, `CHANGELOG.md`, `doc/Story/story.md`, `src/main.lua`, `src/story/prologue.lua`, `src/story/rothenforst_interiors.lua`, `src/core/story_areas.lua`, `src/core/occupancy.lua`, `src/core/rule_engine.lua`, `src/core/greatsword.lua`, `src/core/dagger.lua`, `src/systems/input.lua`, `src/systems/movement.lua`, `src/systems/render.lua`, `src/systems/ai.lua`, `src/systems/inventory_system.lua`, `src/systems/inventory_ui.lua`, `src/ui/story_view.lua`, `src/ui/story_art.lua`, `src/ui/names.lua`, `src/content/areas/oak_hollow/plugin.lua`, `src/assets/story/oak_ground.png`, `src/assets/story/oak_door_open.png` (新建), `src/assets/sprites/oak_godwork.png` (新建), `src/assets/icons/item_oak_seal_scroll.png` (新建), `src/assets/icons/ground/item_oak_seal_scroll.png` (新建), `tests/test_oak_hollow.lua`, `tests/test_story_view.lua`, `tests/test_overworld_runtime.lua`
+- 橡木洞入口新增可点击的树洞入口 `oak_entrance`，点击可直接返回进入时的路线且不额外消耗时间；所有可进出的入口（树洞入口、商店室内出口、红林前哨可进入店铺门面）在鼠标悬停时由 `StoryView.drawDoorwayHighlight` 沿大门贴图边缘绘制深色外描边与 `P.focus` 彩色边框，`View.pointInObject` 的点击热区与悬停边框一致；该规则已写入 `AGENTS.md`。
+- 地宫向北扩展为 40×35，石门移至 (33,14) 并通向新增的神造物石室；探查后显现的石门支持两种开启方式：直接点击攻击 15 次破坏（不显示血量），或找三圣一教堂的阿曼达领取「破坏封印的卷轴」并在石门前使用；开启播放 PixelLab 生成的 9 帧开启动画，完成后门格变为可通行并保留已开启状态。
+- 石门后新增空旷石室与 BOSS「神造物」：400 血、`immobile`、使用 PixelLab 生成的 64×64 大尺寸 sprite，通过 `Actor.footprint={2,2}` 与 3 个 `FootprintBlocker` 实体真实占据 2×2 共四格；输入、移动、规则引擎、巨剑/匕首目标选取、区域快照恢复与 Boss 死亡清理均支持脚印阻挡体归属解析。BOSS 技能暂未实装。
+- 更新橡木洞布局/运行时/探查/美术测试，新增树洞入口离开、15 次攻击破门、阿曼达卷轴发放与石门前使用、神造物 2×2 占格与区域重入恢复、入口悬停边框与热区测试；同步更新 `doc/Story/story.md`。
+
+### 三圣一教堂北墙壁画重绘与对齐
+
+- 影响的文件: `CHANGELOG.md`, `src/main.lua`, `src/assets/church/nave.png`, `src/assets/church/mural_father.png`, `src/assets/church/mural_son.png`, `src/assets/church/mural_spirit.png`, `src/assets/church/stained_glass.png`, `tests/test_church_scene.lua`
+- 重绘北墙六联拱并统一为 96×104 的圆拱石框模块：三联彩窗与圣父、圣子、圣灵三幅壁画顶底对齐、等距排列，圣父像精确居中于教堂中轴，圣子与圣灵依次置于右侧；取消旧版圣子画框偏低、三像宽窄不一与圣灵越界截断的错位布局。
+- 使用 PixelLab 多轮生成筛选后重绘圣像：圣父为双臂向下摊开的基督像；圣子为面向左侧虔诚膜拜的信徒群像；圣灵为衔麦穗、朝左飞向中间的白鸽。三联彩窗改为由蓝到蓝紫、紫罗兰递进的三扇彩色玻璃，砖墙背景按原底图砖缝与配色重新拼合。
+- `src/main.lua` 调整教堂圣所镜头抬升幅度与最低高度，走近祭坛时即可完整框住北墙三圣壁画，并保留墙顶少量暗部余量。
+- 更新 `tests/test_church_scene.lua` 的壁画与彩窗尺寸断言为统一的 96×104。
 
 ### 林地新增 PixelLab 野生动物与待机动画
 

@@ -44,9 +44,16 @@ return function(register)
         assertTrue(plugins.dagger.presentation.buffs.dg_parry_buff.name == "挡反")
         assertTrue(Names.item("weapon_greatsword") == "双手大剑")
         assertTrue(Names.item("weapon_dagger") == "匕首")
+        local scroll = assert(ItemDef.builtin.oak_seal_scroll)
+        assertTrue(Names.item(scroll.id) == scroll.name,
+            "plugin item names come from the active item catalog")
+        assertTrue(Names.ITEM_DESC[scroll.id] == scroll.description,
+            "plugin item descriptions come from the active item catalog")
         assertTrue(Names.actorLabel({prototypeId = "bandit_archer_a"}) == "弓箭土匪")
         assertTrue(Names.actor("mad_blue_wolf") == "狂怒蓝狼",
             "wolf localization should come from its actor prototype")
+        assertTrue(Names.actorLabel({prototypeId = "mad_blue_wolf", displayName = "当前遭遇名"}) == "当前遭遇名",
+            "an encounter Actor displayName overrides prototype fallback labels")
     end)
 
     register("content presentation maps reject duplicate identifiers with owner context", function()

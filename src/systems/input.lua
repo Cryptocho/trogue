@@ -12,10 +12,12 @@ local InputSystem = {
     name = "InputSystem",
     KEY_MOVEMENTS = KeyBuffer.KEY_MOVEMENTS,
     KEY_ABILITIES = KeyBuffer.KEY_ABILITIES,
-    keyBufferWindow = 0.18,
+    keyBufferWindow = 0.06,
     getHotbarAbility = Actions.getHotbarAbility,
     flushKeyBuffer = KeyBuffer.flush,
     processKeyBuffer = KeyBuffer.process,
+    handleKeyReleased = KeyBuffer.release,
+    cancelHeldMovement = KeyBuffer.flush,
     handleMove = Actions.handleMove,
     handleAbility = Targeting.handleAbility,
     _checkWaitControl = Actions.checkWaitControl,
@@ -51,12 +53,7 @@ function InputSystem:init(world)
 end
 
 function InputSystem:update(world, dt)
-    if self.turnSystem and not self.turnSystem:isInputAllowed() then
-        KeyBuffer.flush(self)
-    elseif self.keyBufferTimer > 0 then
-        self.keyBufferTimer = self.keyBufferTimer - dt
-        if self.keyBufferTimer <= 0 then KeyBuffer.process(self) end
-    end
+    KeyBuffer.update(self, dt)
     Navigation.update(self, dt)
 end
 
@@ -74,6 +71,7 @@ end
 
 function InputSystem:setEnabled(enabled)
     self.enabled = enabled
+    if not enabled then self:stopAutoMove() end
 end
 
 function InputSystem:isEnabled()
@@ -81,12 +79,16 @@ function InputSystem:isEnabled()
 end
 
 function InputSystem:handleKey(key, scancode, isrepeat)
-    if not self.enabled then return end
+    if not self.enabled or isrepeat then return end
     if self.showInventoryUI then
-        if key == "escape" or key == "i" then self:toggleInventoryUI() end
+        if key == "escape" or key == "i" then
+            KeyBuffer.flush(self)
+            self:toggleInventoryUI()
+        end
         return
     end
     if key == "i" then
+        KeyBuffer.flush(self)
         self:toggleInventoryUI()
         return
     end
@@ -95,10 +97,31 @@ function InputSystem:handleKey(key, scancode, isrepeat)
         return
     end
 
-    if self.autoMoveActive then self:stopAutoMove() end
-    if self.turnSystem and not self.turnSystem:isInputAllowed() then return end
+    local movement = self.KEY_MOVEMENTS[key]
+    if movement and not self.aimMode then
+        if self.autoMoveActive then
+            self:stopAutoMove()
+            self.canQueueAfterMove = true
+        end
+        KeyBuffer.press(self, key, movement)
+        return
+    end
 
     local abilitySlot = self.KEY_ABILITIES[key]
+    local requestedAbility = abilitySlot and self:getHotbarAbility(abilitySlot)
+    local requestedDefinition = requestedAbility and self.ruleEngine
+        and type(self.ruleEngine.getAbilityDef) == "function"
+        and self.ruleEngine:getAbilityDef(requestedAbility)
+    if requestedDefinition
+        and ((self.autoMoveActive and requestedDefinition.allowDuringAutoMove == false)
+            or (self.aimMode and requestedDefinition.allowDuringAim == false)) then
+        return
+    end
+
+    if self.autoMoveActive then self:stopAutoMove()
+    else KeyBuffer.flush(self) end
+    if self.turnSystem and not self.turnSystem:isInputAllowed() then return end
+
     if self.aimMode then
         local abilityId = abilitySlot and self:getHotbarAbility(abilitySlot)
         if abilityId then
@@ -112,11 +135,6 @@ function InputSystem:handleKey(key, scancode, isrepeat)
         return
     end
 
-    local movement = self.KEY_MOVEMENTS[key]
-    if movement then
-        KeyBuffer.add(self, movement)
-        return
-    end
     local abilityId = abilitySlot and self:getHotbarAbility(abilitySlot)
     if abilityId then
         self:handleAbility(abilityId)

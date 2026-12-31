@@ -287,6 +287,7 @@ function AreaTransitions.arriveStoryArea(game, area, options)
     end
     if not playerPosition then return false, "目标地点落脚格已被占用" end
     AreaMap.finishTransition(game, playerId, playerPosition, state)
+    require("src.runtime.story_runtime").resumeObjectAction(game)
     game._storySceneSignature = StoryPrologue.sceneSignature(game.story) .. "|map=" .. tostring(area)
     game:updateStoryFocus()
     game:playStoryCue("depart")

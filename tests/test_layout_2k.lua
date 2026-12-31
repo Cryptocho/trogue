@@ -136,6 +136,8 @@ return function(register)
 
     register("hotbar cells and their label strip never share pixels", function()
         assertEqual(Layout.HOTBAR.w, 9 * Layout.CELL + 8 * 8, "hotbar width")
+        assertEqual(Layout.HOTBAR.x + Layout.HOTBAR.w / 2, Layout.W / 2,
+            "nine-slot hotbar stays centred on the player")
         for index = 1, 9 do
             local slot = Layout.hotbarSlot(index)
             assertEqual(slot.w, Layout.CELL, "slot size")

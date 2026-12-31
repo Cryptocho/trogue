@@ -57,18 +57,7 @@ function AreaState.restoreEntities(game, state)
         local spawned = game.world:spawn(Clone.clone(components))
         remapped[state.entityIds[index]] = spawned
     end
-    for _, result in ipairs(game.world:query({"FootprintBlocker"})) do
-        local blocker = game.world:getComponent(result.id, "FootprintBlocker")
-        if blocker and blocker.owner ~= nil then
-            local mapped = remapped[blocker.owner]
-            if mapped then
-                blocker.owner = mapped
-            else
-                game.world:despawn(result.id, "orphan_footprint_blocker")
-            end
-        end
-    end
-    game.world:processDespawns()
+    StoryAreas.remapFootprintOwners(game.world, remapped)
     AreaState.remapBuffSources(game, remapped)
     game.bossSpawn = Clone.clone(state.bossSpawn)
     if game.bossSpawn then

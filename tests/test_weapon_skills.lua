@@ -10,6 +10,7 @@ local TurnSystem = require("src.systems.turn")
 local InputSystem = require("src.systems.input")
 local AISystem = require("src.systems.ai")
 local InventorySystem = require("src.systems.inventory_system")
+local Occupancy = require("src.core.occupancy")
 
 local function equal(actual, expected, message)
     if actual ~= expected then
@@ -217,6 +218,49 @@ return function(register)
         equal(escapeModifiers.dodge, 5)
         equal(escapeModifiers.blockChance, 2)
         equal(escapeModifiers.blockPower, 8)
+    end)
+
+    register("Dagger escape range, landing defense and Bloodlust count a footprint owner once", function()
+        local world, _, engine, actor = fixture()
+        local player = actor({
+            player = true, x = 7, y = 7, weapon = "dagger", agility = 5, sensing = 4,
+            abilities = {dg_escape = true, dg_bloodlust = true},
+        })
+        local boss = actor({x = 8, y = 6, strength = 0})
+        world:setComponent(boss, "Actor", {
+            prototypeId = "test_large_enemy",
+            footprint = {width = 2, height = 2, anchorX = 1, anchorY = 1},
+        })
+        Occupancy.addFootprint(world, boss)
+        local bossBuffs = world:getComponent(boss, "Buffs")
+        bossBuffs.activeBuffs.bleeding = {duration = 2}
+
+        local escape = engine.abilities.dg_escape
+        local valid, reason = engine.abilityHooks.dg_escape.validate(engine, {
+            source = player, abilityId = "dg_escape", ability = escape,
+            targetX = 4, targetY = 7,
+        })
+        truthy(valid, reason)
+
+        local used
+        used, reason = engine:tryUseAbility(player, "dg_escape", 8, 7)
+        truthy(used, reason)
+        equal(world:getComponent(player, "Position").x, 8)
+        equal(world:getComponent(player, "Position").y, 7)
+        local escapeModifiers = world:getComponent(player, "Stats").modifiers.dg_escape_buff
+        equal(escapeModifiers.blockChance, 2)
+        equal(escapeModifiers.blockPower, 8)
+
+        local context = {
+            source = player,
+            abilityId = "dg_ambush",
+            ability = engine.abilities.dg_ambush,
+            targets = {boss},
+        }
+        engine.abilityHooks.dg_ambush.prepare(engine, context)
+        equal(context.weaponDamageScale, 1.02)
+        equal(context.critBonus, 0.02,
+            "one multi-cell bleeding actor contributes one Bloodlust stack")
     end)
 
     register("Dagger Step keeps two independent charges and Footwork lasts after the dash", function()

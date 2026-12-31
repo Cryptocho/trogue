@@ -41,8 +41,11 @@ function AreaMap.restoreFog(game, explored, viewRange)
     local fog = game:getSystem("FogOfWar")
     if not fog then return end
     fog:loadMap(terrain.width, terrain.height)
-    if game.currentMapType == "oak_hollow" and game.story
-        and not game.story.oakDoorOpened then
+    local story = game.story
+    local oak = story and story.oak
+    local doorOpened = story
+        and (story.oakDoorOpened == true or oak and oak.opened == true)
+    if game.currentMapType == "oak_hollow" and story and not doorOpened then
         local doorY = 14
         for _, object in ipairs(game.storyScene and game.storyScene.objects or {}) do
             if object.id == "oak_hidden_door" and object.y then

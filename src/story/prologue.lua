@@ -6,6 +6,7 @@ local StoryCommon = require("src.story.common")
 local Invitation = require("src.story.prologue_invitation")
 local Village = require("src.story.prologue_village")
 local Travel = require("src.story.prologue_travel")
+local OakStory = require("src.story.oak_hollow")
 
 local catalog = Content.get()
 local navigation = Travel.create(catalog)
@@ -50,26 +51,6 @@ end
 
 local function closePanel(story)
     story.panel = nil
-end
-
-local function openAmandaDialogue(story)
-    if story.oakDoorOpened then
-        setPanel(story, "dialogue", "阿曼达", "阿曼达", nil,
-            "石门已经打开了？那股沉重的封印气息消散了。地宫深处的神造物，恐怕不会轻易放你离开。",
-            {choice("close", "告辞")}, nil, "amanda_oak_done")
-    else
-        local text = story.oakDoorDiscovered
-            and "你找到了那道被封印的石门？寻常刀剑只能一点点凿开它。把这张卷轴带去，站在石门前展开，封印便会碎裂。"
-            or "橡木洞地宫深处若有被封印的石门，寻常办法打不开。把这张破坏封印的卷轴带去，发现石门后站在门前展开，封印便会碎裂。"
-        local accept = choice("amanda_scroll", "收下卷轴")
-        accept.onChoose = function() return {type = "oak_scroll_grant"} end
-        setPanel(story, "dialogue", "破坏封印的卷轴", "阿曼达", nil, text,
-            {accept, choice("close", "告辞")},
-            nil, "amanda_oak_scroll")
-    end
-    if story.panel then
-        story.panel.inspectArt = {image = "church/amanda", scale = 5}
-    end
 end
 
 local function showSelection(story)
@@ -117,11 +98,7 @@ function Story.create()
         elderScriptureTold = false,
         wolfTrailKnown = false,
         wolfDefeated = false,
-        oakDoorDiscovered = false,
-        oakDoorHits = 0,
-        oakDoorOpened = false,
-        oakScrollGranted = false,
-        oakScrollUsed = false,
+        oak = OakStory.createState(),
         journalEntries = {},
 
         pendingTravelCostMinutes = nil,
@@ -174,18 +151,14 @@ end
 
 function Story:interact(id)
     if type(id) ~= "string" or self.panel ~= nil or self.phase == "departed" then return nil end
+    if id == "amanda" and self.area == "church" then
+        OakStory.interactAmanda(self)
+        return nil
+    end
     if openPluginInteraction(self, id) then return nil end
 
     local neutral = self.neutralUnits and self.neutralUnits[id]
     if neutral and (neutral.dead or neutral.hostile) then return nil end
-
-    if id == "amanda" and self.area == "church" then
-        openAmandaDialogue(self)
-        return nil
-    end
-    if id == "oak_entrance" and self.area == "oak_hollow" then
-        return {type = "exit_oak_hollow"}
-    end
 
     if RothenforstInteriors.isInterior(self.area) then
         return RothenforstInteriors.interact(self, id)
@@ -364,13 +337,12 @@ function Story:summary()
         end
     else
         local area = contentAreas[self.area]
-        if self.area == "oak_hollow" and self.oakDoorOpened then
-            objectiveParts[#objectiveParts + 1] = "石门后的石室中盘踞着神造物。"
-        elseif self.area == "oak_hollow" and self.oakDoorDiscovered then
-            objectiveParts[#objectiveParts + 1] =
-                "点击攻击石门将其凿开，或去三圣一教堂找阿曼达要破坏封印的卷轴。"
-        elseif area and area.objective then
-            objectiveParts[#objectiveParts + 1] = area.objective
+        local objective = area and area.objective
+        if area and type(area.objectiveFor) == "function" then
+            objective = area.objectiveFor(self) or objective
+        end
+        if objective then
+            objectiveParts[#objectiveParts + 1] = objective
         else
             local objective = Timber.objective(self)
             if objective then objectiveParts[#objectiveParts + 1] = objective end

@@ -14,7 +14,6 @@ Names.ITEM = {
     consumable_energy_potion = "能量药水", equipment_leather_armor = "皮甲",
     equipment_iron_helmet = "铁盔", equipment_chainmail = "锁子甲",
     quest_solby_letter = "索尔比的书信",
-    oak_seal_scroll = "破坏封印的卷轴",
 }
 Names.ITEM_DESC = {
     weapon_iron_sword = "均衡可靠的铁剑，剑刃宽厚。",
@@ -25,12 +24,11 @@ Names.ITEM_DESC = {
     consumable_bandage = "止血包扎用的干净布条，可处理流血。",
     consumable_health_potion = "小瓶治疗药剂，可快速恢复生命。",
     consumable_energy_potion = "提神的药剂，可恢复少量精力。",
-    oak_seal_scroll = "在橡木洞的石门前使用，可破坏封印。",
 }
 Names.RARITY = {common = "普通", uncommon = "精良", rare = "稀有"}
 Names.ACTOR = {
     rat = "巨鼠", goblin = "哥布林", orc = "兽人", soul = "游魂", guard = "守卫",
-    mad_blue_wolf = "狂怒蓝狼", player = "佣兵", oak_godwork = "神造物",
+    player = "佣兵",
 }
 Names.BUFF = {
     bleeding = "流血", stunned = "眩晕", confused = "困惑", shield = "护盾",
@@ -62,6 +60,12 @@ end
 for id, name in pairs(Presentation.collect(catalog.plugins, "itemNames")) do
     Names.ITEM[id] = name
 end
+for id, definition in pairs(catalog.items or {}) do
+    if Names.ITEM[id] == nil and definition.name then Names.ITEM[id] = definition.name end
+    if Names.ITEM_DESC[id] == nil and definition.description then
+        Names.ITEM_DESC[id] = definition.description
+    end
+end
 local weaponBuffs = Presentation.collect(catalog.plugins, "buffs")
 for id, buff in pairs(weaponBuffs) do
     Names.BUFF[id] = buff.name
@@ -91,14 +95,16 @@ end
 
 function Names.item(id) return Names.ITEM[id] or "物品" end
 function Names.actorLabel(actor)
-    if type(actor) == "string" then return Names.actor(actor) end
+    if type(actor) == "string" then
+        local prototype = prototypeActor(actor)
+        if prototype and prototype.displayName then return prototype.displayName end
+        return Names.ACTOR[actor] or "敌人"
+    end
     if type(actor) ~= "table" then return "敌人" end
     local id = actor.prototypeId or actor.id
     return Names.ACTOR[id] or actor.displayName or (prototypeActor(id) or {}).displayName or "敌人"
 end
-function Names.actor(id)
-    return Names.ACTOR[id] or Names.actorLabel(prototypeActor(id)) or "敌人"
-end
+function Names.actor(id) return Names.actorLabel(id) end
 function Names.buff(id) return Names.BUFF[id] or "状态" end
 
 -- Immediate threats precede stance companions and permanent passives. Preserve
@@ -130,7 +136,7 @@ end
 function Names.itemInfo(def)
     if not def then return "" end
     if def.type == "quest" then
-        return def.description or Names.ITEM_DESC[def.id] or ""
+        return def.description or ""
     end
     local weapon = WeaponDef.builtin[def.weaponId]
     if weapon then

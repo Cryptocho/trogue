@@ -127,8 +127,7 @@ function InventorySystem:_setMainHandWeapon(entityId, weaponId)
     self.world:setComponent(entityId, "Weapon", {weaponId = weaponId or "fists"})
     local ability = self.world:getComponent(entityId, "Ability")
     if ability and type(ability.abilities) == "table" then
-        local hotbar = SkillTrees.hotbar(weaponId, ability.abilities)
-        ability.hotbar = hotbar or {"basic_attack", "search"}
+        ability.hotbar = SkillTrees.hotbar(weaponId, ability.abilities)
     end
 
     if ruleEngine and type(ruleEngine.applyPassiveAbilities) == "function" then
@@ -157,11 +156,6 @@ function InventorySystem:initializePlayerLoadout(entityId, loadout)
         if type(abilityId) ~= "string" then return false end
     end
     if inv._starterLoadoutInitialized then return true end
-    local ability = self.world:getComponent(entityId, "Ability")
-    if ability then
-        ability.abilities = ability.abilities or {}
-        ability.abilities.search = true
-    end
 
     local staged = stageInventory(inv)
     staged.gridCols = loadout.gridCols or staged.gridCols
@@ -204,10 +198,10 @@ function InventorySystem:initializePlayerLoadout(entityId, loadout)
     end
 
     local ability = self.world:getComponent(entityId, "Ability")
-    if ability and loadout.abilities then
+    if ability then
         local abilities = cloneDefinition(ability.abilities or {})
         if type(abilities) ~= "table" then return false end
-        for abilityId, unlocked in pairs(loadout.abilities) do
+        for abilityId, unlocked in pairs(loadout.abilities or {}) do
             if type(abilityId) ~= "string" then return false end
             if unlocked then abilities[abilityId] = true end
         end

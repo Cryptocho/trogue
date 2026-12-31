@@ -22,6 +22,13 @@ function RuntimeInput.storyOverlayBlocksWorld(game)
     )
 end
 
+function RuntimeInput.cancelMovement(game)
+    local input = game.inputSystem
+    if not input then return end
+    if input.stopAutoMove then input:stopAutoMove()
+    elseif input.cancelHeldMovement then input:cancelHeldMovement() end
+end
+
 function RuntimeInput.canWorldInput(game)
     if not RuntimeInput.isGameplayAllowed(game)
         or RuntimeInput.storyOverlayBlocksWorld(game) then

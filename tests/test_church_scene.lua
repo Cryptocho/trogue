@@ -47,6 +47,17 @@ local function fixture()
 end
 
 return function(register)
+    register("church camera eases north for the mural wall and stays inside the nave", function()
+        local Church = fixture()
+        assert(Church.adjustCameraY(20) == 20, "south and central camera positions stay unchanged")
+        assert(Church.adjustCameraY(25) == 25, "the camera stays unchanged beyond the easing range")
+        local camera = {x = 25, y = 9}
+        camera.y = Church.adjustCameraY(camera.y)
+        assert(camera.x == 25 and math.abs(camera.y - 3.654) < 0.000001,
+            "the mural lift uses the upstream eased camera at (25,9)")
+        assert(Church.adjustCameraY(2) == 3.25, "the camera never passes beyond the mural framing")
+    end)
+
     register("Three Saints church map is a symmetric 49x35 interior with clear tested approaches", function()
         local rows = MapGenerator.generateMap("church", 30, 32)
         assert(#rows == 35 and #rows[1] == 49)

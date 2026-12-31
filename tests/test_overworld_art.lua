@@ -1,6 +1,6 @@
 -- Isolate the LÖVE draw calls and image cache without replacing the live systems.
 local function fixture()
-    local draws, runs = {}, {}
+    local draws, runs, events = {}, {}, {}
     local color, clipping, shader
     local g = {}
     function g.newImage(path)
@@ -21,13 +21,18 @@ local function fixture()
         return {send = function(self, key, ...) self[key] = {...} end}
     end
     function g.setShader(value) shader = value end
-    function g.rectangle(_, x, y, w) runs[#runs + 1] = {x = x, y = y, w = w} end
+    function g.rectangle(mode, x, y, w, h)
+        runs[#runs + 1] = {x = x, y = y, w = w}
+        events[#events + 1] = {kind = 'rectangle', mode = mode, x = x, y = y, w = w, h = h}
+    end
     function g.draw(image, ...)
         local args = {...}
-        if type(args[1]) == 'table' then table.remove(args, 1) end
+        local quad = type(args[1]) == 'table' and table.remove(args, 1) or nil
         draws[#draws + 1] = {path = image.path, x = args[1], y = args[2],
             scale = args[4], pivotX = args[6], pivotY = args[7], color = color,
+            frame = quad and quad.x / quad.w,
             mask = clipping and runs, holes = shader and shader.holes}
+        events[#events + 1] = {kind = 'draw', path = image.path, x = args[1], y = args[2]}
     end
     local function plate(path)
         local data = g.newImage(path)
@@ -58,7 +63,7 @@ local function fixture()
     return art, draws, load('src.systems.map_renderer'),
         load('src.systems.map_renderer.forest'),
         load('src.systems.map_renderer.village'),
-        load('src.systems.map_renderer.church')
+        load('src.systems.map_renderer.church'), events
 end
 
 return function(register)
@@ -184,7 +189,8 @@ return function(register)
         assert(#draws == 1 and draws[1].path == 'assets/rothenforst/interior_blacksmith.png'
             and draws[1].x == -120 and draws[1].y == -64)
         local count = #draws
-        art.drawObject(game, {id = 'interior_exit', art = 'interior_exit', x = 8, y = 16}, 0, 0)
+        art.drawObject(game, {id = 'interior_exit', art = 'interior_exit', x = 8, y = 16,
+            visual = {baked = true}}, 0, 0)
         assert(#draws == count, 'the painted doorway needs no overlay sprite')
         art.drawObject(game, {id = 'shopkeeper', art = 'shop_blacksmith', x = 10, y = 8}, 0, 0)
         local keeper = draws[#draws]
@@ -222,10 +228,131 @@ return function(register)
             story = {area = 'test_area', storyClock = 0, timber = {}},
         }, {
             id = 'local_body', art = 'oak_body', x = 4, y = 5,
-            visual = {scale = 3, fogOpacity = true, shadow = false},
+            visual = {scale = 3, fogOpacity = true,
+                shadow = {width = 64, height = 20, offsetY = -4, alpha = 0.82}},
         }, 0, 0, {getFogAlpha = function() return 0.5 end})
         local sprite = draws[#draws]
         assert(sprite.color.alpha == 0.5 and sprite.color.light == 1,
             'fog modulates opacity, not brightness, as before the generic draw path')
+        assert(draws[#draws - 1].path == 'assets/story/bloom.png'
+            and draws[#draws - 1].color.alpha == 0.41,
+            'the Oak body contact shadow comes from its authored visual metadata')
+    end)
+
+    register('metadata-driven stone door animation follows its matching story action', function()
+        local art, draws = fixture()
+        local game = {
+            currentMapType = 'oak_hollow',
+            story = {area = 'oak_hollow', storyClock = 0, timber = {}},
+            storyAction = {action = 'oak_door_open', doorId = 'oak_hidden_door',
+                elapsed = 0, duration = 0.9},
+        }
+        local door = {
+            id = 'oak_hidden_door', art = 'oak_door', x = 8, y = 9,
+            visual = {scale = 5, shadow = false,
+                openAnimation = {image = 'oak_door_open', frames = 9}},
+            opened = false,
+        }
+        art.drawObject(game, door, 0, 0)
+        assert(draws[#draws].path == 'assets/story/oak_door_open.png'
+            and draws[#draws].frame == 0, 'the matching action starts at its first cel')
+        game.storyAction.elapsed = 0.45
+        art.drawObject(game, door, 0, 0)
+        assert(draws[#draws].frame == 4, 'elapsed action progress selects the middle cel')
+        local playerBehindDoor = {{x = 112, y = 112, w = 16, h = 32, row = 8}}
+        art.drawObject(game, door, 0, 0, nil, playerBehindDoor)
+        assert(draws[#draws].frame == 4 and draws[#draws].color.alpha < 1
+            and draws[#draws].color.alpha > 0,
+            'the protected actor behind the door stays visible through the intact animated cel')
+        game.storyAction.doorId = 'another_door'
+        art.drawObject(game, door, 0, 0)
+        assert(draws[#draws].path == 'assets/story/oak_door.png'
+            and draws[#draws].frame == nil, 'a different door action cannot animate this object')
+        door.opened = true
+        art.drawObject(game, door, 0, 0)
+        assert(draws[#draws].path == 'assets/story/oak_door_open.png'
+            and draws[#draws].frame == 8 and draws[#draws].color.alpha == 1,
+            'opened metadata pins the intact final animation cel')
+        art.drawObject(game, door, 0, 0, nil, playerBehindDoor)
+        assert(draws[#draws].frame == 8 and draws[#draws].color.alpha < 1
+            and draws[#draws].color.alpha > 0,
+            'foreground protection also reveals an actor behind the final open frame')
+        door.visual.baked = true
+        local bakedCount = #draws
+        art.drawObject(game, door, 0, 0)
+        assert(#draws == bakedCount, 'baked visuals do not add a duplicate sprite')
+    end)
+
+    register('hidden ground art reveals generically before fog and disappears on discovery', function()
+        local art, draws, _, _, _, _, events = fixture()
+        local door = {
+            id = 'authored_hidden_wall', x = 33, y = 14, hidden = true,
+            visual = {hiddenGround = 'oak_seal_wall'},
+        }
+        local game = {
+            story = {area = 'oak_hollow'},
+            storyScene = {objects = {door}},
+        }
+        local function reset()
+            while #draws > 0 do table.remove(draws) end
+            while #events > 0 do table.remove(events) end
+        end
+        local function hiddenWall()
+            for _, draw in ipairs(draws) do
+                if draw.path == 'assets/story/oak_seal_wall.png' then return draw end
+            end
+        end
+
+        art.drawGround(game, 0, 0, nil)
+        local wall = assert(hiddenWall(), 'hidden metadata overlays its ground plate')
+        assert(wall.x == 520 and wall.y == 224 and wall.scale == 1,
+            'hidden ground uses the tile-feet anchor and native world-pixel scale')
+
+        door.hidden = false
+        reset()
+        art.drawGround(game, 0, 0, nil)
+        assert(not hiddenWall(), 'revealed scene objects remove their hidden ground art')
+
+        door.hidden = true
+        door.opening = true
+        reset()
+        art.drawGround(game, 0, 0, nil)
+        assert(not hiddenWall(),
+            'the sealed-wall patch is removed throughout the opening animation')
+
+        door.opening = false
+        door.opened = true
+        reset()
+        art.drawGround(game, 0, 0, nil)
+        assert(not hiddenWall(),
+            'an open arch never keeps the sealed-wall patch behind its faded frame')
+
+        door.opened = false
+        reset()
+        local sawDoorFog = false
+        local fog = {getFogAlpha = function(_, x, y)
+            if x == 33 and y == 14 then
+                sawDoorFog = true
+                return 0.5
+            end
+            return 0
+        end}
+        art.drawGround(game, 0, 0, fog)
+        assert(hiddenWall(), 'fog does not suppress authored hidden art before its mask')
+        local wallOrder, fogOrder
+        for index, event in ipairs(events) do
+            if event.kind == 'draw' and event.path == 'assets/story/oak_seal_wall.png' then
+                wallOrder = index
+            elseif event.kind == 'rectangle' and event.mode == 'fill'
+                and event.x == 512 and event.y == 208 and event.w == 16 and event.h == 16 then
+                fogOrder = index
+            end
+        end
+        assert(sawDoorFog and wallOrder and fogOrder and wallOrder < fogOrder,
+            'the hidden patch is drawn before fog darkens the door tile')
+        door.hidden = false
+        reset()
+        art.drawGround(game, 0, 0, fog)
+        assert(not hiddenWall(), 'fogged scenes also remove the patch after discovery')
     end)
 end

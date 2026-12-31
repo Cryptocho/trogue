@@ -17,6 +17,7 @@ function Keyboard.install(game, love, RuntimeInput)
     local function keypressed(key, scancode, isrepeat)
         if key == "f1" then
             if isrepeat then return end
+            RuntimeInput.cancelMovement(game)
             if game.devOverlay then
                 if game.devOverlay:isOpen() then game.devOverlay:close()
                 else game.devOverlay:open() end
@@ -24,6 +25,7 @@ function Keyboard.install(game, love, RuntimeInput)
             return
         end
         local target = RuntimeInput.activeTarget(game)
+        if target ~= "world" then RuntimeInput.cancelMovement(game) end
         if target == "dev" then
             if isrepeat then return end
             local entry = game.devOverlay:keypressed(key)
@@ -129,14 +131,23 @@ function Keyboard.install(game, love, RuntimeInput)
                 end
                 return
             end
-            if key == "j" then game:openStoryJournal(); return end
+            if key == "j" then
+                game:openStoryJournal()
+                return
+            end
             if key == "f" then
+                RuntimeInput.cancelMovement(game)
                 game:updateStoryFocus()
                 if game.storyFocus then game:interactStoryObject(game.storyFocus.id) end
                 return
             end
         end
-        if game.story and not canWorldInput() then return end
+        if game.story and not canWorldInput() then
+            local movementKey = game.inputSystem and game.inputSystem.KEY_MOVEMENTS[key]
+            local turnLockOnly = movementKey and RuntimeInput.isGameplayAllowed(game)
+                and not RuntimeInput.storyOverlayBlocksWorld(game)
+            if not turnLockOnly then return end
+        end
         if key == "k" then
             game:openCharacterModal()
             return
@@ -145,6 +156,11 @@ function Keyboard.install(game, love, RuntimeInput)
     end
 
     local function keyreleased(key)
+        if RuntimeInput.activeTarget(game) ~= "world" then
+            RuntimeInput.cancelMovement(game)
+        elseif game.inputSystem and game.inputSystem.handleKeyReleased then
+            game.inputSystem:handleKeyReleased(key)
+        end
         if key == "tab" or key == "i" then
             game["_down_" .. key] = false
         elseif key == "p" then
@@ -152,8 +168,14 @@ function Keyboard.install(game, love, RuntimeInput)
         end
     end
 
+    local function focus(focused)
+        if focused then return end
+        RuntimeInput.cancelMovement(game)
+    end
+
     love.keypressed = keypressed
     love.keyreleased = keyreleased
+    love.focus = focus
 end
 
 return Keyboard

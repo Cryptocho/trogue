@@ -23,11 +23,15 @@ The camp is an available destination and encounter, not a finished questline. Th
 
 ### 橡木洞 — the hollow oak
 
-From the camp, the player can travel to the hollow oak and return to Thorsby. The tree is just the entrance: vines trail into the first chamber, then give way to a stone dungeon. A dozen 游魂 roam its rooms and narrow passages.
+The map journey from Thorsby camp to the hollow oak takes two hours each way. The tree is the entrance: vines trail into the first chamber, then give way to a stone dungeon. Clicking the trunk's doorway from inside returns the player to the route they came from without adding travel time. A dozen 游魂 roam the rooms and narrow passages.
 
 A dropped hatchet and a bundle deeper inside are clues for 林间低语. Three dead villagers can be searched for random level 1–2 equipment and 0–20 G each. One randomly chosen body also holds the quest item 索尔比的书信. Returning does not reroll loot or revive enemies. Low-tier valuables and the elder's quest resolution are deferred.
 
-Every starting character has the active skill 探查. It reveals nearby concealed traps and a hidden stone door. Discoveries persist across visits. The door cannot be opened yet.
+Every starting character has the active skill 探查. It appears after the weapon skills in the bottom hotbar (8 with a greatsword, 9 with daggers, 2 unarmed) and can be used by key or mouse. It costs one normal turn, no energy and has no cooldown. It reveals all concealed traps and the hidden stone door currently in sight, with no five-tile limit. The four spike traps deal 12 damage when stepped on; revealing them does not disarm them.
+
+Once revealed, the stone door can be broken with 15 attacks without showing a health bar. Alternatively, Amanda (阿曼达) at 三圣一教堂 offers the seal-breaking scroll (破坏封印的卷轴) even before the player finds the door. Use it from the backpack while standing next to the revealed, still-sealed door. Either method plays an opening animation before the doorway becomes passable. Discoveries and the door's progress persist across visits.
+
+The chamber beyond contains 神造物, an immobile boss with 400 HP that occupies four tiles in a 2×2 footprint. Its special abilities are not yet implemented.
 
 ## M5.1 — A voice among the ruins
 

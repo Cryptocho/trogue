@@ -9,9 +9,6 @@ local CutsceneView = require('src.ui.story_cutscene')
 local RothenforstInteriors = require('src.story.rothenforst_interiors')
 local P = Skin.PAL
 local View = {hitTest = Layout.hitTest, target = Layout.target}
-View.pickObject = ObjectView.pickObject
-View.doorwayRect = ObjectView.doorwayRect
-View.drawDoorwayHighlight = ObjectView.drawDoorwayHighlight
 local floor = math.floor
 local lines = Skin.wrap
 local art = Skin.drawArt
@@ -321,6 +318,8 @@ end
 
 local views = {selection = selection, map = AtlasView.draw, journal = journal, note = note, ending = ending}
 
+-- Colored outline around the actual doorway texture when the pointer is over
+-- any enter/exit entrance. Drawn in logical screen space above the world.
 function View.draw(game)
     if game.storyIntro and game.storyIntro.phase == 'dispatch' then
         CutsceneView.drawScreen(game)

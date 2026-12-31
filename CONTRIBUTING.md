@@ -9,6 +9,7 @@ Git 能自动合并，不代表注册不会冲突：插件 ID 和各类已注册
 参考[橡木洞插件](src/content/areas/oak_hollow/plugin.lua)。在自己的 `buildScene` 里放物件；用 `scene.objectLabels = true` 开启名称牌，给可互动的物件设 `interactive = true` 和 `label`，再按物件 ID 写同一区域的 `interactions`。物件 ID 只需在当前场景唯一，另一处区域可以用同名 ID。
 
 - **素材和热区**：`object.art` 填 `src/assets/story/` 下不带 `.png` 的路径，可用区域子目录。`object.visual` 可设 `scale`、`fogOpacity = true`（迷雾中以透明度淡出）和 `shadow = false` 或 `{width, height, offsetY, alpha}`。`visual.pick = {x, y, w, h}` 是相对物件屏幕锚点的 2K 画布像素矩形，不是地图碰撞范围。
+- **可进出的门洞**：给入口物件设 `entrance = true`，用 `object.visual.pick` 圈住贴图上的门洞，而不是整幢建筑。由 [`story_object_view.lua`](src/ui/story_object_view.lua) 复用同一矩形做门洞点击热区和悬停边框；边框沿门洞画深色外描边与 `P.focus` 彩色内线，不另加文字。橡木洞树洞、店铺室内出口、红林前哨的铁匠铺、裁缝铺与武器店门面都沿用各自的美术与锚点。隐藏或不在视野内的入口不响应点击或悬停；石门打开后若不再可互动，也不应命中。新增入口时覆盖边框内外的点击与悬停，以及入口不可交互时的行为。
 - **搜查和面板**：需要先探查的物件用 `hidden = true` 和 `object.searchReveal = {label, unit, cue}`，让通用探查揭示物件并反馈。`interactions[物件ID]` 写 `text`；`inspect`（默认）和 `dialogue` 面板可用 `inspectArt = {image, scale}` 配图，`note` 不接受该字段。面板有角色肖像时优先显示肖像；`image` 与 `art` 用同样的素材路径。
 - **选项和结算**：在 `onChoose(story, option, ctx)` 里通过 `ctx.scene` 读写本次场景，需反馈时打开结果面板（原面板已关闭），用 `ctx.playCue(id)` 播放已有音效。`ctx.giveItems(ids)` 一次发齐，返回 `true, 物品定义列表`；失败时背包不变，返回 `false` 和 `no_space`（空间不足）、`unknown_item`（未知物品）或 `unavailable`（背包不可用）。失败时只提示，成功后再结算金币、标记领取。
 

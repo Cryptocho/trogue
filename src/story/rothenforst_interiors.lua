@@ -163,6 +163,7 @@ function Interiors.buildScene(areaId)
                 art = "interior_exit",
                 x = 8,
                 y = DOOR_ROW,
+                visual = {baked = true, pick = {x = -48, y = -48, w = 196, h = 104}},
                 solid = false,
                 interactive = true,
                 entrance = true,

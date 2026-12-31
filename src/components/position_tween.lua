@@ -9,6 +9,7 @@ local function createPositionTween()
         visualX = 0,
         visualY = 0,
         clock   = 0,
+        motionType = "forced",
     }
 end
 return createPositionTween

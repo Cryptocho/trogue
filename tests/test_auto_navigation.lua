@@ -117,7 +117,8 @@ return function(register)
         input:startAutoMove(route, f.playerId)
         local player = f.world:getComponent(f.playerId, "Position")
         assertEqual(player.x, 3)
-        assertEqual(player.y, 2)
+        assertEqual(player.y, 3,
+            "the player route prefers one direction change even when that uses extra diagonals")
         assertTrue(input.autoMoveActive)
 
         endEnemyTurn(f)
@@ -127,7 +128,7 @@ return function(register)
             "auto-walk stops before taking another step toward the visible enemy")
         assertEqual(input.autoMoveStopReason, "enemy")
         assertEqual(player.x, 3)
-        assertEqual(player.y, 2)
+        assertEqual(player.y, 3)
     end)
 
     register("no-fog enemy visibility matches the all-visible click policy", function()

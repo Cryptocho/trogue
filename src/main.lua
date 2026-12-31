@@ -110,7 +110,6 @@ function game:cancelWorldInput()
     if self.inputSystem then
         self.inputSystem:cancelAim()
         self.inputSystem:stopAutoMove()
-        self.inputSystem:flushKeyBuffer()
     end
     self.pendingStoryInteraction = nil
     self.selectedAbility = nil

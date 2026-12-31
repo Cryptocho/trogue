@@ -17,7 +17,7 @@ local InventoryUI = {
 }
 
 local function isUsableStoryItem(def)
-    if not def or type(def.tags) ~= "table" then return false end
+    if not def or def.type ~= ItemDef.ItemType.QUEST or type(def.tags) ~= "table" then return false end
     for _, tag in ipairs(def.tags) do
         if tag == "usable" then return true end
     end

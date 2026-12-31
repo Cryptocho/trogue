@@ -179,4 +179,30 @@ return function(register)
         RenderSystem.drawSingleEntity(renderer, list[1], 0, 0, fog)
         assertEqual(drawn, 1)
     end)
+
+    register("Renderable offsets move only drawn coordinates for actors and tweens", function()
+        local world = require("src.core.ecs").createWorld()
+        local actor = world:spawn({
+            Actor = {},
+            Position = {x = 33, y = 6},
+            Renderable = {renderOffsetX = -0.5, renderOffsetY = 0.25},
+        })
+
+        local list = RenderSystem.getEntityPositions({}, world)
+        assertEqual(list[1].logicX, 33)
+        assertEqual(list[1].logicY, 6)
+        assertEqual(list[1].renderX, 32.5)
+        assertEqual(list[1].renderY, 6.25)
+        assertEqual(world:getComponent(actor, "Position").x, 33)
+        assertEqual(world:getComponent(actor, "Position").y, 6)
+
+        world:addComponent(actor, "PositionTween", {
+            active = true, visualX = 32.75, visualY = 5.5,
+        })
+        list = RenderSystem.getEntityPositions({}, world)
+        assertEqual(list[1].logicX, 33, "logical position remains the occupied anchor")
+        assertEqual(list[1].logicY, 6)
+        assertEqual(list[1].renderX, 32.25, "sprite offset follows the tweened visual position")
+        assertEqual(list[1].renderY, 5.75)
+    end)
 end

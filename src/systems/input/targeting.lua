@@ -104,7 +104,15 @@ function Targeting.handleAimClick(input, x, y)
             local hasTarget = false
             for _, tile in ipairs(area) do
                 local entities = input.world:getSpatialHash():getAt(tile.x, tile.y)
-                if entities and #entities > 0 then hasTarget = true; break end
+                for _, entityId in ipairs(entities or {}) do
+                    local owner = ownerOf(input.world, entityId)
+                    if input.world:hasComponent(owner, "Stats")
+                        and not input.world:hasComponent(owner, "ShouldDespawn") then
+                        hasTarget = true
+                        break
+                    end
+                end
+                if hasTarget then break end
             end
             if not hasTarget then Targeting.cancel(input); return end
         end
@@ -120,38 +128,26 @@ function Targeting.cancel(input)
 end
 
 function Targeting.getHoveredEntityAt(input, x, y)
-    local entities = input.world:getSpatialHash():getAt(x, y)
-    if entities then
+    local entities = input.world:getSpatialHash():getAt(x, y) or {}
+    local function find(predicate)
+        local seen = {}
         for _, entityId in ipairs(entities) do
             local owner = ownerOf(input.world, entityId)
-            if input.world:hasComponent(owner, "Actor")
-                and not input.world:hasComponent(owner, "Player") then
-                return owner
+            if not seen[owner] then
+                seen[owner] = true
+                if not input.world:hasComponent(owner, "ShouldDespawn") and predicate(owner) then
+                    return owner
+                end
             end
         end
+        return nil
     end
 
-    local actors = input.world:query({"Position", "Actor"})
-
-    local npcs = input.world:query({"Position", "Npc"})
-    for _, result in ipairs(npcs) do
-        local pos = result.components.Position
-        if pos and pos.x == x and pos.y == y then return result.id end
-    end
-
-    local items = input.world:query({"Position", "InventoryItem"})
-    for _, result in ipairs(items) do
-        local pos = result.components.Position
-        if pos and pos.x == x and pos.y == y then return result.id end
-    end
-
-    for _, result in ipairs(actors) do
-        local pos = result.components.Position
-        if result.components.Player and pos and pos.x == x and pos.y == y then
-            return result.id
-        end
-    end
-    return nil
+    return find(function(id)
+        return input.world:hasComponent(id, "Actor") and not input.world:hasComponent(id, "Player")
+    end) or find(function(id) return input.world:hasComponent(id, "Npc") end)
+        or find(function(id) return input.world:hasComponent(id, "InventoryItem") end)
+        or find(function(id) return input.world:hasComponent(id, "Player") end)
 end
 
 function Targeting.getHoveredTarget(input, screenX, screenY, fogOfWar)

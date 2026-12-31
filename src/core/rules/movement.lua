@@ -1,6 +1,7 @@
 local EffectDef = require("src.data.definitions.effect")
 local Terrain = require("src.core.terrain")
-local tileHasBlocker = require("src.core.occupancy").tileHasBlocker
+local Occupancy = require("src.core.occupancy")
+local tileHasBlocker = Occupancy.tileHasBlocker
 
 local function create(deps)
     local _ruleEngineProcessKnockback, _ruleEngineRelocateEntity
@@ -9,6 +10,8 @@ local function create(deps)
         options = options or {}
         local position = self.world.components.Position and self.world.components.Position[entityId]
         if not position then return false, "Entity has no Position component" end
+        local actor = self.world:getComponent(entityId, "Actor")
+        if actor and actor.immobile == true then return false, "Target is immobile" end
         if x < 1 or y < 1 then return false, "Target out of bounds" end
         local terrain = Terrain.get(self.world)
         if terrain then
@@ -38,6 +41,11 @@ local function create(deps)
         local targetPos = self.world.components.Position and self.world.components.Position[targetId]
         local sourcePos = self.world.components.Position and self.world.components.Position[data.source]
         if not targetPos or not sourcePos then return end
+        local actor = self.world:getComponent(targetId, "Actor")
+        if actor and actor.immobile == true then
+            data.result.success, data.result.reason = false, "immobile"
+            return
+        end
 
         local resistance = targetStats and targetStats.computed.controlResistance or 0
         local chance = (data.chance == nil and 1 or data.chance)

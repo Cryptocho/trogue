@@ -1,39 +1,44 @@
 -- Concrete runtime event listeners installed for each newly built run.
 local RuntimeEvents = {}
+local Occupancy = require("src.core.occupancy")
+local StoryObjectActions = require("src.runtime.story_object_actions")
 
 local function registerRunEvents(game)
     local events = game.events
+    local pendingSearches = {}
     events:on("EntityDied", function(data)
         if not data or not data.entity then return end
-        for _, result in ipairs(game.world:query({"FootprintBlocker"})) do
-            local blocker = result.components.FootprintBlocker
-            if blocker and blocker.owner == data.entity then
-                game.world:despawn(result.id, "footprint_owner_died")
-            end
-        end
+        Occupancy.removeFootprint(game.world, data.entity)
         game.ruleEngine:removePassiveAbilities(data.entity)
         game.world:despawn(data.entity, "death")
     end, 5000)
     events:on("StoryItemUseRequest", function(data)
-        if game.handleStoryItemUse then return game:handleStoryItemUse(data) end
-        return require("src.runtime.story_interaction").handleStoryItemUse(game, data)
+        StoryObjectActions.handleItemUseRequest(game, data)
     end, 0)
-    -- Resolve after the player turn's PlayerTurnEnd work so deadline relayouts
-    -- rebuild the scene before search reads it.
     events:on("SearchRequest", function(data)
-        game._pendingSearchRequest = data
+        if type(data) ~= "table" or data.castId == nil then
+            require("src.runtime.story_interaction").handleSearchRequest(game, data)
+            return
+        end
+        local source = data.source
+        local turn = game.turnSystem
+        if source and game.world:hasComponent(source, "Player")
+            and turn and not turn:isInputAllowed() then
+            local result = data.result or {}
+            data.result = result
+            result.success = false
+            result.reason = "当前不是你的行动阶段。"
+            return
+        end
+        pendingSearches[data.castId] = data
     end, 0)
     events:on("AbilityUsed", function(data)
-        if not data or data.abilityId ~= "search" then return end
-        local pending = game._pendingSearchRequest
-        game._pendingSearchRequest = nil
-        if not pending then return end
-        if game.handleSearchRequest then return game:handleSearchRequest(pending) end
-        return require("src.runtime.story_interaction").handleSearchRequest(game, pending)
-    end, 200)
-    events:on("AbilityUseFailed", function(data)
-        if data and data.abilityId == "search" then game._pendingSearchRequest = nil end
-    end, 200)
+        local request = data and data.castId ~= nil and pendingSearches[data.castId]
+        if request then
+            pendingSearches[data.castId] = nil
+            require("src.runtime.story_interaction").handleSearchRequest(game, request)
+        end
+    end, 50)
 
     events:on("AbilityUsed", function(data)
         if data and data.abilityId then print("Used ability: " .. data.abilityId) end
@@ -48,6 +53,7 @@ local function registerRunEvents(game)
     if not game.story then return end
     game._storyAbilityStarts = {}
     require("src.story.forest").attach(game)
+    require("src.story.oak_hollow").attach(game)
     events:on("PlayerTurnEnd", function()
         if not game.story or not game.story.advanceTurn then return end
         local wasPresent = game.story.omiPresent

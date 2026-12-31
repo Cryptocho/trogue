@@ -1,6 +1,7 @@
 -- Story clock, opening choreography, actor actions and audio timing.
 local StoryRuntime = {}
 local IntroCutscene = require("src.story.intro_cutscene")
+local StoryObjectActions = require("src.runtime.story_object_actions")
 
 function StoryRuntime.update(game, dt)
     game.storyClock = (game.storyClock or 0) + dt
@@ -12,17 +13,31 @@ function StoryRuntime.update(game, dt)
     if game.storyAction then
         local action = game.storyAction
         action.elapsed = math.min(action.duration, action.elapsed + dt)
+        local actionObject = action.doorId and StoryObjectActions.find(game.storyScene, action.doorId)
+        if actionObject and actionObject.openingAction then
+            actionObject.openingAction.elapsed = action.elapsed
+        end
         if action.elapsed >= action.duration then
-            if action.action == "oak_door_open" and game.finishOakDoorOpen then
-                game:finishOakDoorOpen(action)
-            elseif action.action == "pounce" and action.entity then
+            if action.action == "pounce" and action.entity then
                 local position = game.world and game.world:getComponent(action.entity, "Position")
                 if position then game:_resetPositionTween(action.entity, position) end
             end
             game.storyAction = nil
+            if actionObject and type(actionObject.onActionComplete) == "function" then
+                local completed = StoryObjectActions.complete(game, action, actionObject)
+                if completed then
+                    StoryObjectActions.saveScene(game)
+                    if game.refreshStoryScene then game:refreshStoryScene(true) end
+                    if game.updateStoryFocus then game:updateStoryFocus() end
+                end
+            end
         end
     end
     if game.storyAudio and game.storyAudio.update then game.storyAudio:update(game, dt) end
+end
+
+function StoryRuntime.resumeObjectAction(game)
+    return StoryObjectActions.resume(game)
 end
 
 function StoryRuntime.syncNeutralUnits(game)

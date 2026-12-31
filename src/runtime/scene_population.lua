@@ -1,6 +1,7 @@
 local StoryNeutralUnits = require("src.story.neutral_units")
 local Thorsby = require("src.data.thorsby")
 local Viewport = require("src.ui.viewport")
+local Occupancy = require("src.core.occupancy")
 
 local ScenePopulation = {}
 
@@ -29,34 +30,16 @@ end
 function ScenePopulation.spawnStoryActors(prototypes, spawns)
     local spawned = {}
     local soulIndex = 0
-    local world = prototypes and prototypes.world
     for _, spawn in ipairs(spawns or {}) do
         local typeId = spawn.type or spawn.id
         if typeId and spawn.x and spawn.y then
             local entityId = prototypes:spawn(typeId, {Position = {x = spawn.x, y = spawn.y}})
             if not entityId then error("Unable to spawn story actor: " .. tostring(typeId)) end
-            local actor = world and world:getComponent(entityId, "Actor")
+            Occupancy.addFootprint(prototypes.world, entityId)
             if typeId == "soul" then
                 soulIndex = soulIndex + 1
+                local actor = prototypes.world:getComponent(entityId, "Actor")
                 if actor then actor.soulVariant = (soulIndex - 1) % 3 + 1 end
-            end
-            local footprint = actor and actor.footprint
-            if type(footprint) == "table" then
-                local width = footprint.width or 1
-                local height = footprint.height or 1
-                local anchorX, anchorY = footprint.anchorX or 0, footprint.anchorY or 0
-                for dy = 0, height - 1 do
-                    for dx = 0, width - 1 do
-                        local offsetX, offsetY = dx - anchorX, dy - anchorY
-                        if offsetX ~= 0 or offsetY ~= 0 then
-                            world:spawn({
-                                Position = {x = spawn.x + offsetX, y = spawn.y + offsetY},
-                                Solid = {},
-                                FootprintBlocker = {owner = entityId},
-                            })
-                        end
-                    end
-                end
             end
             spawned[#spawned + 1] = entityId
         end

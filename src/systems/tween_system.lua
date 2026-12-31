@@ -32,17 +32,18 @@ function TweenSystem:update(world, dt)
         local pt = posTweens[entityId]
         if not pt then goto continue end
 
+        local duration = pt.motionType == "walk" and Config.WALK_DURATION or Config.MOVE_DURATION
         local elapsed = (pt.clock or 0) + dt
         local finished = false
 
-        if elapsed >= Config.MOVE_DURATION then
-            elapsed = Config.MOVE_DURATION
+        if elapsed >= duration then
+            elapsed = duration
             finished = true
         end
 
-        -- outQuad easing in [0..1]
-        local t = elapsed / Config.MOVE_DURATION
-        local easedT = easeOutQuad(t)
+        -- Ordinary player walking is linear; forced motion keeps its easing.
+        local t = elapsed / duration
+        local easedT = pt.motionType == "walk" and t or easeOutQuad(t)
 
         pt.visualX = pt.startX + (pt.targetX - pt.startX) * easedT
         pt.visualY = pt.startY + (pt.targetY - pt.startY) * easedT
@@ -60,7 +61,7 @@ function TweenSystem:update(world, dt)
 end
 
 -- Start a tween for an entity whose Position has already been updated
-function TweenSystem:startTween(entityId, startX, startY)
+function TweenSystem:startTween(entityId, startX, startY, motionType)
     local posComp = self.world.components.Position
     if not posComp or not posComp[entityId] then return end
 
@@ -84,6 +85,7 @@ function TweenSystem:startTween(entityId, startX, startY)
     pt.visualX = startX
     pt.visualY = startY
     pt.clock   = 0
+    pt.motionType = motionType or "forced"
 end
 
 return TweenSystem

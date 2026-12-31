@@ -1,7 +1,6 @@
 local worldScale = require("src.ui.viewport").WORLD_SCALE
-
+local OakStory = require("src.story.oak_hollow")
 local DOOR_X, DOOR_Y = 33, 14
-local DOOR_HITS_REQUIRED = 15
 
 local function buildMap(opened)
     local width, height = 40, 35
@@ -175,16 +174,42 @@ end
 
 local function buildScene(story)
     local loot = makeBodyLoot()
-    local discovered = story ~= nil and story.oakDoorDiscovered == true
-    local opened = story ~= nil and story.oakDoorOpened == true
-    local hits = story and tonumber(story.oakDoorHits) or 0
+    local oak = story and OakStory.state(story) or nil
+    local discovered = oak ~= nil and oak.discovered == true
+    local opened = oak ~= nil and oak.opened == true
+    local hits = oak and tonumber(oak.hits) or 0
+    local door = {
+        id = "oak_hidden_door", art = "oak_door", x = DOOR_X, y = DOOR_Y,
+        visual = {
+            scale = 5,
+            fogOpacity = true,
+            shadow = false,
+            pick = {x = -80, y = -120, w = 160, h = 160},
+            hiddenGround = "oak_seal_wall",
+            openAnimation = {image = "oak_door_open", frames = 9},
+        },
+        drawWidth = 32, drawHeight = 32,
+        solid = false, interactive = not opened, hidden = not opened and not discovered,
+        discovered = discovered or opened, opened = opened,
+        hits = hits, hitsRequired = OakStory.requiredDoorHits, door = true,
+        label = "石门",
+        searchReveal = {label = "石门", unit = "道", cue = "door"},
+    }
+    for name, callback in pairs(OakStory.doorCallbacks()) do door[name] = callback end
     return {
         mapData = buildMap(opened),
         spawn = {x = 8, y = 28},
         objectLabels = true,
         objects = {
             {id = "oak_entrance", art = "oak_entrance", x = 4, y = 28,
-                solid = false, interactive = true, entrance = true, label = "树洞入口"},
+                visual = {baked = true, pick = {x = -300, y = -240, w = 260, h = 280}},
+                solid = false, interactive = true, entrance = true, label = "树洞入口",
+                onInteract = function(currentStory)
+                    return {
+                        type = "return_story_area",
+                        area = currentStory.sideReturnArea or "village",
+                    }
+                end},
             {id = "hatchet", art = "oak_hatchet", x = 5, y = 30,
                 visual = {scale = 2},
                 solid = false, interactive = true, label = "伐木斧"},
@@ -194,23 +219,7 @@ local function buildScene(story)
             bodyObject("oak_body_1", 1, 8, 18, loot),
             bodyObject("oak_body_2", 2, 18, 22, loot),
             bodyObject("oak_body_3", 3, 32, 17, loot),
-            {
-                id = "oak_hidden_door", art = "oak_door", x = DOOR_X, y = DOOR_Y,
-                visual = {
-                    scale = 5,
-                    fogOpacity = true,
-                    shadow = false,
-                    pick = {x = -80, y = -120, w = 160, h = 160},
-                },
-                drawWidth = 32, drawHeight = 32,
-                solid = false, interactive = not opened,
-                hidden = not opened and not discovered,
-                discovered = discovered or opened,
-                opened = opened,
-                hits = hits, hitsRequired = DOOR_HITS_REQUIRED, door = true,
-                label = "石门",
-                searchReveal = {label = "石门", unit = "道", cue = "door"},
-            },
+            door,
         },
         traps = {
             {x = 11, y = 30, damage = 12, art = "oak_trap"},
@@ -247,6 +256,7 @@ return {
             },
             Actor = {
                 prototypeId = "oak_godwork", displayName = "神造物", xpReward = 0,
+                isBoss = true,
                 immobile = true,
                 footprint = {width = 2, height = 2, anchorX = 1, anchorY = 1},
             },
@@ -294,6 +304,7 @@ return {
             travelCosts = {village = 2 * 60},
             isKnown = function(story) return story.phase == "camp" end,
             objective = "搜查村民遗物，留意地宫陷阱与隐蔽线索。",
+            objectiveFor = OakStory.objective,
             buildScene = buildScene,
             ground = {image = "oak_ground"},
             interactions = {

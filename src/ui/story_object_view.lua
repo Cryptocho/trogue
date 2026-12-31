@@ -10,7 +10,8 @@ local floor = math.floor
 local art = Skin.drawArt
 
 local function labelsEnabled(game)
-    local area = game.story.area
+    local area = game.story and game.story.area
+    if not area then return false end
     return game.currentMapType == 'overworld' or area == 'village' or area == 'church'
         or RothenforstInteriors.isInterior(area)
         or (game.storyScene and game.storyScene.objectLabels == true)
@@ -23,9 +24,11 @@ local function objectPlate(game, obj, includeStatic, isVisible)
     if obj.art == 'fire' then return end
     if isVisible == false or not obj.label then return end
 
+    local font = Skin.getFont(21)
+    if not font then return end
     local x = floor(1280 + (obj.x - game.lastCameraX) * 80)
     local y = floor(720 + (obj.y - game.lastCameraY) * 80) - 103
-    local w = Skin.getFont(21):getWidth(obj.label) + 36
+    local w = font:getWidth(obj.label) + 36
     -- No tag over a player's head, the console, or the clock and objectives.
     if math.abs(x - 1280) <= (w + 80) / 2 and math.abs(y - 700) <= 83 then return end
     if y < 10 or y >= 1278 or x <= w / 2 or x >= 2560 - w / 2 then return end
@@ -34,7 +37,7 @@ local function objectPlate(game, obj, includeStatic, isVisible)
 end
 
 local function visible(game, obj)
-    if game.currentMapType ~= 'overworld' and game.story.area == 'village'
+    if game.currentMapType ~= 'overworld' and game.story and game.story.area == 'village'
         and not (game.storyScene and game.storyScene.objectLabels) then return true end
     local fog = game.getSystem and game:getSystem('FogOfWar')
     if not fog then return true end
@@ -42,41 +45,26 @@ local function visible(game, obj)
     return not fog.getFogAlpha or fog:getFogAlpha(obj.x, obj.y) < 1
 end
 
--- Larger and taller interactive props accept clicks on their visible body,
--- not just the one-tile anchor or the nameplate above it.
-local function isEntranceObject(game, obj)
-    if not obj then return false end
-    if obj.id == 'oak_entrance' or obj.id == 'interior_exit' or obj.entrance == true then
-        return true
-    end
-    return game and game.story and game.story.area == 'rothenforst'
-        and RothenforstInteriors.areaForBuilding(obj.id) ~= nil
-end
+local function isEntranceObject(obj) return obj.entrance == true end
 
 local function doorwayRect(game, obj)
-    if not game or not obj or not game.lastCameraX or not game.lastCameraY then return nil end
+    if not isEntranceObject(obj) then return nil end
+    if not game.lastCameraX or not game.lastCameraY then return nil end
     local cx = floor(1280 + (obj.x - game.lastCameraX) * 80)
     local cy = floor(720 + (obj.y - game.lastCameraY) * 80)
-    if obj.id == 'oak_entrance' then
-        return {x = cx - 300, y = cy - 240, w = 260, h = 280}
-    elseif obj.id == 'interior_exit' then
-        return {x = cx - 48, y = cy - 48, w = 196, h = 104}
-    elseif isEntranceObject(game, obj) then
-        -- Rothenforst shopfronts are bottom-centre anchored; their painted
-        -- wooden door occupies the lower middle of the facade.
-        local fy = cy + 40
-        return {x = cx - 65, y = fy - 150, w = 145, h = 155}
+    local pick = obj.visual and obj.visual.pick
+    if pick then
+        return {x = cx + pick.x, y = cy + pick.y, w = pick.w, h = pick.h}
     end
     return nil
 end
 
-ObjectView.doorwayRect = doorwayRect
-
 local function pointInObject(game, obj, x, y)
     if not x or not y or not game.lastCameraX or not game.lastCameraY then return false end
     if not obj.interactive then return false end
-    local doorway = doorwayRect(game, obj)
-    if doorway then return Layout.contains(doorway, x, y) end
+    if isEntranceObject(obj) then
+        return Layout.contains(doorwayRect(game, obj), x, y)
+    end
     local cx = floor(1280 + (obj.x - game.lastCameraX) * 80)
     local cy = floor(720 + (obj.y - game.lastCameraY) * 80)
     local pick = obj.visual and obj.visual.pick
@@ -88,17 +76,60 @@ local function pointInObject(game, obj, x, y)
 end
 
 function ObjectView.pickObject(game, x, y)
-    if not game.storyScene or not game.lastCameraX or not game.lastCameraY or Layout.aiming(game) then return end
+    if not game.storyScene or not game.lastCameraX or not game.lastCameraY or Layout.aiming(game)
+        or game.storyAction or game.shopSession
+        or (game.devOverlay and game.devOverlay:isOpen()) then return end
     for _, obj in ipairs(game.storyScene.objects) do
         if obj.interactive and not obj.hidden and visible(game, obj) then
-            if Layout.contains(objectPlate(game, obj, false, true), x, y) then return obj.id end
+            if not isEntranceObject(obj)
+                and Layout.contains(objectPlate(game, obj, false, true), x, y) then
+                return obj.id
+            end
             if pointInObject(game, obj, x, y) then return obj.id end
         end
     end
 end
 
+ObjectView.doorwayRect = doorwayRect
+
+function ObjectView.drawDoorwayHighlight(game, mouseX, mouseY, pointerBlocked)
+    if pointerBlocked or not mouseX or not mouseY then return false end
+    if not game or not game.story or not game.storyScene then return false end
+    if game.story.panel or game.inventoryVisible then return false end
+    if game.storyAction or game.shopSession then return false end
+    if game.devOverlay and game.devOverlay:isOpen() then return false end
+    if game.characterModal and game.characterModal:isOpen() then return false end
+    if game.gameState and game.gameState ~= "playing" then return false end
+    if game.storyIntro and game.storyIntro.phase ~= "ready" then return false end
+    if Layout.aiming(game) or not game.lastCameraX or not game.lastCameraY then return false end
+
+    for _, obj in ipairs(game.storyScene.objects or {}) do
+        if obj.interactive and not obj.hidden and isEntranceObject(obj)
+            and visible(game, obj) then
+            local r = doorwayRect(game, obj)
+            if r and mouseX >= r.x and mouseX < r.x + r.w
+                and mouseY >= r.y and mouseY < r.y + r.h then
+                local g = love.graphics
+                local pulse = 0.5 + 0.5 * math.sin((game.storyClock or 0) * 5)
+                g.push("all")
+                g.setLineWidth(8)
+                g.setColor(0.01, 0.02, 0.04, 0.9)
+                g.rectangle("line", r.x, r.y, r.w, r.h, 8, 8)
+                g.setLineWidth(3)
+                g.setColor(P.focus[1], P.focus[2], P.focus[3], 0.82 + 0.18 * pulse)
+                g.rectangle("line", r.x, r.y, r.w, r.h, 8, 8)
+                g.pop()
+                return true
+            end
+        end
+    end
+    return false
+end
+
 function ObjectView.drawNameplates(game, mx, my)
-    if not labelsEnabled(game) or not game.lastCameraX or not game.storyScene then return end
+    if not labelsEnabled(game) or not game.lastCameraX or not game.storyScene
+        or game.storyAction or game.shopSession
+        or (game.devOverlay and game.devOverlay:isOpen()) then return end
     if game.story.area == 'church' then
         local map, fog = game:getSystem('MapRenderer'), game:getSystem('FogOfWar')
         local exit = map and map.exitPos
@@ -118,8 +149,8 @@ function ObjectView.drawNameplates(game, mx, my)
         if r then
             local interactive = obj.interactive == true
             local close = interactive and game.storyFocus and game.storyFocus.id == obj.id
-            local hover = interactive
-                and (Layout.contains(r, mx, my) or pointInObject(game, obj, mx, my))
+            local hover = interactive and (pointInObject(game, obj, mx, my)
+                or (not isEntranceObject(obj) and Layout.contains(r, mx, my)))
             Skin.drawSoftPlate(r.x, r.y, r.w, r.h, hover and 1 or (interactive and 0.81 or 0.62))
             if hover or close then art('dart', r.x - 17, r.y + 6, 1) end
             Skin.text(love.graphics, obj.label, r.x, r.y + 10, r.w, 21,
@@ -209,43 +240,6 @@ function ObjectView.drawMoveHints(game, mouseX, mouseY, pointerBlocked)
         end
     end
     g.pop()
-end
-
--- Colored outline around the actual doorway texture when the pointer is over
--- any enter/exit entrance. Drawn in logical screen space above the world.
-function ObjectView.drawDoorwayHighlight(game, mouseX, mouseY, pointerBlocked)
-    if pointerBlocked or not mouseX or not mouseY then return false end
-    if not game or not game.story or not game.storyScene then return false end
-    if game.story.panel or game.inventoryVisible then return false end
-    if game.characterModal and game.characterModal:isOpen() then return false end
-    if game.gameState and game.gameState ~= 'playing' then return false end
-    if game.storyIntro and game.storyIntro.phase ~= 'ready' then return false end
-    if Layout.aiming(game) then return false end
-    if not game.lastCameraX or not game.lastCameraY then return false end
-    local fog = game.getSystem and game:getSystem('FogOfWar')
-    for _, obj in ipairs(game.storyScene.objects or {}) do
-        if not obj.hidden and isEntranceObject(game, obj) then
-            local r = doorwayRect(game, obj)
-            if r and mouseX >= r.x and mouseX < r.x + r.w
-                and mouseY >= r.y and mouseY < r.y + r.h then
-                if fog and fog.isVisible and not fog:isVisible(obj.x, obj.y) then
-                    return false
-                end
-                local g = love.graphics
-                local pulse = 0.5 + 0.5 * math.sin((game.storyClock or 0) * 5)
-                g.push('all')
-                g.setLineWidth(8)
-                g.setColor(0.01, 0.02, 0.04, 0.9)
-                g.rectangle('line', r.x, r.y, r.w, r.h, 8, 8)
-                g.setLineWidth(3)
-                g.setColor(P.focus[1], P.focus[2], P.focus[3], 0.82 + 0.18 * pulse)
-                g.rectangle('line', r.x, r.y, r.w, r.h, 8, 8)
-                g.pop()
-                return true
-            end
-        end
-    end
-    return false
 end
 
 return ObjectView

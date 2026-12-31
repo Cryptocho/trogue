@@ -262,13 +262,14 @@ local function create(deps)
                 entityId = entry.entity or entry.id or entry.target
                 if not entityId and entry.x and entry.y then
                     for _, nearbyId in ipairs(spatialHash:getAt(entry.x, entry.y) or {}) do
-                        nearbyId = ownerOf(self.world, nearbyId)
-                        if self.world.components.Stats and self.world.components.Stats[nearbyId] then
-                            found[nearbyId] = true
+                        local owner = ownerOf(self.world, nearbyId)
+                        if self.world.components.Stats and self.world.components.Stats[owner] then
+                            found[owner] = true
                         end
                     end
                 end
             end
+            if entityId then entityId = ownerOf(self.world, entityId) end
             if entityId and self.world.components.Stats and self.world.components.Stats[entityId] then
                 found[entityId] = true
             end
@@ -477,18 +478,32 @@ local function create(deps)
         context.terrain = terrain
         local mapW = terrain and terrain.width or context.mapWidth or 0
         local mapH = terrain and terrain.height or context.mapHeight or 0
+        local originX, originY = position.x, position.y
         if ability.rangeFunc then
-            local validTiles = ability.rangeFunc(position.x, position.y, targetX, targetY, mapW, mapH)
-            local inRange = false
-            for _, tile in ipairs(validTiles or {}) do
-                if tile.x == targetX and tile.y == targetY then inRange = true break end
+            local function inRangeFrom(x, y)
+                for _, tile in ipairs(ability.rangeFunc(x, y, targetX, targetY, mapW, mapH) or {}) do
+                    if tile.x == targetX and tile.y == targetY then return true end
+                end
+                return false
+            end
+            local inRange = inRangeFrom(originX, originY)
+            if not inRange then
+                for _, cell in ipairs(Occupancy.occupiedCells(self.world, context.source)) do
+                    if cell.x ~= position.x or cell.y ~= position.y then
+                        if inRangeFrom(cell.x, cell.y) then
+                            originX, originY, inRange = cell.x, cell.y, true
+                            break
+                        end
+                    end
+                end
             end
             if not inRange then return nil, "Target out of range" end
         end
 
+        context.originX, context.originY = originX, originY
         local tiles
         if ability.effectAreaFunc then
-            tiles = ability.effectAreaFunc(position.x, position.y, targetX, targetY, mapW, mapH)
+            tiles = ability.effectAreaFunc(originX, originY, targetX, targetY, mapW, mapH)
         else
             tiles = {{x = targetX, y = targetY}}
         end
@@ -500,10 +515,10 @@ local function create(deps)
         for _, tile in ipairs(tiles or {}) do
             if Coordinates.hasLineOfSight(targetX, targetY, tile.x, tile.y, isSolid) then
                 for _, targetId in ipairs(spatialHash:getAt(tile.x, tile.y) or {}) do
-                    targetId = ownerOf(self.world, targetId)
-                    if self.world.components.Stats and self.world.components.Stats[targetId]
-                        and (targetId ~= context.source or ability.targetType == AbilityDef.TargetType.SELF) then
-                        targets[targetId] = true
+                    local owner = ownerOf(self.world, targetId)
+                    if self.world.components.Stats and self.world.components.Stats[owner]
+                        and (owner ~= context.source or ability.targetType == AbilityDef.TargetType.SELF) then
+                        targets[owner] = true
                     end
                 end
             end
@@ -662,6 +677,7 @@ local function create(deps)
             return result
         elseif effect.type == EffectDef.Type.SEARCH then
             result.success = true
+            request.target = targetId or sourceId
             if self.events then self.events:emit("SearchRequest", request) end
             return result
         end

@@ -83,20 +83,31 @@ local function hostilesAt(world, source, x, y)
     return found
 end
 
-local function adjacentBleedingCount(world, source)
-    local pos = position(world, source)
-    if not pos then return 0 end
-    local count = 0
+local function adjacentHostiles(world, source, pos)
+    local found, seen = {}, {}
     for dy = -1, 1 do
         for dx = -1, 1 do
             if dx ~= 0 or dy ~= 0 then
                 for _, target in ipairs(hostilesAt(world, source, pos.x + dx, pos.y + dy)) do
-                    local buffs = component(world, target, "Buffs")
-                    if buffs and buffs.activeBuffs and buffs.activeBuffs.bleeding then
-                        count = math.min(5, count + 1)
+                    if not seen[target] then
+                        seen[target] = true
+                        found[#found + 1] = target
                     end
                 end
             end
+        end
+    end
+    return found
+end
+
+local function adjacentBleedingCount(world, source)
+    local pos = position(world, source)
+    if not pos then return 0 end
+    local count = 0
+    for _, target in ipairs(adjacentHostiles(world, source, pos)) do
+        local buffs = component(world, target, "Buffs")
+        if buffs and buffs.activeBuffs and buffs.activeBuffs.bleeding then
+            count = math.min(5, count + 1)
         end
     end
     return count
@@ -208,14 +219,7 @@ local function validateDaggerEscape(engine, ctx)
     local terrain = terrainFor(engine.world, ctx)
     local tx, ty = ctx.targetX, ctx.targetY
     if not pos or not inBounds(terrain, tx, ty) then return false, "落点无效" end
-    local closeEnemies = 0
-    for dy = -1, 1 do
-        for dx = -1, 1 do
-            if dx ~= 0 or dy ~= 0 then
-                closeEnemies = closeEnemies + #hostilesAt(engine.world, source, pos.x + dx, pos.y + dy)
-            end
-        end
-    end
+    local closeEnemies = #adjacentHostiles(engine.world, source, pos)
     local maxRange = 4 - closeEnemies
     local actualRange = distance(pos.x, pos.y, tx, ty)
     if actualRange < 1 or actualRange > maxRange then return false, "附近敌人限制了跃迁距离" end
@@ -268,16 +272,7 @@ local function applyDaggerEscapeBuff(engine, ctx)
     local agility = stats and stats.base and stats.base.agility or 0
     local sensing = stats and stats.base and stats.base.sensing or 0
     local pos = position(engine.world, source)
-    local enemies = 0
-    if pos then
-        for dy = -1, 1 do
-            for dx = -1, 1 do
-                if dx ~= 0 or dy ~= 0 then
-                    enemies = enemies + #hostilesAt(engine.world, source, pos.x + dx, pos.y + dy)
-                end
-            end
-        end
-    end
+    local enemies = pos and #adjacentHostiles(engine.world, source, pos) or 0
     requestBuff(engine, source, source, "dg_escape_buff", 2, {
         dodge = agility,
         blockChance = enemies * sensing * 0.5,

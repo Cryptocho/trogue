@@ -127,6 +127,33 @@ local function travel(game, area)
     return false
 end
 
+local function returnStoryArea(game, area)
+    local story = game.story
+    if not story or type(area) ~= "string" or area == "" or area == story.area then return false end
+    if story.sideReturnArea and story.sideReturnArea ~= area then return false end
+
+    local priorArea = story.pendingTravelArea
+    local priorCost = story.pendingTravelCostMinutes
+    local priorFrom = story.pendingTravelFrom
+    if priorArea ~= nil and priorArea ~= area then return false end
+    local staged = priorArea == nil and story.sideReturnArea == nil
+    if staged then
+        story.pendingTravelArea = area
+        story.pendingTravelCostMinutes = 0
+        story.pendingTravelFrom = story.area
+    end
+    local arrived, reason = AreaTransitions.arriveStoryArea(game, area)
+    if not arrived and staged and game.story then
+        game.story.pendingTravelArea = priorArea
+        game.story.pendingTravelCostMinutes = priorCost
+        game.story.pendingTravelFrom = priorFrom
+    end
+    if not arrived and reason and game.combatFeedback and game.combatFeedback.addLog then
+        game.combatFeedback:addLog("暂时无法返回原路。")
+    end
+    return arrived
+end
+
 function StoryCommands.handle(game, command)
     if type(command) ~= "table" then return false end
     if command.type == "survivor" then return game:startStorySurvivor(command.id) end
@@ -136,8 +163,7 @@ function StoryCommands.handle(game, command)
     if command.type == "rest" then return restAtService(game, command) end
     if command.type == "drink_well" then return drinkWell(game, command) end
     if command.type == "attack_story_unit" then return attackStoryUnit(game, command.id) end
-    if command.type == "exit_oak_hollow" then return game:exitOakHollow() end
-    if command.type == "oak_scroll_grant" then return game:grantOakScroll() end
+    if command.type == "return_story_area" then return returnStoryArea(game, command.area) end
     if command.type == "church_portal" then return AreaTransitions.enterChurchPortal(game) end
     if command.type == "travel" then return travel(game, command.area) end
     if command.type == "depart" then

@@ -149,14 +149,13 @@ return {
             chance = 0.5,
         }),
 
-        -- Utility search: the runtime reveals visible traps and hidden doors
-        -- on the synchronous SearchRequest event.
         search_area = createEffectDefinition({
             id = "search_area",
-            name = "Search",
-            description = "Reveals traps and hidden doors within the current field of view",
+            name = "探查",
+            description = "揭示当前视野内的陷阱与隐藏门。",
             type = EffectType.SEARCH,
         }),
+
         -- Basic weapon attacks; damage scales with the equipped weapon.
         weapon_attack_damage = createEffectDefinition({
             id = "weapon_attack_damage",

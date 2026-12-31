@@ -235,6 +235,22 @@ return function(register)
         end)
     end)
 
+    register("Amanda dialogue uses the matching church portrait art", function()
+        withPanelView(function(draw)
+            local game = {
+                story = {panel = {
+                    kind = "dialogue", context = "amanda_oak_scroll",
+                    title = "破坏封印的卷轴", speaker = "阿曼达", text = "带上这张卷轴。",
+                    inspectArt = {image = "church/amanda", scale = 5},
+                    choices = {{id = "close", label = "告辞"}}, selected = 1,
+                }},
+            }
+            local _, imageCalls = draw(game)
+            assert(imageCalls[1].name == "church/amanda",
+                "Amanda's dialogue portrait comes from inspectArt metadata")
+        end)
+    end)
+
     register("travel panels delegate their atlas and route drawing to the map view", function()
         withPanelView(function(draw)
             local game = {
@@ -265,8 +281,10 @@ return function(register)
     register("entry and exit doorways outline their gate texture on hover and stay clickable", function()
         local modules = {
             "src.ui.skin", "src.ui.story_images", "src.ui.story_layout", "src.ui.world_map",
+            "src.ui.story_draw", "src.ui.story_atlas_view", "src.ui.story_object_view",
+            "src.story.rothenforst_interiors", "src.story.merchant_stock",
             "src.ui.viewport", "src.ui.names", "src.ui.story_cutscene", "src.core.content",
-            "src.config", "src.ui.layout_2k", "src.ui.story_object_view", "src.ui.story_view",
+            "src.config", "src.ui.layout_2k",
         }
         local previous = {}
         local previousLove = rawget(_G, "love")
@@ -303,16 +321,9 @@ return function(register)
             ["src.core.content"] = {get = function() return {areas = {}} end},
             ["src.config"] = {},
             ["src.ui.layout_2k"] = {},
-            ["src.story.rothenforst_interiors"] = {
-                isInterior = function() return false end,
-                areaForBuilding = function(id)
-                    return id == "blacksmith" and "rothenforst_blacksmith" or nil
-                end,
-            },
         }
         for name, module in pairs(stubs) do package.loaded[name] = module end
         package.loaded["src.ui.story_object_view"] = nil
-        package.loaded["src.ui.story_view"] = nil
         _G.love = {
             graphics = {
                 push = function() end,
@@ -330,9 +341,10 @@ return function(register)
         }
 
         local ok, err = pcall(function()
-            local view = require("src.ui.story_view")
+            local view = require("src.ui.story_object_view")
             local fog = {isVisible = function() return true end}
             local entrance = {id = "oak_entrance", art = "oak_entrance", x = 4, y = 28,
+                visual = {baked = true, pick = {x = -300, y = -240, w = 260, h = 280}},
                 interactive = true, entrance = true, label = "树洞入口"}
             local door = {id = "oak_hidden_door", art = "oak_door", x = 33, y = 14,
                 interactive = true, hidden = false, label = "石门"}
@@ -363,11 +375,17 @@ return function(register)
             assert(#rects == drawn, "blocked pointer draws no doorway border")
             assert(view.drawDoorwayHighlight(game, 1300, 500, false) == false,
                 "hovering outside an entrance draws no doorway border")
+            entrance.hidden = true
+            assert(view.pickObject(game, 1000, 500) == nil
+                and view.drawDoorwayHighlight(game, 1000, 500, false) == false,
+                "hidden entrances cannot be picked or highlighted")
+            entrance.hidden = false
 
             game.currentMapType = "rothenforst_blacksmith"
             game.story.area = "rothenforst_blacksmith"
             game.lastCameraX, game.lastCameraY = 8, 16
             local exit = {id = "interior_exit", art = "interior_exit", x = 8, y = 16,
+                visual = {baked = true, pick = {x = -48, y = -48, w = 196, h = 104}},
                 interactive = true, entrance = true, label = "离开"}
             game.storyScene = {objects = {exit}}
             assert(view.pickObject(game, 1280, 720) == "interior_exit",
@@ -379,8 +397,13 @@ return function(register)
             game.story.area = "rothenforst"
             game.lastCameraX, game.lastCameraY = 322, 23
             local shop = {id = "blacksmith", art = "blacksmith", x = 322, y = 23,
-                interactive = true, label = "铁匠铺"}
+                visual = {pick = {x = -65, y = -110, w = 145, h = 155}},
+                interactive = true, entrance = true, label = "铁匠铺"}
             game.storyScene = {objects = {shop}}
+            local shopDoor = assert(view.doorwayRect(game, shop))
+            assert(shopDoor.x == 1215 and shopDoor.y == 610
+                and shopDoor.w == 145 and shopDoor.h == 155,
+                "the shopfront uses its authored metadata rectangle")
             assert(view.pickObject(game, 1280, 720) == "blacksmith",
                 "the enterable Rothenforst shop door is clickable")
             assert(view.drawDoorwayHighlight(game, 1280, 720, false) == true,
