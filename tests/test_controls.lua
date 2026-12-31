@@ -1222,6 +1222,7 @@ return function(register)
         assertEqual(tween.startX, 2, "first animation starts at the original tile")
         assertEqual(tween.startY, 2)
         assertPlayerCameraLock(f, "first keyboard frame")
+        f.inputSystem:handleKeyReleased("q")
 
         f.tweenSystem:update(f.world, Config.MOVE_DURATION / 2)
         local interruptedX, interruptedY = tween.visualX, tween.visualY
@@ -1240,6 +1241,7 @@ return function(register)
         assertEqual(tween.visualX, interruptedX, "interruption has no first-frame sprite snap")
         assertEqual(tween.visualY, interruptedY)
         assertPlayerCameraLock(f, "interrupted first frame")
+        f.inputSystem:handleKeyReleased("d")
 
         f.tweenSystem:update(f.world, Config.MOVE_DURATION / 3)
         assertPlayerCameraLock(f, "interrupted movement midpoint")

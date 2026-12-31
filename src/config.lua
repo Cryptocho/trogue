@@ -9,5 +9,5 @@ return {
     TILES_PER_ROW = 8,
 
     -- Animation
-    MOVE_DURATION = 0.12,  -- seconds for a single tile move
+    MOVE_DURATION = 0.15,  -- seconds for a single tile move
 }

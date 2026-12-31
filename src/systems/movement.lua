@@ -69,6 +69,7 @@ function MovementSystem:onMoveAttempt(data)
     local newX = pos.x + dx
     local newY = pos.y + dy
     local targetEntity = self:getEntityAt(newX, newY)
+    local forcedMovement = false
 
     -- A hostile actor bump becomes a basic attack, not a collision or movement.
     if data.isPlayer and targetEntity
@@ -102,6 +103,7 @@ function MovementSystem:onMoveAttempt(data)
         })
         if result and result.outcome == "stumble"
             and result.stumbleX and result.stumbleY then
+            forcedMovement = true
             newX = result.stumbleX
             newY = result.stumbleY
             dx = newX - pos.x
@@ -165,7 +167,9 @@ function MovementSystem:onMoveAttempt(data)
     local oldX, oldY = pos.x, pos.y
     self.world:setComponent(entity, "Position", {x = newX, y = newY})
     if self.tweenSystem then
-        self.tweenSystem:startTween(entity, oldX, oldY)
+        local singleStep = math.max(math.abs(dx), math.abs(dy)) == 1
+        self.tweenSystem:startTween(entity, oldX, oldY,
+            data.isPlayer and singleStep and not forcedMovement and "walk" or "forced")
     end
     if self.events then
         self.events:emit("MoveSucceeded", {

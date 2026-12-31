@@ -49,6 +49,7 @@ function Pointer.install(game, love, RuntimeInput)
         x, y = Viewport.mouseToLogical(x, y, love.graphics)
         if not x then return end
         local target = RuntimeInput.activeTarget(game)
+        if target ~= "world" then RuntimeInput.cancelMovement(game) end
         if target == "dev" then
             local entry = game.devOverlay:mousepressed(x, y, button)
             if entry then
@@ -72,12 +73,18 @@ function Pointer.install(game, love, RuntimeInput)
             local StoryView = getStoryView()
             if StoryView and StoryView.hitTest and button == 1 then
                 local kind, index = StoryView.hitTest(game, x, y)
-                if kind then game:storyPanelMouse(kind, index) end
+                if kind then
+                    RuntimeInput.cancelMovement(game)
+                    game:storyPanelMouse(kind, index)
+                end
             end
             return
         end
         local characterOpen = target == "character"
-        if game.story and RuntimeInput.storyOverlayBlocksWorld(game) then return end
+        if game.story and RuntimeInput.storyOverlayBlocksWorld(game) then
+            RuntimeInput.cancelMovement(game)
+            return
+        end
         local StoryView = getStoryView()
         if game.story and StoryView and StoryView.hitTest and button == 1 then
             local kind, index = StoryView.hitTest(game, x, y)
@@ -104,6 +111,7 @@ function Pointer.install(game, love, RuntimeInput)
             end
             return
         end
+        RuntimeInput.cancelMovement(game)
         if characterOpen then
             game.characterModal:handleMouse(x, y, button, game, game.progression)
             return

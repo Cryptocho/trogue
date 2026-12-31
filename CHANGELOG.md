@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 响应式键鼠移动
+
+- 影响的文件: `CHANGELOG.md`, `src/components/position_tween.lua`, `src/config.lua`, `src/core/coordinates.lua`, `src/main.lua`, `src/runtime/input.lua`, `src/runtime/input/keyboard.lua`, `src/runtime/input/pointer.lua`, `src/systems/input.lua`, `src/systems/input/key_buffer.lua`, `src/systems/input/navigation.lua`, `src/systems/movement.lua`, `src/systems/tween_system.lua`, `tests/test_auto_navigation.lua`, `tests/test_controls.lua`, `tests/test_movement_input.lua`
+- 将方向键的重叠斜向组合窗口缩至 60 ms；短按立即保留，忽略 OS 重复。按住时在回合与动画允许后以约 150 ms 间隔续步；探索中的回合锁最多暂存一个新短按。
+- 可见敌人、释放、碰撞、陷阱、击退、界面切换、失焦及鼠标接管都会阻止过期续步或额外攻击。
+- 玩家最短路径优先减少转向，再减少多余斜步；玩家普通步行改为线性移动并与按住节奏对齐，强制位移继续使用原缓动。
+
+### 修复入口名牌的悬停与点击反馈
+
+- 影响的文件: `src/ui/story_object_view.lua`、`tests/test_story_object_view.lua`、`AGENTS.md`
+- 入口名牌继续显示，但其区域不再触发悬停箭头；入口悬停和点击统一以门洞贴图热区为准。同步更新 `AGENTS.md` 中的 `StoryObjectView` API 引用，移除直接启动 LÖVE 的命令，保留隔离运行指引。
+
 ### 修复橡木洞隐藏石门初始显示为墙壁缺口
 
 - 影响的文件: `CHANGELOG.md`, `src/assets/story/oak_ground.png`, `src/assets/story/oak_seal_wall.png`, `src/content/areas/oak_hollow/plugin.lua`, `src/runtime/area_map.lua`, `src/systems/fog_of_war.lua`, `src/ui/story_art.lua`, `tests/test_oak_hollow.lua`, `tests/test_overworld_art.lua`

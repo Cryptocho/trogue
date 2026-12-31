@@ -21,8 +21,9 @@ function Navigation.initialize(input)
             if input.autoMoveActive then input._pendingAutoMove = true end
         end, 200)
         input.events:on("KnockbackApplied", function(data)
-            if data and data.target == input.autoMovePlayerId and input.autoMoveActive then
-                Navigation.stopAutoMove(input, "displaced")
+            if data and data.target and input.world:hasComponent(data.target, "Player") then
+                input:cancelHeldMovement()
+                if input.autoMoveActive then Navigation.stopAutoMove(input, "displaced") end
             end
         end, 100)
     end
@@ -70,7 +71,22 @@ function Navigation.findPath(input, startX, startY, goalX, goalY, excludeEntity)
     local function getBlockingEntity(x, y)
         return getPathBlockingEntity(input.world, x, y, excludeEntity)
     end
-    return Coordinates.findPath(startX, startY, goalX, goalY, isPassable, getBlockingEntity)
+    return Coordinates.findPath(startX, startY, goalX, goalY, isPassable, getBlockingEntity, true)
+end
+
+local function pathTieBreakers(path)
+    local turns, diagonals = 0, 0
+    local previousDx, previousDy
+    for i = 2, #path do
+        local dx = path[i].x - path[i - 1].x
+        local dy = path[i].y - path[i - 1].y
+        if dx ~= 0 and dy ~= 0 then diagonals = diagonals + 1 end
+        if previousDx and (dx ~= previousDx or dy ~= previousDy) then
+            turns = turns + 1
+        end
+        previousDx, previousDy = dx, dy
+    end
+    return turns, diagonals
 end
 
 function Navigation.findPathToAdjacent(input, startX, startY, targetX, targetY, excludeEntity)
@@ -83,8 +99,14 @@ function Navigation.findPathToAdjacent(input, startX, startY, targetX, targetY, 
         local path = Navigation.findPath(
             input, startX, startY, targetX + offset.x, targetY + offset.y, excludeEntity
         )
-        if path and #path > 1 and (not bestPath or #path < #bestPath) then
-            bestPath = path
+        if path and #path > 1 then
+            local better = not bestPath or #path < #bestPath
+            if bestPath and #path == #bestPath then
+                local turns, diagonals = pathTieBreakers(path)
+                local bestTurns, bestDiagonals = pathTieBreakers(bestPath)
+                better = turns < bestTurns or (turns == bestTurns and diagonals < bestDiagonals)
+            end
+            if better then bestPath = path end
         end
     end
     return bestPath
@@ -171,6 +193,8 @@ end
 function Navigation.handleClick(input, x, y)
     if not input.enabled then return end
     if input.turnSystem and not input.turnSystem:isInputAllowed() then return end
+    if input.autoMoveActive then input:stopAutoMove()
+    else input:cancelHeldMovement() end
 
     local worldX, worldY = input:_screenToWorldTile(x, y)
     if not worldX then return end
@@ -193,7 +217,6 @@ function Navigation.handleClick(input, x, y)
     local dx, dy = worldX - playerPos.x, worldY - playerPos.y
     local distance = math.max(math.abs(dx), math.abs(dy))
     local targetEntity = visible and Navigation.getEntityAt(input, worldX, worldY, playerId)
-    if input.autoMoveActive then input:stopAutoMove() end
     input.moveMarker = nil
 
     if targetEntity then
@@ -249,6 +272,7 @@ function Navigation.handleClick(input, x, y)
 end
 
 function Navigation.startAutoMove(input, path, playerId)
+    input:cancelHeldMovement()
     if not path or #path < 2 then
         Navigation.stopAutoMove(input, "blocked")
         return
@@ -350,6 +374,7 @@ end
 
 function Navigation.stopAutoMove(input, reason)
     local wasActive = input.autoMoveActive
+    input:cancelHeldMovement()
     input.autoMoveActive = false
     input.autoMovePath = nil
     input.autoMoveTarget = nil

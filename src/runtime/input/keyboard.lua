@@ -17,6 +17,7 @@ function Keyboard.install(game, love, RuntimeInput)
     local function keypressed(key, scancode, isrepeat)
         if key == "f1" then
             if isrepeat then return end
+            RuntimeInput.cancelMovement(game)
             if game.devOverlay then
                 if game.devOverlay:isOpen() then game.devOverlay:close()
                 else game.devOverlay:open() end
@@ -24,6 +25,7 @@ function Keyboard.install(game, love, RuntimeInput)
             return
         end
         local target = RuntimeInput.activeTarget(game)
+        if target ~= "world" then RuntimeInput.cancelMovement(game) end
         if target == "dev" then
             if isrepeat then return end
             local entry = game.devOverlay:keypressed(key)
@@ -145,6 +147,9 @@ function Keyboard.install(game, love, RuntimeInput)
     end
 
     local function keyreleased(key)
+        if game.inputSystem and game.inputSystem.handleKeyReleased then
+            game.inputSystem:handleKeyReleased(key)
+        end
         if key == "tab" or key == "i" then
             game["_down_" .. key] = false
         elseif key == "p" then
@@ -152,8 +157,14 @@ function Keyboard.install(game, love, RuntimeInput)
         end
     end
 
+    local function focus(focused)
+        if focused then return end
+        RuntimeInput.cancelMovement(game)
+    end
+
     love.keypressed = keypressed
     love.keyreleased = keyreleased
+    love.focus = focus
 end
 
 return Keyboard
