@@ -12,6 +12,7 @@ local FogOfWar = {
     width = 0,
     height = 0,
     viewRange = 7,      -- chebyshev distance view range
+    concealedRect = nil, -- optional {x1,y1,x2,y2} kept hidden until its seal opens
 }
 
 function FogOfWar:init(world)
@@ -21,6 +22,7 @@ end
 function FogOfWar:loadMap(width, height)
     self.width = width
     self.height = height
+    self.concealedRect = nil
     self.explored = {}
     self.visible = {}
     for y = 1, height do
@@ -31,6 +33,21 @@ function FogOfWar:loadMap(width, height)
             self.visible[y][x] = false
         end
     end
+end
+
+function FogOfWar:setConcealedRect(rect)
+    if not rect then self.concealedRect = nil; return end
+    self.concealedRect = {x1 = rect.x1, y1 = rect.y1, x2 = rect.x2, y2 = rect.y2}
+end
+
+function FogOfWar:clearConcealedRect()
+    self.concealedRect = nil
+end
+
+function FogOfWar:isConcealed(x, y)
+    local rect = self.concealedRect
+    if not rect or not x or not y then return false end
+    return x >= rect.x1 and x <= rect.x2 and y >= rect.y1 and y <= rect.y2
 end
 
 function FogOfWar:update(world, dt)
@@ -66,6 +83,22 @@ function FogOfWar:update(world, dt)
             end
         end
     end
+
+    -- A sealed region behind a hidden door must not leak through the square
+    -- fog radius: keep both live sight and exploration memory dark there.
+    local rect = self.concealedRect
+    if rect then
+        local y1 = math.max(1, math.floor(rect.y1))
+        local y2 = math.min(self.height, math.floor(rect.y2))
+        local x1 = math.max(1, math.floor(rect.x1))
+        local x2 = math.min(self.width, math.floor(rect.x2))
+        for y = y1, y2 do
+            for x = x1, x2 do
+                self.visible[y][x] = false
+                self.explored[y][x] = false
+            end
+        end
+    end
 end
 
 function FogOfWar:isVisible(x, y)
@@ -73,6 +106,7 @@ function FogOfWar:isVisible(x, y)
     if not Coordinates.isInBounds(x, y, self.width, self.height) then
         return false
     end
+    if self:isConcealed(x, y) then return false end
     if not self.visible[y] then return false end
     return self.visible[y][x] or false
 end
@@ -82,6 +116,7 @@ function FogOfWar:isExplored(x, y)
     if not Coordinates.isInBounds(x, y, self.width, self.height) then
         return false
     end
+    if self:isConcealed(x, y) then return false end
     if not self.explored[y] then return false end
     return self.explored[y][x] or false
 end

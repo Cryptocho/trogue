@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### 修复橡木洞隐藏石门初始显示为墙壁缺口
+
+- 影响的文件: `CHANGELOG.md`, `src/assets/story/oak_ground.png`, `src/assets/story/oak_seal_wall.png`, `src/content/areas/oak_hollow/plugin.lua`, `src/runtime/area_map.lua`, `src/systems/fog_of_war.lua`, `src/ui/story_art.lua`, `tests/test_oak_hollow.lua`, `tests/test_overworld_art.lua`
+- 保留上游石墙补缺意图，同时避免把墙面烘焙在常驻地面图层：`hiddenGround` 只在暗门隐藏时覆盖石墙缺口，探查、开门动画及最终淡化门框阶段均撤下补片，不会遮住门后通道；门后石室在门开启前仍由迷雾遮蔽。
+
+### 合并 cryptocho 开发目录与 main 支线改动
+
+- 影响的文件: `CHANGELOG.md`, `AGENTS.md`, `.gitignore`, `CONTRIBUTING.md`, `src/main.lua`, `src/components/ability.lua`, `src/content/areas/oak_hollow/plugin.lua`, `src/core/rules/ability.lua`, `src/core/story_areas.lua`, `src/data/definitions/ability.lua`, `src/data/definitions/effect.lua`, `src/data/prototypes/entities.lua`, `src/data/skill_trees.lua`, `src/story/starter_loadout.lua`, `src/story/prologue.lua`, `src/runtime/area_map.lua`, `src/runtime/area_state.lua`, `src/runtime/church_scene.lua`, `src/runtime/draw.lua`, `src/runtime/events.lua`, `src/runtime/input/keyboard.lua`, `src/runtime/scene_population.lua`, `src/runtime/story_commands.lua`, `src/runtime/story_interaction.lua`, `src/runtime/story_runtime.lua`, `src/systems/input.lua`, `src/systems/input/key_buffer.lua`, `src/systems/input/navigation.lua`, `src/systems/input/targeting.lua`, `src/systems/render.lua`, `src/ui/names.lua`, `src/ui/story_art.lua`, `src/ui/story_object_view.lua`, `src/ui/story_view.lua`, `tests/test_equipment.lua`, `tests/test_story_view.lua`
+- 合并 `origin/cryptocho` 的运行时/剧情/战斗拆分、自包含区域互动、F1 场景目录与离线音效配音，同时保留 `main` 的教堂壁画、橡木洞石门/神造物/探查技能/入口悬停改动。
+- 将探查技能接入新的规则与运行时：底部 8/9 号技能栏施放，无冷却无消耗，按当前迷雾视野揭示陷阱与带 `searchReveal` 的隐藏物件；橡木洞石门攻击、卷轴使用、区域遮蔽与神造物 `FootprintBlocker` 生命周期适配到拆分后的运行时与快照恢复。
+- 入口悬停边框与点击热区统一由 `src/ui/story_object_view.lua` 提供，`StoryView` 保留 `doorwayRect`/`pickObject`/`drawDoorwayHighlight` 接口；保留 `AGENTS.md` 协作说明并引入 `CONTRIBUTING.md`。
+
+### 修复橡木洞石门后石室提前可见与场地假通道缺口
+
+- 影响的文件: `CHANGELOG.md`, `src/systems/fog_of_war.lua`, `src/main.lua`, `src/assets/story/oak_ground.png`, `tests/test_oak_hollow.lua`
+- `FogOfWar` 新增可配置的隐藏矩形区域：橡木洞石门未打开前，门后走廊与神造物石室（石门以北）既不参与当前视野也不写入已探索记录，避免方形迷雾半径隔墙照出隐藏区域；石门开启并刷新场景后解除遮蔽。
+- 修复 `oak_ground.png` 中神造物石室左侧墙面残留的旧通道手绘缺口（地图数据本为墙体的假通道），用对称的右侧石墙砖块补齐，使石室除通往石门的南侧走廊外完全封闭。
+- 补充测试验证石门关闭时门后走廊/石室不可见且不记为已探索，开门后恢复可见，进入石室可正常探索神造物大厅。
+
 ### 补充暗门伪装配置的回归测试
 
 - 影响的文件: `CHANGELOG.md`, `tests/test_story_object_view.lua`

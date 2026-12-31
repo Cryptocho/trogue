@@ -730,16 +730,29 @@ return function(register)
         -- Six tiles away is outside the old five-tile search radius but inside
         -- the current seven-tile field of view.
         world:setComponent(playerId, "Position", {x = 33, y = 20})
-        game:getSystem("FogOfWar"):update(world, 0)
+        local fog = game:getSystem("FogOfWar")
+        fog:update(world, 0)
+        assertFalse(fog:isVisible(33, 13),
+            "the hidden chamber behind the sealed door must not leak through the wall")
+        assertFalse(fog:isExplored(33, 13),
+            "the sealed chamber must not be marked explored before the door opens")
+        assertEqual(fog:getFogAlpha(33, 13), 1,
+            "the sealed chamber draws as unexplored darkness")
         env.love.mousepressed(searchSlot.x + searchSlot.w / 2, searchSlot.y + searchSlot.h / 2, 1)
         assertFalse(door.hidden, "clicking the hotbar 探查 slot reveals a hidden stone door in view")
         assertTrue(door.discovered, "door discovery is recorded on the scene object")
         assertTrue(game.story.oak.discovered, "door discovery is recorded in story state")
+        assertFalse(fog:isVisible(33, 13) or fog:isExplored(33, 13),
+            "discovering the closed door still does not reveal the sealed chamber")
         assertEqual(game.turnSystem.currentPhase, "enemy", "mouse search also consumes a normal turn")
         assertTrue(game.turnSystem:endEnemyTurn())
 
         world:setComponent(playerId, "Position", {x = 33, y = 15})
-        game:getSystem("FogOfWar"):update(world, 0)
+        fog:update(world, 0)
+        assertFalse(fog:isVisible(33, 13),
+            "standing beside the closed hidden door cannot see the corridor behind it")
+        assertFalse(fog:isVisible(33, 6) or fog:isVisible(32, 5),
+            "the godwork arena remains concealed behind the sealed door")
         assertTrue(game:interactStoryObject("oak_hidden_door"), "the revealed door can be inspected")
         assertEqual(game.story.panel.context, "oak_sealed_door")
         assertEqual(#game.story.panel.choices, 1, "the sealed door offers no open action")
@@ -826,6 +839,14 @@ return function(register)
             "the opened door cell is removed from the wall")
         assertFalse(renderer:isSolid(33, 14), "the opened stone door is walkable")
         assertEqual(game.storyAreaStates.oak_hollow.mapData[14]:sub(33, 33), ".")
+        assertTrue(fog:isVisible(33, 13),
+            "opening the stone door reveals the corridor behind it")
+        assertTrue(fog:isVisible(33, 9),
+            "the opened door reveals the arena edge within the current view radius")
+        world:setComponent(playerId, "Position", {x = 33, y = 9})
+        fog:update(world, 0)
+        assertTrue(fog:isVisible(32, 5) and fog:isExplored(33, 6),
+            "walking through the opened corridor reveals the godwork arena")
         for _, result in ipairs(world:query({"StoryObject", "Stats"})) do
             if result.components.StoryObject.id == door.id then
                 error("the stone door must not be represented as an HP-bearing entity")

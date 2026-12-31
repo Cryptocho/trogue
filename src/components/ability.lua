@@ -2,10 +2,10 @@
 -- The factory returns fresh pure component data for prototypes and tests.
 local function createAbilityComponent()
     return {
-        abilities = {basic_attack = true},
+        abilities = {basic_attack = true, search = true},
         cooldowns = {},
         charges = {},
-        hotbar = {"basic_attack"},
+        hotbar = {"basic_attack", "search"},
         skillPoints = 0,
     }
 end

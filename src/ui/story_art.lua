@@ -132,7 +132,8 @@ end
 local function drawHiddenGround(game, ox, oy)
     for _, obj in ipairs(game.storyScene and game.storyScene.objects or {}) do
         local image = obj.visual and obj.visual.hiddenGround
-        if obj.hidden == true and type(image) == 'string' and obj.x and obj.y then
+        if obj.hidden == true and obj.opening ~= true and obj.opened ~= true
+            and type(image) == 'string' and obj.x and obj.y then
             local x, y = feet(obj.x, obj.y, ox, oy)
             stamp(image, x, y, SCALE)
         end

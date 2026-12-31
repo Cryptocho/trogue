@@ -41,6 +41,22 @@ function AreaMap.restoreFog(game, explored, viewRange)
     local fog = game:getSystem("FogOfWar")
     if not fog then return end
     fog:loadMap(terrain.width, terrain.height)
+    local story = game.story
+    local oak = story and story.oak
+    local doorOpened = story
+        and (story.oakDoorOpened == true or oak and oak.opened == true)
+    if game.currentMapType == "oak_hollow" and story and not doorOpened then
+        local doorY = 14
+        for _, object in ipairs(game.storyScene and game.storyScene.objects or {}) do
+            if object.id == "oak_hidden_door" and object.y then
+                doorY = object.y
+                break
+            end
+        end
+        fog:setConcealedRect({x1 = 1, y1 = 1, x2 = fog.width, y2 = doorY - 1})
+    else
+        fog:clearConcealedRect()
+    end
     if explored then fog.explored = Clone.clone(explored) end
     fog.viewRange = viewRange or fog.viewRange
     fog:update(game.world, 0)

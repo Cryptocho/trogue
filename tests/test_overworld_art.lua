@@ -314,6 +314,20 @@ return function(register)
         assert(not hiddenWall(), 'revealed scene objects remove their hidden ground art')
 
         door.hidden = true
+        door.opening = true
+        reset()
+        art.drawGround(game, 0, 0, nil)
+        assert(not hiddenWall(),
+            'the sealed-wall patch is removed throughout the opening animation')
+
+        door.opening = false
+        door.opened = true
+        reset()
+        art.drawGround(game, 0, 0, nil)
+        assert(not hiddenWall(),
+            'an open arch never keeps the sealed-wall patch behind its faded frame')
+
+        door.opened = false
         reset()
         local sawDoorFog = false
         local fog = {getFogAlpha = function(_, x, y)
